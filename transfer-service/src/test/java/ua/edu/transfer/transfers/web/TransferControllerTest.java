@@ -1,0 +1,178 @@
+package ua.edu.transfer.transfers.web;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import ua.edu.transfer.transfers.domain.CurrencyCode;
+import ua.edu.transfer.transfers.domain.Transfer;
+import ua.edu.transfer.transfers.dto.CreateResult;
+import ua.edu.transfer.transfers.exception.ConflictException;
+import ua.edu.transfer.transfers.exception.InvalidRequestException;
+import ua.edu.transfer.transfers.exception.TransferNotFoundException;
+import ua.edu.transfer.transfers.saga.TransferSagaService;
+import ua.edu.transfer.transfers.service.TransferCommandService;
+import ua.edu.transfer.transfers.service.TransferQueryService;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+import static org.hamcrest.Matchers.endsWith;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+/** Slice-тест веб-шару: сервіси замокано, перевіряємо HTTP-контракт, валідацію й формат помилок. */
+@WebMvcTest(TransferController.class)
+class TransferControllerTest {
+
+    @Autowired MockMvc mvc;
+    @MockBean TransferCommandService commands;
+    @MockBean TransferQueryService queries;
+    @MockBean TransferSagaService saga;
+
+    private static Transfer sample() {
+        Instant now = Instant.now();
+        return Transfer.create("key-1", UUID.randomUUID(), UUID.randomUUID(), new BigDecimal("1000.0000"),
+                CurrencyCode.UAH, "rent", now, now.plusSeconds(10));
+    }
+
+    private static String body(UUID source, UUID destination, String amount) {
+        return """
+                {"sourceAccountId":"%s","destinationAccountId":"%s",
+                 "amount":{"value":%s,"currency":"UAH"},"description":"rent"}
+                """.formatted(source, destination, amount);
+    }
+
+    @Test
+    void create_returns202_withLocation_andPendingStatus() throws Exception {
+        Transfer t = sample();
+        when(commands.create(eq("key-1"), any())).thenReturn(new CreateResult(t, true));
+
+        mvc.perform(post("/api/v1/transfers").header("Idempotency-Key", "key-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(t.getSourceAccountId(), t.getDestinationAccountId(), "1000.00")))
+                .andExpect(status().isAccepted())
+                .andExpect(header().string("Location", endsWith("/api/v1/transfers/" + t.getId())))
+                .andExpect(jsonPath("$.id").value(t.getId().toString()))
+                .andExpect(jsonPath("$.status").value("FRAUD_CHECK"))
+                .andExpect(jsonPath("$.amount.currency").value("UAH"));
+    }
+
+    @Test
+    void create_replay_returns200_withReplayHeader() throws Exception {
+        Transfer t = sample();
+        when(commands.create(eq("key-1"), any())).thenReturn(new CreateResult(t, false));
+
+        mvc.perform(post("/api/v1/transfers").header("Idempotency-Key", "key-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(t.getSourceAccountId(), t.getDestinationAccountId(), "1000.00")))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Idempotent-Replay", "true"));
+    }
+
+    @Test
+    void create_sameKeyDifferentPayload_returns409() throws Exception {
+        when(commands.create(any(), any())).thenThrow(new ConflictException("Idempotency-Key was already used"));
+
+        mvc.perform(post("/api/v1/transfers").header("Idempotency-Key", "key-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(UUID.randomUUID(), UUID.randomUUID(), "5.00")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("Idempotency-Key was already used"));
+    }
+
+    @Test
+    void create_withoutIdempotencyKey_returns400() throws Exception {
+        mvc.perform(post("/api/v1/transfers").contentType(MediaType.APPLICATION_JSON)
+                        .content(body(UUID.randomUUID(), UUID.randomUUID(), "5.00")))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void create_invalidBody_returns400_withFieldErrors() throws Exception {
+        mvc.perform(post("/api/v1/transfers").header("Idempotency-Key", "k")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":{\"value\":0,\"currency\":\"UAH\"}}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.errors.sourceAccountId").exists())
+                .andExpect(jsonPath("$.errors.destinationAccountId").exists())
+                .andExpect(jsonPath("$.errors['amount.value']").exists());
+    }
+
+    @Test
+    void create_unknownCurrency_returns400() throws Exception {
+        mvc.perform(post("/api/v1/transfers").header("Idempotency-Key", "k")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sourceAccountId\":\"%s\",\"destinationAccountId\":\"%s\",\"amount\":{\"value\":5,\"currency\":\"XXX\"}}"
+                                .formatted(UUID.randomUUID(), UUID.randomUUID())))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void create_wrongContentType_returns415() throws Exception {
+        mvc.perform(post("/api/v1/transfers").header("Idempotency-Key", "k")
+                        .contentType(MediaType.TEXT_PLAIN).content("x"))
+                .andExpect(status().isUnsupportedMediaType());
+    }
+
+    @Test
+    void get_unknownId_returns404() throws Exception {
+        UUID id = UUID.randomUUID();
+        when(queries.get(id)).thenThrow(new TransferNotFoundException(id));
+
+        mvc.perform(get("/api/v1/transfers/{id}", id))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.title").value("Transfer not found"));
+    }
+
+    @Test
+    void get_malformedUuid_returns400() throws Exception {
+        mvc.perform(get("/api/v1/transfers/not-a-uuid")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void list_returnsPageEnvelope() throws Exception {
+        when(queries.search(any(), any()))
+                .thenReturn(new PageImpl<>(List.of(sample()), PageRequest.of(0, 20), 1));
+
+        mvc.perform(get("/api/v1/transfers"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.totalElements").value(1));
+    }
+
+    @Test
+    void list_invalidSort_returns400() throws Exception {
+        when(queries.search(any(), any())).thenThrow(new InvalidRequestException("Sorting by 'x' is not supported"));
+
+        mvc.perform(get("/api/v1/transfers?sort=x,asc")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void review_wrongState_returns409() throws Exception {
+        when(saga.review(any(), any(), any())).thenThrow(new ConflictException("review is possible only in MANUAL_REVIEW"));
+
+        mvc.perform(post("/api/v1/transfers/{id}/review", UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVE\"}"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void review_missingDecision_returns400() throws Exception {
+        mvc.perform(post("/api/v1/transfers/{id}/review", UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.decision").exists());
+    }
+}

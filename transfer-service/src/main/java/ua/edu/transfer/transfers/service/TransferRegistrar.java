@@ -1,0 +1,51 @@
+package ua.edu.transfer.transfers.service;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import ua.edu.transfer.transfers.config.SagaProperties;
+import ua.edu.transfer.transfers.domain.Transfer;
+import ua.edu.transfer.transfers.domain.TransferHistory;
+import ua.edu.transfer.transfers.domain.TransferStatus;
+import ua.edu.transfer.transfers.dto.CreateTransferRequest;
+import ua.edu.transfer.transfers.repository.TransferHistoryRepository;
+import ua.edu.transfer.transfers.repository.TransferRepository;
+import ua.edu.transfer.transfers.saga.SagaMessenger;
+
+import java.time.Instant;
+
+/**
+ * Одна атомарна транзакція приймання: переказ + запис в історію + TransferCreated + команда CheckFraud.
+ * Винесено в окремий бін, щоб порушення унікальності Idempotency-Key відкочувало лише цю транзакцію,
+ * а викликач міг після цього спокійно прочитати переможця.
+ */
+@Service
+public class TransferRegistrar {
+
+    private final TransferRepository transfers;
+    private final TransferHistoryRepository history;
+    private final SagaMessenger messenger;
+    private final SagaProperties props;
+
+    public TransferRegistrar(TransferRepository transfers, TransferHistoryRepository history,
+                             SagaMessenger messenger, SagaProperties props) {
+        this.transfers = transfers;
+        this.history = history;
+        this.messenger = messenger;
+        this.props = props;
+    }
+
+    @Transactional
+    public Transfer register(String idempotencyKey, CreateTransferRequest request) {
+        Instant now = Instant.now();
+        Transfer transfer = Transfer.create(idempotencyKey,
+                request.sourceAccountId(), request.destinationAccountId(),
+                request.amount().value().setScale(4), request.amount().currency(),
+                request.description(), now, now.plus(props.stepTimeout()));
+
+        transfers.saveAndFlush(transfer); // порушення унікальності ключа проявляється тут, а не при commit
+        history.save(new TransferHistory(transfer.getId(), null, TransferStatus.FRAUD_CHECK, null, now));
+        messenger.publishCreated(transfer);
+        messenger.sendCommandFor(transfer, 0);
+        return transfer;
+    }
+}

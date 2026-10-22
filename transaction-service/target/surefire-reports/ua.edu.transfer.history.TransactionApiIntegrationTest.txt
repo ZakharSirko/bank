@@ -1,0 +1,4 @@
+-------------------------------------------------------------------------------
+Test set: ua.edu.transfer.history.TransactionApiIntegrationTest
+-------------------------------------------------------------------------------
+Tests run: 13, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 4.916 s -- in ua.edu.transfer.history.TransactionApiIntegrationTest

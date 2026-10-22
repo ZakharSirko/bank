@@ -1,0 +1,4 @@
+-------------------------------------------------------------------------------
+Test set: ua.edu.transfer.history.web.TransactionControllerTest
+-------------------------------------------------------------------------------
+Tests run: 11, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.406 s -- in ua.edu.transfer.history.web.TransactionControllerTest

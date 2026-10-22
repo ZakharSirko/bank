@@ -1,0 +1,142 @@
+package ua.edu.transfer.account;
+
+import com.jayway.jsonpath.JsonPath;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.data.domain.Sort;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.containers.KafkaContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.utility.DockerImageName;
+import ua.edu.transfer.account.domain.Account;
+import ua.edu.transfer.account.domain.CurrencyCode;
+import ua.edu.transfer.account.dto.CreateAccountRequest;
+import ua.edu.transfer.account.outbox.OutboxEvent;
+import ua.edu.transfer.account.outbox.OutboxEventRepository;
+import ua.edu.transfer.account.outbox.OutboxService;
+import ua.edu.transfer.account.repository.AccountRepository;
+import ua.edu.transfer.account.service.AccountService;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest(properties = "outbox.publisher.poll-interval-ms=100")
+@AutoConfigureMockMvc
+@Testcontainers
+class AccountOutboxIntegrationTest {
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @Container
+    @ServiceConnection
+    static KafkaContainer kafka = new KafkaContainer(DockerImageName.parse("confluentinc/cp-kafka:7.6.1"));
+
+    @Autowired MockMvc mvc;
+    @Autowired AccountService accountService;
+    @Autowired OutboxService outboxService;
+    @Autowired OutboxEventRepository outbox;
+    @Autowired AccountRepository accounts;
+    @Autowired PlatformTransactionManager txManager;
+
+    @BeforeEach
+    void clean() {
+        outbox.deleteAll();
+        accounts.deleteAll();
+    }
+
+    private String createAccountViaApi() throws Exception {
+        String body = mvc.perform(post("/api/v1/accounts").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ownerId\":\"%s\",\"currency\":\"UAH\",\"name\":\"A\"}".formatted(UUID.randomUUID())))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        return JsonPath.read(body, "$.id");
+    }
+
+    /** Читає топік з початку й повертає перший запис із заданим ключем. */
+    private ConsumerRecord<String, String> awaitRecord(String key) {
+        Map<String, Object> props = Map.of(
+                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
+                ConsumerConfig.GROUP_ID_CONFIG, "test-" + UUID.randomUUID(),
+                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
+                ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
+                ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
+        try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
+            consumer.subscribe(List.of(OutboxService.ACCOUNT_EVENTS_TOPIC));
+            long deadline = System.currentTimeMillis() + 30_000;
+            while (System.currentTimeMillis() < deadline) {
+                for (ConsumerRecord<String, String> r : consumer.poll(Duration.ofMillis(500))) {
+                    if (key.equals(r.key())) return r;
+                }
+            }
+        }
+        return null;
+    }
+
+    @Test
+    void createAccount_publishesEventToKafka_andMarksOutboxRowPublished() throws Exception {
+        String id = createAccountViaApi();
+
+        ConsumerRecord<String, String> record = awaitRecord(id);
+        assertNotNull(record, "event must reach Kafka");
+        assertEquals("AccountOpened",
+                new String(record.headers().lastHeader("eventType").value(), StandardCharsets.UTF_8));
+        assertEquals(id, JsonPath.read(record.value(), "$.id"));
+
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertTrue(outbox.findAll().stream().allMatch(e -> e.getPublishedAt() != null)));
+    }
+
+    @Test
+    void statusEvent_isEmittedOnlyWhenStatusActuallyChanges() throws Exception {
+        String id = createAccountViaApi();
+        for (String status : List.of("ACTIVE", "BLOCKED")) { // ACTIVE -> no-op, BLOCKED -> зміна
+            mvc.perform(patch("/api/v1/accounts/{id}/status", id).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"status\":\"%s\"}".formatted(status))).andExpect(status().isOk());
+        }
+
+        List<String> types = outbox.findAll(Sort.by("id")).stream().map(OutboxEvent::getEventType).toList();
+        assertEquals(List.of("AccountOpened", "AccountStatusChanged"), types);
+    }
+
+    @Test
+    void rollback_leavesNeitherAccountNorOutboxRow() {
+        TransactionTemplate tx = new TransactionTemplate(txManager);
+        assertThrows(IllegalStateException.class, () -> tx.executeWithoutResult(s -> {
+            accountService.create(new CreateAccountRequest(UUID.randomUUID(), CurrencyCode.UAH, "x", null));
+            throw new IllegalStateException("boom");
+        }));
+
+        assertEquals(0, accounts.count());
+        assertEquals(0, outbox.count());
+    }
+
+    @Test
+    void record_outsideTransaction_isRejected() {
+        Account a = Account.open(UUID.randomUUID(), "UA0", CurrencyCode.UAH, "x", null);
+        assertThrows(IllegalTransactionStateException.class, () -> outboxService.record("AccountOpened", a));
+    }
+}

@@ -1,0 +1,64 @@
+package ua.edu.transfer.transfers.service;
+
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import ua.edu.transfer.transfers.domain.Transfer;
+import ua.edu.transfer.transfers.dto.CreateResult;
+import ua.edu.transfer.transfers.dto.CreateTransferRequest;
+import ua.edu.transfer.transfers.exception.ConflictException;
+import ua.edu.transfer.transfers.exception.InvalidRequestException;
+import ua.edu.transfer.transfers.repository.TransferRepository;
+
+import java.util.Optional;
+
+/**
+ * Приймання переказу з ідемпотентністю за Idempotency-Key.
+ * Навмисно НЕ @Transactional: гонку двох однакових запитів вирішує унікальний індекс у БД,
+ * а переможця ми читаємо вже після відкоту програвшої транзакції.
+ */
+@Service
+public class TransferCommandService {
+
+    private final TransferRepository transfers;
+    private final TransferRegistrar registrar;
+
+    public TransferCommandService(TransferRepository transfers, TransferRegistrar registrar) {
+        this.transfers = transfers;
+        this.registrar = registrar;
+    }
+
+    public CreateResult create(String idempotencyKey, CreateTransferRequest request) {
+        validate(idempotencyKey, request);
+
+        Optional<Transfer> existing = transfers.findByIdempotencyKey(idempotencyKey);
+        if (existing.isPresent()) {
+            return replay(existing.get(), request);
+        }
+        try {
+            return new CreateResult(registrar.register(idempotencyKey, request), true);
+        } catch (DataIntegrityViolationException race) {
+            Transfer winner = transfers.findByIdempotencyKey(idempotencyKey).orElseThrow(() -> race);
+            return replay(winner, request);
+        }
+    }
+
+    private static CreateResult replay(Transfer existing, CreateTransferRequest request) {
+        boolean same = existing.getSourceAccountId().equals(request.sourceAccountId())
+                && existing.getDestinationAccountId().equals(request.destinationAccountId())
+                && existing.getCurrency() == request.amount().currency()
+                && existing.getAmount().compareTo(request.amount().value()) == 0;
+        if (!same) {
+            throw new ConflictException("Idempotency-Key was already used for a different transfer request");
+        }
+        return new CreateResult(existing, false);
+    }
+
+    private static void validate(String key, CreateTransferRequest request) {
+        if (key == null || key.isBlank() || key.length() > 100) {
+            throw new InvalidRequestException("Idempotency-Key header is required and must be 1-100 characters");
+        }
+        if (request.sourceAccountId().equals(request.destinationAccountId())) {
+            throw new InvalidRequestException("sourceAccountId and destinationAccountId must differ");
+        }
+    }
+}

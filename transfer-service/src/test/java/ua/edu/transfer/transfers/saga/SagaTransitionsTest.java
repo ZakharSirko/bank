@@ -1,0 +1,106 @@
+package ua.edu.transfer.transfers.saga;
+
+import org.junit.jupiter.api.Test;
+import ua.edu.transfer.transfers.domain.TransferStatus;
+
+import java.util.Arrays;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static ua.edu.transfer.transfers.domain.TransferStatus.*;
+import static ua.edu.transfer.transfers.saga.SagaMessageType.*;
+
+/** Чисті unit-тести машини станів: без Spring, БД і Kafka. */
+class SagaTransitionsTest {
+
+    private static TransferStatus apply(TransferStatus from, SagaMessageType message) {
+        return SagaTransitions.next(from, message)
+                .orElseThrow(() -> new AssertionError(from + " + " + message + " must be a valid transition"));
+    }
+
+    @Test
+    void happyPath() {
+        TransferStatus s = FRAUD_CHECK;
+        s = apply(s, FRAUD_APPROVED);
+        assertEquals(RESERVING, s);
+        s = apply(s, FUNDS_RESERVED);
+        assertEquals(CREDITING, s);
+        s = apply(s, CREDITED);
+        assertEquals(COMPLETING, s);
+        s = apply(s, DEBITED);
+        assertEquals(COMPLETED, s);
+    }
+
+    @Test
+    void creditFailure_triggersCompensation_thenFailed() {
+        TransferStatus s = apply(CREDITING, CREDIT_FAILED);
+        assertEquals(COMPENSATING, s);
+        assertEquals(FAILED, apply(s, FUNDS_RELEASED));
+    }
+
+    @Test
+    void rejectionsHappenBeforeAnyBalanceChange() {
+        assertEquals(REJECTED, apply(FRAUD_CHECK, FRAUD_REJECTED));
+        assertEquals(REJECTED, apply(RESERVING, RESERVE_FAILED));
+    }
+
+    @Test
+    void manualReview_canContinueOrReject() {
+        assertEquals(MANUAL_REVIEW, apply(FRAUD_CHECK, FRAUD_REVIEW));
+        assertEquals(RESERVING, apply(MANUAL_REVIEW, REVIEW_APPROVED));
+        assertEquals(REJECTED, apply(MANUAL_REVIEW, REVIEW_REJECTED));
+    }
+
+    @Test
+    void terminalStatesIgnoreEveryMessage() {
+        for (TransferStatus status : TransferStatus.values()) {
+            if (!status.isTerminal()) continue;
+            for (SagaMessageType message : SagaMessageType.values()) {
+                assertTrue(SagaTransitions.next(status, message).isEmpty(),
+                        status + " must ignore " + message);
+            }
+        }
+    }
+
+    @Test
+    void operatorDecisions_areAcceptedOnlyInManualReview() {
+        for (TransferStatus status : TransferStatus.values()) {
+            if (status == MANUAL_REVIEW) continue;
+            assertTrue(SagaTransitions.next(status, REVIEW_APPROVED).isEmpty(), status + " + REVIEW_APPROVED");
+            assertTrue(SagaTransitions.next(status, REVIEW_REJECTED).isEmpty(), status + " + REVIEW_REJECTED");
+        }
+    }
+
+    @Test
+    void staleOrUnexpectedMessages_areIgnored() {
+        assertTrue(SagaTransitions.next(CREDITING, DEBITED).isEmpty());
+        assertTrue(SagaTransitions.next(RESERVING, CREDITED).isEmpty());
+        assertTrue(SagaTransitions.next(COMPLETING, FUNDS_RESERVED).isEmpty()); // запізніла відповідь
+        assertTrue(SagaTransitions.next(FRAUD_CHECK, FUNDS_RESERVED).isEmpty());
+    }
+
+    @Test
+    void everyMessageTypeIsUsedInSomeTransition() {
+        for (SagaMessageType message : SagaMessageType.values()) {
+            boolean used = Arrays.stream(TransferStatus.values())
+                    .anyMatch(status -> SagaTransitions.next(status, message).isPresent());
+            assertTrue(used, message + " is never used (dead contract)");
+        }
+    }
+
+    @Test
+    void everyWaitingStatusHasACommand_andOnlyWaitingStatuses() {
+        for (TransferStatus status : TransferStatus.values()) {
+            assertEquals(status.isWaitingForParticipant(), SagaCommand.forStatus(status).isPresent(),
+                    "command presence must match waiting flag for " + status);
+        }
+    }
+
+    @Test
+    void participantsCannotForgeOperatorDecisions() {
+        assertTrue(SagaMessageType.fromParticipantWire("ReviewApproved").isEmpty());
+        assertTrue(SagaMessageType.fromParticipantWire("ReviewRejected").isEmpty());
+        assertEquals(Optional.of(FUNDS_RESERVED), SagaMessageType.fromParticipantWire("FundsReserved"));
+        assertTrue(SagaMessageType.fromParticipantWire("Unknown").isEmpty());
+    }
+}

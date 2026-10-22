@@ -1,0 +1,11 @@
+# Накладка для вимірювань: docker compose -f docker-compose.yml -f docker-compose.perf.yml up -d
+services:
+  account-db:
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.track=all
+      - -c
+      - track_io_timing=on
