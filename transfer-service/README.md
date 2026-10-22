@@ -8,12 +8,16 @@ Spring Boot 3.3 · Java 21 · PostgreSQL 16 · Kafka · Flyway · springdoc-open
 
 ## Запуск
 ```bash
-docker compose up -d transfer-db            # якщо Kafka вже запущена з account-service
-docker compose up -d                        # або БД і Kafka разом
-SPRING_PROFILES_ACTIVE=simulator mvn spring-boot:run     # порт 8083
+docker compose up -d                        # з кореня репозиторію: БД, Mongo, Redis і одна Kafka для всіх
+# лише антифрод-заглушка, рахунки обробляє реальний account-service (порт 8080):
+SPRING_PROFILES_ACTIVE=simulator SIMULATOR_ACCOUNT_ENABLED=false mvn spring-boot:run   # порт 8083
+# автономно, без account-service (обидві заглушки):
+SPRING_PROFILES_ACTIVE=simulator mvn spring-boot:run
 ```
-Профіль `simulator` вмикає заглушку Fraud Service та обробки команд у Account Service
-(їх ще немає). Без нього сервіс чекатиме реальних учасників.
+Профіль `simulator` вмикає заглушки учасників саги. Кожну можна вимкнути окремо:
+`simulator.fraud.enabled` (Fraud Service, реального ще немає) і `simulator.account.enabled`
+(обробка `account.commands`, реалізована в account-service). Без профілю сервіс чекатиме реальних учасників.
+Заглушку Account Service не можна вмикати разом з реальним account-service: кожна команда отримала б дві відповіді.
 Swagger UI: http://localhost:8083/swagger-ui.html
 
 ## Машина станів
@@ -66,7 +70,8 @@ stateDiagram-v2
 `account.replies`, а не `account.events`: останній вже зайнятий потоком подій життєвого циклу рахунку.
 
 ## Симулятор (профіль `simulator`)
-Сценарій визначає копійчана частина суми:
+Сценарій визначає копійчана частина суми (рядки `.13`, `.14`, `.18` стосуються лише заглушки Account Service;
+з реальним account-service результат визначають баланс, статус і валюта рахунків):
 
 | Сума | Поведінка | Очікуваний результат |
 |---|---|---|

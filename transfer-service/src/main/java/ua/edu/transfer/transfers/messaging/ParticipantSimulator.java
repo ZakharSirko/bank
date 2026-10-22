@@ -4,27 +4,29 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
-import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
-import ua.edu.transfer.transfers.config.TopicProperties;
 
 import java.math.BigDecimal;
 import java.util.UUID;
 
 /**
- * ТІЛЬКИ ДЛЯ РОЗРОБКИ ТА ТЕСТІВ (профіль "simulator"). Замінює Fraud Service та обробку команд у Account Service,
- * яких ще немає. Поведінку керує копійчана частина суми:
+ * ТІЛЬКИ ДЛЯ РОЗРОБКИ ТА ТЕСТІВ (профіль "simulator"). Спільна частина заглушок учасників саги:
+ * {@link FraudServiceSimulator} (Fraud Service, якого ще немає) та {@link AccountServiceSimulator}
+ * (обробка команд Account Service). Кожну заглушку можна вимкнути окремо:
  * <pre>
- *   .13 -> CreditFailed             (шлях компенсації)
- *   .14 -> ReserveFailed            (брак коштів)
- *   .15 -> FraudReview              (ручна перевірка)
- *   .16 -> FraudRejected
- *   .17 -> кожна відповідь двічі    (дублікати доставки)
- *   .18 -> мовчить на CreditBeneficiary (таймаути, повтори, ескалація)
+ *   simulator.fraud.enabled=false     -> рішення антифроду чекаємо від реального Fraud Service
+ *   simulator.account.enabled=false   -> команди account.commands обробляє реальний account-service
+ * </pre>
+ * Поведінку заглушок керує копійчана частина суми:
+ * <pre>
+ *   .13 -> CreditFailed             (шлях компенсації)                [account]
+ *   .14 -> ReserveFailed            (брак коштів)                      [account]
+ *   .15 -> FraudReview              (ручна перевірка)                  [fraud]
+ *   .16 -> FraudRejected                                                [fraud]
+ *   .17 -> кожна відповідь двічі    (дублікати доставки)               [обидві]
+ *   .18 -> мовчить на CreditBeneficiary (таймаути, повтори, ескалація) [account]
  *   інше -> успішний сценарій
  * </pre>
  */
@@ -32,57 +34,19 @@ import java.util.UUID;
 @Profile("simulator")
 public class ParticipantSimulator {
 
-    private static final Logger log = LoggerFactory.getLogger(ParticipantSimulator.class);
-
     private final KafkaTemplate<String, String> kafka;
     private final ObjectMapper mapper;
-    private final TopicProperties topics;
 
-    public ParticipantSimulator(KafkaTemplate<String, String> kafka, ObjectMapper mapper, TopicProperties topics) {
+    public ParticipantSimulator(KafkaTemplate<String, String> kafka, ObjectMapper mapper) {
         this.kafka = kafka;
         this.mapper = mapper;
-        this.topics = topics;
     }
 
-    @KafkaListener(topics = "${app.kafka.topics.fraud-commands}", groupId = "transfer-simulator")
-    public void onFraudCommand(String json) throws JsonProcessingException {
-        JsonNode command = mapper.readTree(json);
-        int cents = cents(command);
-        String type = switch (cents) {
-            case 15 -> "FraudReview";
-            case 16 -> "FraudRejected";
-            default -> "FraudApproved";
-        };
-        String reason = cents == 16 ? "SIMULATED_FRAUD" : null;
-        reply(topics.fraudEvents(), type, reason, command, cents == 17);
+    JsonNode read(String json) throws JsonProcessingException {
+        return mapper.readTree(json);
     }
 
-    @KafkaListener(topics = "${app.kafka.topics.account-commands}", groupId = "transfer-simulator")
-    public void onAccountCommand(String json) throws JsonProcessingException {
-        JsonNode command = mapper.readTree(json);
-        int cents = cents(command);
-        String commandType = command.path("commandType").asText();
-
-        String type = switch (commandType) {
-            case "ReserveFunds" -> cents == 14 ? "ReserveFailed" : "FundsReserved";
-            case "CreditBeneficiary" -> cents == 13 ? "CreditFailed" : (cents == 18 ? null : "Credited");
-            case "ConfirmDebit" -> "Debited";
-            case "ReleaseFunds" -> "FundsReleased";
-            default -> null;
-        };
-        if (type == null) {
-            log.info("Simulator: no reply to {} for transfer {}", commandType, command.path("transferId").asText());
-            return;
-        }
-        String reason = switch (type) {
-            case "ReserveFailed" -> "INSUFFICIENT_FUNDS";
-            case "CreditFailed" -> "BENEFICIARY_REJECTED";
-            default -> null;
-        };
-        reply(topics.accountReplies(), type, reason, command, cents == 17);
-    }
-
-    private void reply(String topic, String type, String reason, JsonNode command, boolean duplicate)
+    void reply(String topic, String type, String reason, JsonNode command, boolean duplicate)
             throws JsonProcessingException {
         String transferId = command.path("transferId").asText();
         ObjectNode node = mapper.createObjectNode();
@@ -100,7 +64,7 @@ public class ParticipantSimulator {
         }
     }
 
-    private static int cents(JsonNode command) {
+    static int cents(JsonNode command) {
         BigDecimal value = command.path("amount").path("value").decimalValue();
         return value.remainder(BigDecimal.ONE).movePointRight(2).abs().intValue();
     }
