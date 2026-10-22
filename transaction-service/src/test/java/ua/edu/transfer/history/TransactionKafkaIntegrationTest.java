@@ -27,7 +27,7 @@ import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@SpringBootTest
+@SpringBootTest(properties = "app.cache.enabled=false") // без Redis: перевіряємо лише споживання з Kafka
 @Testcontainers
 class TransactionKafkaIntegrationTest {
 
@@ -97,7 +97,8 @@ class TransactionKafkaIntegrationTest {
                 {"eventId":"%s","transferId":"%s","accountId":"%s","direction":"CREDIT",
                  "amount":{"value":300.0000,"currency":"UAH"},
                  "counterparty":{"name":"Main","iban":"UA213223130000026007233566001"},
-                 "category":"TRANSFER","tags":[],"bookedAt":"2026-10-22T10:15:30.123456Z"}
+                 "category":"TRANSFER","tags":[],"bookedAt":"2026-10-22T10:15:30.123456Z",
+                 "ownerId":"11111111-1111-1111-1111-111111111111"}
                 """.formatted(eventId, transfer, account);
 
         send(account, booking);
@@ -109,6 +110,7 @@ class TransactionKafkaIntegrationTest {
         assertEquals(transfer, stored.transferId());
         assertEquals("UA213223130000026007233566001", stored.counterparty().iban());
         assertEquals(0, new java.math.BigDecimal("300").compareTo(stored.amount().value()));
+        assertEquals(TestJwt.CLIENT1, stored.ownerId());
         assertEquals(1, repository.count());
     }
 

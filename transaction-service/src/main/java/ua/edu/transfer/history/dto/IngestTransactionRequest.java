@@ -24,6 +24,8 @@ public record IngestTransactionRequest(
         @NotNull TransactionCategory category,
         @Size(max = 10) List<@NotBlank @Size(max = 30) String> tags,
         @Schema(description = "\n" + "Event time at the source. If not specified, set current time.")
-        Instant bookedAt
+        Instant bookedAt,
+        @Schema(description = "Account owner (user id from the identity provider). Clients see only records they own.")
+        UUID ownerId
 ) {
 }

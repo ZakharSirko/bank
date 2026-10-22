@@ -21,6 +21,7 @@ public record TransactionResponse(
         List<String> tags,
         Instant bookedAt,
         Instant recordedAt,
-        TransactionStatus status
+        TransactionStatus status,
+        UUID ownerId
 ) {
 }

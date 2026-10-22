@@ -30,7 +30,7 @@ public final class TransactionMapper {
                 r.fee() == null ? null : toMoney(r.fee()),
                 r.category(),
                 r.tags() == null ? List.of() : List.copyOf(r.tags()),
-                booked, now, TransactionStatus.COMPLETED);
+                booked, now, TransactionStatus.COMPLETED, r.ownerId());
     }
 
     public static TransactionResponse toResponse(TransactionRecord t) {
@@ -40,7 +40,7 @@ public final class TransactionMapper {
                 t.counterparty() == null ? null
                         : new CounterpartyDto(t.counterparty().name(), t.counterparty().iban(), t.counterparty().bank()),
                 t.fee() == null ? null : toDto(t.fee()),
-                t.category(), t.tags(), t.bookedAt(), t.recordedAt(), t.status());
+                t.category(), t.tags(), t.bookedAt(), t.recordedAt(), t.status(), t.ownerId());
     }
 
     private static Money toMoney(MoneyDto d) {

@@ -12,6 +12,7 @@ import java.util.UUID;
  * <ul>
  *   embedding: amount, fee, counterparty, tags (read alongside the operation; immutable after posting);
  *   reference: accountId, transferId (source of truth in other services);
+ *   ownerId – owner of the account (JWT "sub"): clients may read only their own records;
  *   bookedAt – event time at the source; recordedAt – time of recording in this read model
  *       (difference = eventual consistency lag).
  * </ul>
@@ -31,6 +32,7 @@ public record TransactionRecord(
         List<String> tags,
         Instant bookedAt,
         Instant recordedAt,
-        TransactionStatus status
+        TransactionStatus status,
+        UUID ownerId
 ) {
 }

@@ -10,6 +10,7 @@ import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.support.PageableExecutionUtils;
 import org.springframework.stereotype.Service;
+import ua.edu.transfer.history.cache.StatisticsCacheKeys;
 import ua.edu.transfer.history.domain.TransactionRecord;
 import ua.edu.transfer.history.dto.IngestResult;
 import ua.edu.transfer.history.dto.IngestTransactionRequest;
@@ -38,10 +39,13 @@ public class TransactionService {
 
     private final TransactionRepository repository;
     private final MongoTemplate mongo;
+    private final StatisticsCacheKeys statisticsCache;
 
-    public TransactionService(TransactionRepository repository, MongoTemplate mongo) {
+    public TransactionService(TransactionRepository repository, MongoTemplate mongo,
+                              StatisticsCacheKeys statisticsCache) {
         this.repository = repository;
         this.mongo = mongo;
+        this.statisticsCache = statisticsCache;
     }
 
     /**
@@ -54,7 +58,10 @@ public class TransactionService {
         }
         TransactionRecord candidate = TransactionMapper.toRecord(request);
         try {
-            return new IngestResult(repository.insert(candidate), true);
+            IngestResult created = new IngestResult(repository.insert(candidate), true);
+            // Після запису: статистика рахунку, закешована до цього моменту, більше не читається.
+            statisticsCache.invalidate(request.accountId());
+            return created;
         } catch (DuplicateKeyException duplicate) {
             TransactionRecord existing = repository.findByEventId(request.eventId())
                     .orElseThrow(() -> duplicate); // дубль мав бути по eventId; інакше це справжня помилка

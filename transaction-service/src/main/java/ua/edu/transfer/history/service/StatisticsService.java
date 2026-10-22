@@ -1,8 +1,10 @@
 package ua.edu.transfer.history.service;
 
 import org.bson.Document;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.stereotype.Service;
+import ua.edu.transfer.history.cache.StatisticsCacheKeys;
 import ua.edu.transfer.history.domain.Direction;
 import ua.edu.transfer.history.domain.TransactionRecord;
 import ua.edu.transfer.history.dto.*;
@@ -27,6 +29,7 @@ public class StatisticsService {
     }
 
     /** Обороти по днях (UTC): дебет, кредит, кількість операцій. */
+    @Cacheable(cacheNames = StatisticsCacheKeys.DAILY, key = "@statisticsCacheKeys.key(#accountId, #currency, #from, #to)")
     public List<DailyTurnover> dailyTurnover(UUID accountId, String currency, Instant from, Instant to) {
         aggregation.validate(currency, from, to);
 
@@ -51,6 +54,8 @@ public class StatisticsService {
     }
 
     /** Топ контрагентів за сумою в заданому напрямку. */
+    @Cacheable(cacheNames = StatisticsCacheKeys.TOP_COUNTERPARTIES,
+            key = "@statisticsCacheKeys.key(#accountId, #currency, #from, #to, #direction, #limit)")
     public List<CounterpartyTotal> topCounterparties(UUID accountId, String currency, Instant from, Instant to,
                                                      Direction direction, int limit) {
         aggregation.validate(currency, from, to);
@@ -81,6 +86,8 @@ public class StatisticsService {
     }
 
     /** Структура операцій за категоріями (за замовчуванням витрати = DEBIT). */
+    @Cacheable(cacheNames = StatisticsCacheKeys.BY_CATEGORY,
+            key = "@statisticsCacheKeys.key(#accountId, #currency, #from, #to, #direction)")
     public List<CategoryTotal> byCategory(UUID accountId, String currency, Instant from, Instant to,
                                           Direction direction) {
         aggregation.validate(currency, from, to);
@@ -91,6 +98,7 @@ public class StatisticsService {
     }
 
     /** Зведення виписки одним запитом: підсумки, структура витрат і найбільші операції ($facet). */
+    @Cacheable(cacheNames = StatisticsCacheKeys.SUMMARY, key = "@statisticsCacheKeys.key(#accountId, #currency, #from, #to)")
     public StatementSummary summary(UUID accountId, String currency, Instant from, Instant to) {
         aggregation.validate(currency, from, to);
 

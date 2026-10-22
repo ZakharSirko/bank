@@ -12,6 +12,8 @@ import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.index.IndexInfo;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.containers.MongoDBContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -33,10 +35,13 @@ import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /** Наскрізні тести: HTTP -> сервіс -> Spring Data MongoDB -> реальний MongoDB 7 (Testcontainers). */
-@SpringBootTest(properties = {"spring.kafka.listener.auto-startup=false", "spring.kafka.admin.auto-create=false"})
+// кеш статистики вимкнено: тут перевіряється коректність запитів; кеш - у StatisticsCacheIntegrationTest
+@SpringBootTest(properties = {"spring.kafka.listener.auto-startup=false", "spring.kafka.admin.auto-create=false",
+        "app.cache.enabled=false"})
 @AutoConfigureMockMvc
 @Testcontainers
 class TransactionApiIntegrationTest {
@@ -45,7 +50,15 @@ class TransactionApiIntegrationTest {
     @ServiceConnection
     static MongoDBContainer mongodb = new MongoDBContainer("mongo:7.0");
 
-    @Autowired MockMvc mvc;
+    @Autowired WebApplicationContext context;
+    MockMvc mvc;
+
+    /** Тести функціональності, а не доступу: запити від оператора (запис подій вручну дозволено лише йому). */
+    @BeforeEach
+    void authenticateAsOperator() {
+        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
+                .defaultRequest(get("/").with(TestJwt.operator())).build();
+    }
     @Autowired MongoTemplate mongo;
     @Autowired TransactionRepository repository;
     @Autowired TransactionService service;
@@ -116,7 +129,7 @@ class TransactionApiIntegrationTest {
         UUID transfer = UUID.randomUUID();
         UUID account = UUID.randomUUID();
         IngestTransactionRequest request = new IngestTransactionRequest(event, transfer, account, Direction.DEBIT,
-                new MoneyDto(new BigDecimal("10.00"), "UAH"), null, null, TransactionCategory.TRANSFER, List.of(), null);
+                new MoneyDto(new BigDecimal("10.00"), "UAH"), null, null, TransactionCategory.TRANSFER, List.of(), null, null);
 
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         CountDownLatch start = new CountDownLatch(1);

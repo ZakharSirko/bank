@@ -13,6 +13,11 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import ua.edu.transfer.history.TestJwt;
+import ua.edu.transfer.history.security.HistoryAccess;
+import ua.edu.transfer.history.security.SecurityConfig;
 import ua.edu.transfer.history.domain.*;
 import ua.edu.transfer.history.dto.IngestResult;
 import ua.edu.transfer.history.dto.IngestTransactionRequest;
@@ -30,6 +35,7 @@ import java.util.UUID;
 import java.util.function.Function;
 
 import static org.hamcrest.Matchers.endsWith;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -39,10 +45,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * від Byte Buddy / версії JDK і працює однаково з Maven та з IDE.
  */
 @WebMvcTest({TransactionController.class, StatisticsController.class})
-@Import(TransactionControllerTest.Fakes.class)
+@Import({TransactionControllerTest.Fakes.class, SecurityConfig.class})
 class TransactionControllerTest {
 
-    @Autowired MockMvc mvc;
+    @Autowired WebApplicationContext context;
+    MockMvc mvc;
+
+    /** Тести HTTP-контракту: усі запити - від оператора (доступ перевіряється в TransactionSecurityIntegrationTest). */
+    @BeforeEach
+    void authenticateAsOperator() {
+        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
+                .defaultRequest(get("/").with(TestJwt.operator())).build();
+    }
     @Autowired FakeTransactionService service;
 
     @BeforeEach
@@ -64,6 +78,12 @@ class TransactionControllerTest {
         StatisticsService statisticsService() {
             return new StatisticsService(null);
         }
+
+        /** Оператор проходить перевірку без звернення до MongoDB. */
+        @Bean
+        HistoryAccess historyAccess() {
+            return new HistoryAccess(null);
+        }
     }
 
     static class FakeTransactionService extends TransactionService {
@@ -77,7 +97,7 @@ class TransactionControllerTest {
         Search onSearch;
 
         FakeTransactionService() {
-            super(null, null);
+            super(null, null, null);
             reset();
         }
 
@@ -110,7 +130,7 @@ class TransactionControllerTest {
                 UUID.randomUUID(), Direction.DEBIT, new Money(new BigDecimal("1000.0000"), "UAH"),
                 new Counterparty("Іван", "UA123", "Bank"), null, TransactionCategory.TRANSFER,
                 List.of("salary"), Instant.parse("2026-10-01T10:00:00Z"),
-                Instant.parse("2026-10-01T10:00:01Z"), TransactionStatus.COMPLETED);
+                Instant.parse("2026-10-01T10:00:01Z"), TransactionStatus.COMPLETED, UUID.randomUUID());
     }
 
     private static String body(UUID eventId, String amount) {
