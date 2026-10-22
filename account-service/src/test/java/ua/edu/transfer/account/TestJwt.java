@@ -1,0 +1,31 @@
+package ua.edu.transfer.account;
+
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+
+import java.util.UUID;
+
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+
+/** JWT, як їх видає Keycloak: sub = id користувача, ролі realm -> ROLE_*. Підпис у тестах не перевіряється. */
+public final class TestJwt {
+
+    public static final UUID CLIENT1 = UUID.fromString("11111111-1111-1111-1111-111111111111");
+    public static final UUID CLIENT2 = UUID.fromString("22222222-2222-2222-2222-222222222222");
+    public static final UUID OPERATOR = UUID.fromString("33333333-3333-3333-3333-333333333333");
+
+    private TestJwt() {
+    }
+
+    public static RequestPostProcessor client(UUID id) {
+        return user(id, "ROLE_CLIENT");
+    }
+
+    public static RequestPostProcessor operator() {
+        return user(OPERATOR, "ROLE_OPERATOR");
+    }
+
+    private static RequestPostProcessor user(UUID id, String role) {
+        return jwt().jwt(j -> j.subject(id.toString())).authorities(new SimpleGrantedAuthority(role));
+    }
+}

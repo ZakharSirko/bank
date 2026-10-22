@@ -7,7 +7,14 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import org.junit.jupiter.api.BeforeEach;
+import ua.edu.transfer.account.TestJwt;
+import ua.edu.transfer.account.security.AccountAccess;
+import ua.edu.transfer.account.security.SecurityConfig;
 import ua.edu.transfer.account.domain.Account;
 import ua.edu.transfer.account.domain.CurrencyCode;
 import ua.edu.transfer.account.exception.AccountNotFoundException;
@@ -21,14 +28,24 @@ import java.util.UUID;
 import static org.hamcrest.Matchers.endsWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /** «Slice»-тест веб-шару: сервіс замокано, перевіряємо HTTP-контракт, валідацію й формат помилок. */
 @WebMvcTest(AccountControllerV1.class)
+@Import({SecurityConfig.class, AccountAccess.class})
 class AccountControllerV1Test {
 
-    @Autowired MockMvc mvc;
+    @Autowired WebApplicationContext context;
+    MockMvc mvc;
+
+    /** Ці тести перевіряють функціональність, а не доступ: усі запити - від імені оператора банку. */
+    @BeforeEach
+    void authenticateAsOperator() {
+        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
+                .defaultRequest(get("/").with(TestJwt.operator())).build();
+    }
     @MockBean AccountService service;
 
     private static Account sample() {

@@ -111,6 +111,10 @@ public class AccountCommandHandler {
     }
 
     private String reserveRejection(Account a, AccountCommand c, BigDecimal amount) {
+        // Авторизація на боці власника даних: transfer-service не знає, чий рахунок, а тут це відомо точно.
+        if (c.initiatorId() != null && !c.initiatorId().equals(a.getOwnerId())) {
+            return "NOT_ACCOUNT_OWNER";
+        }
         if (a.getStatus() != AccountStatus.ACTIVE) {
             return "ACCOUNT_NOT_ACTIVE";
         }
@@ -211,7 +215,8 @@ public class AccountCommandHandler {
                         .map(o -> new TransactionBookedEvent.Counterparty(o.getName(), o.getIban(), null))
                         .orElse(null);
         UUID eventId = deterministicId("booking:" + transferId + ":" + a.getId() + ":" + direction);
-        TransactionBookedEvent event = new TransactionBookedEvent(eventId, transferId, a.getId(), direction.name(),
+        TransactionBookedEvent event = new TransactionBookedEvent(eventId, transferId, a.getId(), a.getOwnerId(),
+                direction.name(),
                 new TransactionBookedEvent.Money(amount, a.getCurrency().name()), counterparty,
                 "TRANSFER", List.of(), entry.getBookedAt());
         // ключ = рахунок: події одного рахунку впорядковані в межах партиції
@@ -228,7 +233,10 @@ public class AccountCommandHandler {
         return CommandResult.replied(type, reason);
     }
 
-    /** Кеш (TransactionAwareCacheManagerProxy) видаляє запис лише після коміту транзакції. */
+    /**
+     * Видаляє рахунок з кешу. TransactionAwareCacheManagerProxy відкладає це до коміту (раніше інший запит
+     * міг би знову закешувати старий баланс), а ResilientCacheManager не дає збою Redis зірвати обробку.
+     */
     private void evictFromCache(UUID accountId) {
         Cache cache = cacheManager.getCache(ACCOUNTS_CACHE);
         if (cache != null) {

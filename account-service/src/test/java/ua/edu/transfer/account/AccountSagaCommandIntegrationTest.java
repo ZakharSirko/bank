@@ -132,6 +132,8 @@ class AccountSagaCommandIntegrationTest {
         assertEquals("UAH", JsonPath.read(debit.value(), "$.amount.currency"));
         assertEquals("TRANSFER", JsonPath.read(debit.value(), "$.category"));
         assertEquals(destination.getIban(), JsonPath.read(debit.value(), "$.counterparty.iban"));
+        assertEquals(source.getOwnerId().toString(), JsonPath.read(debit.value(), "$.ownerId"),
+                "transaction-service перевіряє доступ клієнта за власником рахунку");
         assertNotNull(JsonPath.read(debit.value(), "$.eventId"));
         assertNotNull(JsonPath.read(debit.value(), "$.bookedAt"));
     }
@@ -177,6 +179,26 @@ class AccountSagaCommandIntegrationTest {
         assertBalance(limited.getId(), "1000.00", "150.00");
         assertEquals(List.of("ReserveFailed", "ReserveFailed", "ReserveFailed", "ReserveFailed",
                 "FundsReserved", "ReserveFailed"), replyTypesInOutbox());
+    }
+
+    @Test
+    void reserve_isRejected_whenInitiatorDoesNotOwnSourceAccount() {
+        Account victim = account(CurrencyCode.UAH, "1000.00", null);
+        UUID attacker = UUID.randomUUID();
+        UUID transfer = UUID.randomUUID();
+
+        CommandResult foreign = handler.handle(new AccountCommand(commandId(transfer, "ReserveFunds"), "ReserveFunds",
+                transfer, victim.getId(), victim.getId(), UUID.randomUUID(),
+                new AccountCommand.Amount(new BigDecimal("500.00"), CurrencyCode.UAH), 0, Instant.now(), attacker));
+        UUID own = UUID.randomUUID();
+        CommandResult owner = handler.handle(new AccountCommand(commandId(own, "ReserveFunds"), "ReserveFunds",
+                own, victim.getId(), victim.getId(), UUID.randomUUID(),
+                new AccountCommand.Amount(new BigDecimal("100.00"), CurrencyCode.UAH), 0, Instant.now(),
+                victim.getOwnerId()));
+
+        assertRejected(foreign, "NOT_ACCOUNT_OWNER");
+        assertEquals("FundsReserved", owner.reply());
+        assertBalance(victim.getId(), "1000.00", "100.00");
     }
 
     @Test
@@ -263,7 +285,7 @@ class AccountSagaCommandIntegrationTest {
 
     private static AccountCommand cmd(UUID transfer, String type, UUID accountId, String amount, String currency) {
         return new AccountCommand(commandId(transfer, type), type, transfer, accountId, null, null,
-                new AccountCommand.Amount(new BigDecimal(amount), CurrencyCode.valueOf(currency)), 0, Instant.now());
+                new AccountCommand.Amount(new BigDecimal(amount), CurrencyCode.valueOf(currency)), 0, Instant.now(), null);
     }
 
     private static UUID commandId(UUID transfer, String type) {
