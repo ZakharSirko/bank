@@ -11,6 +11,8 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.containers.KafkaContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -23,6 +25,7 @@ import java.util.UUID;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -52,7 +55,15 @@ class TransferSagaKafkaIntegrationTest {
     @ServiceConnection
     static KafkaContainer kafka = new KafkaContainer(DockerImageName.parse("confluentinc/cp-kafka:7.6.1"));
 
-    @Autowired MockMvc mvc;
+    @Autowired WebApplicationContext context;
+    MockMvc mvc;
+
+    /** Перекази створює клієнт: усі запити - від CLIENT1, рішення оператора - явно від operator(). */
+    @BeforeEach
+    void authenticate() {
+        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
+                .defaultRequest(get("/").with(TestJwt.client(TestJwt.CLIENT1))).build();
+    }
     @Autowired JdbcTemplate jdbc;
 
     @BeforeEach
@@ -123,7 +134,7 @@ class TransferSagaKafkaIntegrationTest {
         String id = submit("1000.15");
 
         awaitStatus(id, "MANUAL_REVIEW");
-        mvc.perform(post("/api/v1/transfers/{id}/review", id)
+        mvc.perform(post("/api/v1/transfers/{id}/review", id).with(TestJwt.operator())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVE\"}"))
                 .andExpect(status().isOk());
 

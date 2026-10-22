@@ -36,7 +36,7 @@ public class SagaMessenger {
 
             CommandMessage payload = new CommandMessage(commandId, command.wireName(), t.getId(), accountId,
                     t.getSourceAccountId(), t.getDestinationAccountId(),
-                    new MoneyDto(t.getAmount(), t.getCurrency()), attempt, Instant.now());
+                    new MoneyDto(t.getAmount(), t.getCurrency()), attempt, Instant.now(), t.getInitiatorId());
             outbox.enqueue(UUID.randomUUID(), topic, key, command.wireName(), payload);
         });
     }
@@ -63,7 +63,8 @@ public class SagaMessenger {
         UUID eventId = UUID.randomUUID();
         TransferEventMessage payload = new TransferEventMessage(eventId, eventType, t.getId(),
                 t.getSourceAccountId(), t.getDestinationAccountId(),
-                new MoneyDto(t.getAmount(), t.getCurrency()), t.getStatus(), t.getReason(), Instant.now());
+                new MoneyDto(t.getAmount(), t.getCurrency()), t.getStatus(), t.getReason(), Instant.now(),
+                t.getInitiatorId());
         outbox.enqueue(eventId, topics.transferEvents(), t.getId().toString(), eventType, payload);
     }
 }

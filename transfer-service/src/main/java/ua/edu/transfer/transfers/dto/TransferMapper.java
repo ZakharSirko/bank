@@ -11,7 +11,7 @@ public final class TransferMapper {
     public static TransferResponse toResponse(Transfer t) {
         return new TransferResponse(t.getId(), t.getSourceAccountId(), t.getDestinationAccountId(),
                 new MoneyDto(t.getAmount(), t.getCurrency()), t.getDescription(), t.getStatus(), t.getReason(),
-                t.getCreatedAt(), t.getUpdatedAt());
+                t.getCreatedAt(), t.getUpdatedAt(), t.getInitiatorId());
     }
 
     public static HistoryEntryResponse toResponse(TransferHistory h) {

@@ -16,6 +16,7 @@ public record TransferEventMessage(
         MoneyDto amount,
         TransferStatus status,
         String reason,
-        Instant occurredAt
+        Instant occurredAt,
+        UUID initiatorId
 ) {
 }

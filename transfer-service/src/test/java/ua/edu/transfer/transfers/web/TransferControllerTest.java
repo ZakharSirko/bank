@@ -7,7 +7,15 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
+import org.junit.jupiter.api.BeforeEach;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import ua.edu.transfer.transfers.TestJwt;
+import ua.edu.transfer.transfers.repository.TransferRepository;
+import ua.edu.transfer.transfers.security.SecurityConfig;
+import ua.edu.transfer.transfers.security.TransferAccess;
 import ua.edu.transfer.transfers.domain.CurrencyCode;
 import ua.edu.transfer.transfers.domain.Transfer;
 import ua.edu.transfer.transfers.dto.CreateResult;
@@ -27,22 +35,33 @@ import static org.hamcrest.Matchers.endsWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /** Slice-тест веб-шару: сервіси замокано, перевіряємо HTTP-контракт, валідацію й формат помилок. */
 @WebMvcTest(TransferController.class)
+@Import({SecurityConfig.class, TransferAccess.class})
 class TransferControllerTest {
 
-    @Autowired MockMvc mvc;
+    @Autowired WebApplicationContext context;
+    MockMvc mvc;
+
+    /** Перекази створює клієнт: усі запити - від CLIENT1, рішення оператора - явно від operator(). */
+    @BeforeEach
+    void authenticate() {
+        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
+                .defaultRequest(get("/").with(TestJwt.client(TestJwt.CLIENT1))).build();
+    }
     @MockBean TransferCommandService commands;
     @MockBean TransferQueryService queries;
     @MockBean TransferSagaService saga;
+    @MockBean TransferRepository transfers; // для TransferAccess (порожній Optional -> 404)
 
     private static Transfer sample() {
         Instant now = Instant.now();
-        return Transfer.create("key-1", UUID.randomUUID(), UUID.randomUUID(), new BigDecimal("1000.0000"),
+        return Transfer.create(TestJwt.CLIENT1, "key-1", UUID.randomUUID(), UUID.randomUUID(), new BigDecimal("1000.0000"),
                 CurrencyCode.UAH, "rent", now, now.plusSeconds(10));
     }
 
@@ -56,7 +75,7 @@ class TransferControllerTest {
     @Test
     void create_returns202_withLocation_andPendingStatus() throws Exception {
         Transfer t = sample();
-        when(commands.create(eq("key-1"), any())).thenReturn(new CreateResult(t, true));
+        when(commands.create(any(), eq("key-1"), any())).thenReturn(new CreateResult(t, true));
 
         mvc.perform(post("/api/v1/transfers").header("Idempotency-Key", "key-1")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -71,7 +90,7 @@ class TransferControllerTest {
     @Test
     void create_replay_returns200_withReplayHeader() throws Exception {
         Transfer t = sample();
-        when(commands.create(eq("key-1"), any())).thenReturn(new CreateResult(t, false));
+        when(commands.create(any(), eq("key-1"), any())).thenReturn(new CreateResult(t, false));
 
         mvc.perform(post("/api/v1/transfers").header("Idempotency-Key", "key-1")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -82,7 +101,7 @@ class TransferControllerTest {
 
     @Test
     void create_sameKeyDifferentPayload_returns409() throws Exception {
-        when(commands.create(any(), any())).thenThrow(new ConflictException("Idempotency-Key was already used"));
+        when(commands.create(any(), any(), any())).thenThrow(new ConflictException("Idempotency-Key was already used"));
 
         mvc.perform(post("/api/v1/transfers").header("Idempotency-Key", "key-1")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -143,7 +162,7 @@ class TransferControllerTest {
 
     @Test
     void list_returnsPageEnvelope() throws Exception {
-        when(queries.search(any(), any()))
+        when(queries.search(any(), any(), any()))
                 .thenReturn(new PageImpl<>(List.of(sample()), PageRequest.of(0, 20), 1));
 
         mvc.perform(get("/api/v1/transfers"))
@@ -154,7 +173,7 @@ class TransferControllerTest {
 
     @Test
     void list_invalidSort_returns400() throws Exception {
-        when(queries.search(any(), any())).thenThrow(new InvalidRequestException("Sorting by 'x' is not supported"));
+        when(queries.search(any(), any(), any())).thenThrow(new InvalidRequestException("Sorting by 'x' is not supported"));
 
         mvc.perform(get("/api/v1/transfers?sort=x,asc")).andExpect(status().isBadRequest());
     }
@@ -163,14 +182,14 @@ class TransferControllerTest {
     void review_wrongState_returns409() throws Exception {
         when(saga.review(any(), any(), any())).thenThrow(new ConflictException("review is possible only in MANUAL_REVIEW"));
 
-        mvc.perform(post("/api/v1/transfers/{id}/review", UUID.randomUUID())
+        mvc.perform(post("/api/v1/transfers/{id}/review", UUID.randomUUID()).with(TestJwt.operator())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVE\"}"))
                 .andExpect(status().isConflict());
     }
 
     @Test
     void review_missingDecision_returns400() throws Exception {
-        mvc.perform(post("/api/v1/transfers/{id}/review", UUID.randomUUID())
+        mvc.perform(post("/api/v1/transfers/{id}/review", UUID.randomUUID()).with(TestJwt.operator())
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors.decision").exists());

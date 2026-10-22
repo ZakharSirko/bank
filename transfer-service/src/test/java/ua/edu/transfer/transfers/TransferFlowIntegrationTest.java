@@ -11,6 +11,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -33,6 +35,7 @@ import java.util.*;
 import java.util.concurrent.*;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -55,7 +58,15 @@ class TransferFlowIntegrationTest {
     @ServiceConnection
     static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
 
-    @Autowired MockMvc mvc;
+    @Autowired WebApplicationContext context;
+    MockMvc mvc;
+
+    /** Перекази створює клієнт: усі запити - від CLIENT1, рішення оператора - явно від operator(). */
+    @BeforeEach
+    void authenticate() {
+        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
+                .defaultRequest(get("/").with(TestJwt.client(TestJwt.CLIENT1))).build();
+    }
     @Autowired JdbcTemplate jdbc;
     @Autowired TransferRepository transfers;
     @Autowired TransferCommandService commands;
@@ -81,7 +92,7 @@ class TransferFlowIntegrationTest {
     }
 
     private UUID newTransfer() {
-        return commands.create("key-" + UUID.randomUUID(), request(UUID.randomUUID(), UUID.randomUUID(), "1000.00"))
+        return commands.create(TestJwt.CLIENT1, "key-" + UUID.randomUUID(), request(UUID.randomUUID(), UUID.randomUUID(), "1000.00"))
                 .transfer().getId();
     }
 
@@ -167,7 +178,7 @@ class TransferFlowIntegrationTest {
         for (int i = 0; i < threads; i++) {
             futures.add(pool.submit(() -> {
                 start.await();
-                return commands.create("race-key", request);
+                return commands.create(TestJwt.CLIENT1, "race-key", request);
             }));
         }
         start.countDown();
@@ -226,9 +237,9 @@ class TransferFlowIntegrationTest {
     void list_filtersPaginatesAndSorts() throws Exception {
         UUID source = UUID.randomUUID();
         for (int i = 1; i <= 5; i++) {
-            commands.create("list-" + i, request(source, UUID.randomUUID(), i + ".00"));
+            commands.create(TestJwt.CLIENT1, "list-" + i, request(source, UUID.randomUUID(), i + ".00"));
         }
-        commands.create("list-other", request(UUID.randomUUID(), UUID.randomUUID(), "99.00"));
+        commands.create(TestJwt.CLIENT1, "list-other", request(UUID.randomUUID(), UUID.randomUUID(), "99.00"));
 
         mvc.perform(get("/api/v1/transfers?sourceAccountId={s}&size=2&page=0&sort=amount,asc", source))
                 .andExpect(status().isOk())
@@ -281,7 +292,7 @@ class TransferFlowIntegrationTest {
 
     @Test
     void saga_commandsAreRoutedToTheRightAccountsAndTopics() {
-        Transfer t = commands.create("route", request(UUID.randomUUID(), UUID.randomUUID(), "10.00")).transfer();
+        Transfer t = commands.create(TestJwt.CLIENT1, "route", request(UUID.randomUUID(), UUID.randomUUID(), "10.00")).transfer();
         drive(t.getId(), FRAUD_APPROVED, FUNDS_RESERVED);
 
         Map<String, Object> reserve = jdbc.queryForMap(

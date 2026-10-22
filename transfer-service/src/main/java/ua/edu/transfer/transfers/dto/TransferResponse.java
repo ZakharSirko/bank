@@ -14,6 +14,7 @@ public record TransferResponse(
         TransferStatus status,
         String reason,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        UUID initiatorId
 ) {
 }

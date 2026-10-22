@@ -10,9 +10,10 @@ import ua.edu.transfer.transfers.exception.InvalidRequestException;
 import ua.edu.transfer.transfers.repository.TransferRepository;
 
 import java.util.Optional;
+import java.util.UUID;
 
 /**
- * Приймання переказу з ідемпотентністю за Idempotency-Key.
+ * Приймання переказу з ідемпотентністю за парою (ініціатор, Idempotency-Key).
  * Навмисно НЕ @Transactional: гонку двох однакових запитів вирішує унікальний індекс у БД,
  * а переможця ми читаємо вже після відкоту програвшої транзакції.
  */
@@ -27,17 +28,18 @@ public class TransferCommandService {
         this.registrar = registrar;
     }
 
-    public CreateResult create(String idempotencyKey, CreateTransferRequest request) {
+    public CreateResult create(UUID initiatorId, String idempotencyKey, CreateTransferRequest request) {
         validate(idempotencyKey, request);
 
-        Optional<Transfer> existing = transfers.findByIdempotencyKey(idempotencyKey);
+        Optional<Transfer> existing = transfers.findByInitiatorIdAndIdempotencyKey(initiatorId, idempotencyKey);
         if (existing.isPresent()) {
             return replay(existing.get(), request);
         }
         try {
-            return new CreateResult(registrar.register(idempotencyKey, request), true);
+            return new CreateResult(registrar.register(initiatorId, idempotencyKey, request), true);
         } catch (DataIntegrityViolationException race) {
-            Transfer winner = transfers.findByIdempotencyKey(idempotencyKey).orElseThrow(() -> race);
+            Transfer winner = transfers.findByInitiatorIdAndIdempotencyKey(initiatorId, idempotencyKey)
+                    .orElseThrow(() -> race);
             return replay(winner, request);
         }
     }

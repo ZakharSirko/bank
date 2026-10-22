@@ -12,6 +12,7 @@ import ua.edu.transfer.transfers.repository.TransferRepository;
 import ua.edu.transfer.transfers.saga.SagaMessenger;
 
 import java.time.Instant;
+import java.util.UUID;
 
 /**
  * Одна атомарна транзакція приймання: переказ + запис в історію + TransferCreated + команда CheckFraud.
@@ -35,9 +36,9 @@ public class TransferRegistrar {
     }
 
     @Transactional
-    public Transfer register(String idempotencyKey, CreateTransferRequest request) {
+    public Transfer register(UUID initiatorId, String idempotencyKey, CreateTransferRequest request) {
         Instant now = Instant.now();
-        Transfer transfer = Transfer.create(idempotencyKey,
+        Transfer transfer = Transfer.create(initiatorId, idempotencyKey,
                 request.sourceAccountId(), request.destinationAccountId(),
                 request.amount().value().setScale(4), request.amount().currency(),
                 request.description(), now, now.plus(props.stepTimeout()));

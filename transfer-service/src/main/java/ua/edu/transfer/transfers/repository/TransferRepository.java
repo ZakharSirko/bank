@@ -15,7 +15,7 @@ import java.util.UUID;
 
 public interface TransferRepository extends JpaRepository<Transfer, UUID>, JpaSpecificationExecutor<Transfer> {
 
-    Optional<Transfer> findByIdempotencyKey(String idempotencyKey);
+    Optional<Transfer> findByInitiatorIdAndIdempotencyKey(UUID initiatorId, String idempotencyKey);
 
     /** SELECT ... FOR UPDATE: відповіді, дублікати й сканер таймаутів для одного переказу виконуються по черзі. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)

@@ -49,7 +49,8 @@ public class TransferQueryService {
         return history.findByTransferIdOrderByIdAsc(id);
     }
 
-    public Page<Transfer> search(TransferFilter filter, Pageable pageable) {
+    /** @param initiatorId null - усі перекази (працівник банку); інакше лише перекази цього користувача */
+    public Page<Transfer> search(TransferFilter filter, UUID initiatorId, Pageable pageable) {
         if (filter.from() != null && filter.to() != null && !filter.from().isBefore(filter.to())) {
             throw new InvalidRequestException("'from' must be before 'to'");
         }
@@ -68,6 +69,6 @@ public class TransferQueryService {
 
         Pageable bounded = PageRequest.of(pageable.getPageNumber(),
                 Math.min(pageable.getPageSize(), MAX_PAGE_SIZE), Sort.by(orders));
-        return transfers.findAll(TransferSpecifications.from(filter), bounded);
+        return transfers.findAll(TransferSpecifications.from(filter, initiatorId), bounded);
     }
 }

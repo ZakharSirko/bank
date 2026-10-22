@@ -9,6 +9,8 @@ import java.util.UUID;
  * Контракт команди (fraud.commands, account.commands).
  * commandId детермінований (transferId + тип команди) і однаковий при повторних відправках:
  * учасник дедуплікує за ним. accountId - рахунок, до якого застосовується операція.
+ * initiatorId - користувач, що створив переказ: Account Service за ним перевіряє, що резерв іде
+ * з рахунку цього користувача (відмова NOT_ACCOUNT_OWNER).
  */
 public record CommandMessage(
         UUID commandId,
@@ -19,6 +21,7 @@ public record CommandMessage(
         UUID destinationAccountId,
         MoneyDto amount,
         int attempt,
-        Instant issuedAt
+        Instant issuedAt,
+        UUID initiatorId
 ) {
 }

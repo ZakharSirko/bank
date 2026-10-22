@@ -15,8 +15,13 @@ public class Transfer {
     @Id
     private UUID id;
 
-    @Column(name = "idempotency_key", nullable = false, unique = true, updatable = false, length = 100)
+    /** Унікальний у межах ініціатора (індекс ux_transfers_initiator_idempotency_key). */
+    @Column(name = "idempotency_key", nullable = false, updatable = false, length = 100)
     private String idempotencyKey;
+
+    /** Хто створив переказ: claim "sub" з JWT. null - перекази, створені до появи автентифікації. */
+    @Column(name = "initiator_id", updatable = false)
+    private UUID initiatorId;
 
     @Column(name = "source_account_id", nullable = false, updatable = false)
     private UUID sourceAccountId;
@@ -61,12 +66,13 @@ public class Transfer {
     protected Transfer() {
     }
 
-    public static Transfer create(String idempotencyKey, UUID sourceAccountId, UUID destinationAccountId,
+    public static Transfer create(UUID initiatorId, String idempotencyKey, UUID sourceAccountId, UUID destinationAccountId,
                                   BigDecimal amount, CurrencyCode currency, String description,
                                   Instant now, Instant firstRetryAt) {
         Transfer t = new Transfer();
         t.id = UUID.randomUUID();
         t.idempotencyKey = idempotencyKey;
+        t.initiatorId = initiatorId;
         t.sourceAccountId = sourceAccountId;
         t.destinationAccountId = destinationAccountId;
         t.amount = amount;
@@ -101,6 +107,7 @@ public class Transfer {
 
     public UUID getId() { return id; }
     public String getIdempotencyKey() { return idempotencyKey; }
+    public UUID getInitiatorId() { return initiatorId; }
     public UUID getSourceAccountId() { return sourceAccountId; }
     public UUID getDestinationAccountId() { return destinationAccountId; }
     public BigDecimal getAmount() { return amount; }

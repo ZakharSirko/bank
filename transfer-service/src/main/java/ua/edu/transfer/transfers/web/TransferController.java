@@ -9,10 +9,14 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import ua.edu.transfer.transfers.dto.*;
 import ua.edu.transfer.transfers.saga.TransferSagaService;
+import ua.edu.transfer.transfers.security.CurrentUser;
+import ua.edu.transfer.transfers.security.TransferAccess;
 import ua.edu.transfer.transfers.service.TransferCommandService;
 import ua.edu.transfer.transfers.service.TransferQueryService;
 
@@ -20,6 +24,11 @@ import java.net.URI;
 import java.util.List;
 import java.util.UUID;
 
+/**
+ * Доступ: переказ створює лише CLIENT (ініціатор = sub токена; що рахунок-відправник його, перевіряє
+ * account-service); CLIENT бачить лише свої перекази; OPERATOR/ADMIN бачать усі й ухвалюють рішення
+ * в ручній перевірці. Працівник банку не створює переказів від імені клієнта (розділення обов'язків).
+ */
 @RestController
 @RequestMapping("/api/v1/transfers")
 @Tag(name = "Transfers")
@@ -28,12 +37,14 @@ public class TransferController {
     private final TransferCommandService commands;
     private final TransferQueryService queries;
     private final TransferSagaService saga;
+    private final TransferAccess access;
 
     public TransferController(TransferCommandService commands, TransferQueryService queries,
-                              TransferSagaService saga) {
+                              TransferSagaService saga, TransferAccess access) {
         this.commands = commands;
         this.queries = queries;
         this.saga = saga;
+        this.access = access;
     }
 
     @PostMapping
@@ -44,9 +55,12 @@ public class TransferController {
     @ApiResponse(responseCode = "200", description = "Idempotent replay: returns the already created transfer (Idempotent-Replay: true)")
     @ApiResponse(responseCode = "400", description = "Validation error or missing Idempotency-Key")
     @ApiResponse(responseCode = "409", description = "Idempotency-Key already used for another request")
+    @ApiResponse(responseCode = "403", description = "Only CLIENT creates transfers")
+    @PreAuthorize("hasRole('CLIENT')")
     public ResponseEntity<TransferResponse> create(@RequestHeader("Idempotency-Key") String idempotencyKey,
-                                                   @Valid @RequestBody CreateTransferRequest request) {
-        CreateResult result = commands.create(idempotencyKey, request);
+                                                   @Valid @RequestBody CreateTransferRequest request,
+                                                   Authentication authentication) {
+        CreateResult result = commands.create(CurrentUser.id(authentication), idempotencyKey, request);
         TransferResponse body = TransferMapper.toResponse(result.transfer());
         if (!result.created()) {
             return ResponseEntity.ok().header("Idempotent-Replay", "true").body(body);
@@ -59,12 +73,15 @@ public class TransferController {
     @GetMapping("/{id}")
     @Operation(summary = "\n" + "Transfer status")
     @ApiResponse(responseCode = "404", description = "Transfer not found")
+    @ApiResponse(responseCode = "403", description = "Transfer was initiated by another client")
+    @PreAuthorize("@transferAccess.canRead(#id, authentication)")
     public TransferResponse get(@PathVariable UUID id) {
         return TransferMapper.toResponse(queries.get(id));
     }
 
     @GetMapping("/{id}/history")
     @Operation(summary = "\n" + "Saga transition history (audit)")
+    @PreAuthorize("@transferAccess.canRead(#id, authentication)")
     public List<HistoryEntryResponse> history(@PathVariable UUID id) {
         return queries.history(id).stream().map(TransferMapper::toResponse).toList();
     }
@@ -76,14 +93,18 @@ public class TransferController {
     public PageResponse<TransferResponse> list(
             @ParameterObject TransferFilter filter,
             @ParameterObject @PageableDefault(size = 20, sort = "createdAt",
-                    direction = Sort.Direction.DESC) Pageable pageable) {
-        return PageResponse.from(queries.search(filter, pageable).map(TransferMapper::toResponse));
+                    direction = Sort.Direction.DESC) Pageable pageable,
+            Authentication authentication) {
+        return PageResponse.from(queries.search(filter, access.visibleInitiator(authentication), pageable)
+                .map(TransferMapper::toResponse));
     }
 
     @PostMapping("/{id}/review")
     @Operation(summary = "\n" + "Operator decision regarding a transfer during manual review",
-            description = "Possible only for status MANUAL_REVIEW. Authentication and roles are not yet connected.")
+            description = "Possible only for status MANUAL_REVIEW. Only OPERATOR or ADMIN.")
     @ApiResponse(responseCode = "409", description = "Transfer is not in manual review")
+    @ApiResponse(responseCode = "403", description = "Only OPERATOR or ADMIN")
+    @PreAuthorize("hasAnyRole('OPERATOR', 'ADMIN')")
     public TransferResponse review(@PathVariable UUID id, @Valid @RequestBody ReviewRequest request) {
         return TransferMapper.toResponse(saga.review(id, request.decision(), request.comment()));
     }

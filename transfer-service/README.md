@@ -48,11 +48,11 @@ stateDiagram-v2
 ## API
 | Метод | Шлях | Опис |
 |---|---|---|
-| POST | `/api/v1/transfers` | Заголовок `Idempotency-Key` обов'язковий. 202 новий, 200 повтор (`Idempotent-Replay: true`), 409 ключ з іншим запитом |
+| POST | `/api/v1/transfers` | Лише роль CLIENT (ініціатор = `sub` токена). Заголовок `Idempotency-Key` обов'язковий і унікальний у межах користувача. 202 новий, 200 повтор (`Idempotent-Replay: true`), 409 ключ з іншим запитом |
 | GET | `/api/v1/transfers/{id}` | Статус |
 | GET | `/api/v1/transfers/{id}/history` | Хронологія переходів саги |
 | GET | `/api/v1/transfers` | Фільтри: `sourceAccountId`, `destinationAccountId`, `status`, `currency`, `from`, `to`; `page`, `size` (≤100), `sort` (createdAt, amount, status) |
-| POST | `/api/v1/transfers/{id}/review` | Рішення оператора, лише для MANUAL_REVIEW (409 в інших станах). Автентифікація ще не підключена |
+| POST | `/api/v1/transfers/{id}/review` | Рішення оператора (роль OPERATOR або ADMIN), лише для MANUAL_REVIEW (409 в інших станах) |
 
 ## Kafka-контракти
 | Топік | Напрямок | Ключ | Повідомлення |
@@ -112,5 +112,6 @@ mvn test        # потребує Docker (Testcontainers: postgres:16, cp-kafka
 
 ## Свідомі обмеження
 - Лише внутрішні перекази (обидва рахунки в системі). Зовнішній банк (Bank Gateway) додається як ще один учасник.
-- Автентифікація та ролі відсутні: `/review` має бути доступний лише оператору.
+- Усі запити - з JWT від Keycloak (realm `bank`); CLIENT бачить лише свої перекази, OPERATOR/ADMIN - усі.
+  Власність рахунку-відправника перевіряє account-service (`ReserveFailed: NOT_ACCOUNT_OWNER`). Деталі - `SECURITY-CACHE-REPORT.md`.
 - `processed_messages` не очищується автоматично.

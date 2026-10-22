@@ -7,15 +7,20 @@ import ua.edu.transfer.transfers.dto.TransferFilter;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 public final class TransferSpecifications {
 
     private TransferSpecifications() {
     }
 
-    public static Specification<Transfer> from(TransferFilter f) {
+    /** @param initiatorId якщо не null - лише перекази цього користувача (клієнт бачить тільки свої) */
+    public static Specification<Transfer> from(TransferFilter f, UUID initiatorId) {
         return (root, query, cb) -> {
             List<Predicate> p = new ArrayList<>();
+            if (initiatorId != null) {
+                p.add(cb.equal(root.get("initiatorId"), initiatorId));
+            }
             if (f.sourceAccountId() != null) {
                 p.add(cb.equal(root.get("sourceAccountId"), f.sourceAccountId()));
             }
