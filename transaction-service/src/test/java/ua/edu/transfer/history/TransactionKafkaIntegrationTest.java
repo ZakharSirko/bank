@@ -87,6 +87,31 @@ class TransactionKafkaIntegrationTest {
         assertEquals(2, repository.count(), "дубль не повинен створити другий документ");
     }
 
+    /** Контракт з account-service: саме такий JSON (TransactionBookedEvent) публікує його outbox. */
+    @Test
+    void consumesBookingEvent_inAccountServiceFormat() throws Exception {
+        UUID eventId = UUID.randomUUID();
+        UUID transfer = UUID.randomUUID();
+        UUID account = UUID.randomUUID();
+        String booking = """
+                {"eventId":"%s","transferId":"%s","accountId":"%s","direction":"CREDIT",
+                 "amount":{"value":300.0000,"currency":"UAH"},
+                 "counterparty":{"name":"Main","iban":"UA213223130000026007233566001"},
+                 "category":"TRANSFER","tags":[],"bookedAt":"2026-10-22T10:15:30.123456Z"}
+                """.formatted(eventId, transfer, account);
+
+        send(account, booking);
+        send(account, booking); // повтор з outbox (at-least-once)
+
+        await().atMost(Duration.ofSeconds(30))
+                .untilAsserted(() -> assertTrue(repository.findByEventId(eventId).isPresent()));
+        var stored = repository.findByEventId(eventId).orElseThrow();
+        assertEquals(transfer, stored.transferId());
+        assertEquals("UA213223130000026007233566001", stored.counterparty().iban());
+        assertEquals(0, new java.math.BigDecimal("300").compareTo(stored.amount().value()));
+        assertEquals(1, repository.count());
+    }
+
     @Test
     void poisonMessage_goesToDlt_andDoesNotBlockPartition() throws Exception {
         UUID account = UUID.randomUUID();
