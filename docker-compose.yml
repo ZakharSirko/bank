@@ -4,13 +4,14 @@
 #   account-db           5433        account-service      (8080)
 #   transfer-db          5434        transfer-service     (8083)
 #   history-db (mongo)   27017       transaction-service  (8081)
-#   redis                6379        account-service (кеш рахунків)
+#   redis                6379        account-service (кеш рахунків), transaction-service (кеш статистики)
 #   kafka                9092        усі три (з хоста); 29092 - для контейнерів у цій мережі
+#   keycloak             8180        усі три (видавець JWT, realm bank; адмінка admin/admin)
 #   kafka-ui             8090        docker compose --profile tools up -d
 #
 # Порти хоста можна змінити змінними ACCOUNT_DB_PORT, TRANSFER_DB_PORT, MONGO_PORT, REDIS_PORT, KAFKA_PORT,
-# KAFKA_UI_PORT (наприклад, якщо 27017 зайнятий локально встановленою MongoDB); тоді сервісам передати
-# DB_URL / MONGO_URI / REDIS_PORT / KAFKA_BOOTSTRAP з тими самими портами.
+# KEYCLOAK_PORT, KAFKA_UI_PORT (наприклад, якщо 27017 зайнятий локально встановленою MongoDB); тоді сервісам передати
+# DB_URL / MONGO_URI / REDIS_PORT / KAFKA_BOOTSTRAP / JWT_ISSUER_URI з тими самими портами.
 # Самі сервіси запускаються з хоста (mvn spring-boot:run), див. INTEGRATION-REPORT.md.
 # Файли docker-compose.yml у теках сервісів лишились для автономного запуску; разом з цим
 # файлом їх не піднімати: вони займають ті самі порти.
@@ -95,6 +96,26 @@ services:
       # топіки створюють самі сервіси (NewTopic, 3 партиції); автостворення приховувало б помилки в назвах
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
     # без тому: дані Kafka живуть, доки живе контейнер (як і в compose account-service)
+
+  # Identity provider (OAuth2/OIDC). Realm "bank" імпортується з infra/keycloak/realm-bank.json:
+  # ролі CLIENT/OPERATOR/ADMIN, dev-користувачі, клієнти bank-web (PKCE) і bank-cli (лише для dev).
+  # Сервіси перевіряють токени за issuer http://localhost:${KEYCLOAK_PORT:-8180}/realms/bank (JWT_ISSUER_URI).
+  keycloak:
+    image: quay.io/keycloak/keycloak:25.0.6
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "${KEYCLOAK_PORT:-8180}:8080"
+    volumes:
+      - ./infra/keycloak:/opt/keycloak/data/import:ro
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
 
   kafka-ui:
     image: provectuslabs/kafka-ui:latest

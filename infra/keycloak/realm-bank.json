@@ -1,0 +1,101 @@
+{
+  "realm": "bank",
+  "displayName": "Bank (dev)",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "accessTokenLifespan": 900,
+  "ssoSessionIdleTimeout": 1800,
+  "bruteForceProtected": true,
+  "roles": {
+    "realm": [
+      { "name": "CLIENT", "description": "Bank customer: own accounts, transfers and history only" },
+      { "name": "OPERATOR", "description": "Bank operator: all accounts and transfers, manual review, account status" },
+      {
+        "name": "ADMIN",
+        "description": "Administrator: everything an operator can do",
+        "composite": true,
+        "composites": { "realm": ["OPERATOR"] }
+      }
+    ]
+  },
+  "users": [
+    {
+      "id": "11111111-1111-1111-1111-111111111111",
+      "username": "client1",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Client",
+      "lastName": "One",
+      "email": "client1@bank.local",
+      "credentials": [{ "type": "password", "value": "client1", "temporary": false }],
+      "realmRoles": ["CLIENT"]
+    },
+    {
+      "id": "22222222-2222-2222-2222-222222222222",
+      "username": "client2",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Client",
+      "lastName": "Two",
+      "email": "client2@bank.local",
+      "credentials": [{ "type": "password", "value": "client2", "temporary": false }],
+      "realmRoles": ["CLIENT"]
+    },
+    {
+      "id": "33333333-3333-3333-3333-333333333333",
+      "username": "operator",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Bank",
+      "lastName": "Operator",
+      "email": "operator@bank.local",
+      "credentials": [{ "type": "password", "value": "operator", "temporary": false }],
+      "realmRoles": ["OPERATOR"]
+    },
+    {
+      "id": "44444444-4444-4444-4444-444444444444",
+      "username": "admin",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Bank",
+      "lastName": "Admin",
+      "email": "admin@bank.local",
+      "credentials": [{ "type": "password", "value": "admin", "temporary": false }],
+      "realmRoles": ["ADMIN"]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "bank-web",
+      "name": "Swagger UI / web front-end",
+      "description": "Public client: Authorization Code + PKCE (S256), no client secret",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:8080/swagger-ui/*",
+        "http://localhost:8081/swagger-ui/*",
+        "http://localhost:8083/swagger-ui/*"
+      ],
+      "webOrigins": ["+"],
+      "attributes": { "pkce.code.challenge.method": "S256", "post.logout.redirect.uris": "+" }
+    },
+    {
+      "clientId": "bank-cli",
+      "name": "Scripts and e2e tests (DEV ONLY)",
+      "description": "Confidential client with Resource Owner Password grant. Never enable in production.",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "bank-cli-dev-secret",
+      "clientAuthenticatorType": "client-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false
+    }
+  ]
+}
