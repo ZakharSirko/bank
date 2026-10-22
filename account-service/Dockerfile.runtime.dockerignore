@@ -1,0 +1,3 @@
+# Для Dockerfile.runtime потрібен лише зібраний jar (загальний .dockerignore виключає target/)
+*
+!target/*.jar
