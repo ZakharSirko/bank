@@ -81,6 +81,15 @@ class AccountSecurityIntegrationTest {
     }
 
     @Test
+    void requestId_fromGateway_isEchoed_otherwiseGenerated() throws Exception {
+        mvc.perform(get("/api/v1/accounts").with(client(CLIENT1)).header("X-Request-Id", "gw-req-0001"))
+                .andExpect(header().string("X-Request-Id", "gw-req-0001"));
+        mvc.perform(get("/api/v1/accounts").header("X-Request-Id", "<script>"))   // і для 401 теж
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("X-Request-Id", org.hamcrest.Matchers.matchesPattern("[0-9a-f-]{36}")));
+    }
+
+    @Test
     void swaggerDocs_arePublic() throws Exception {
         mvc.perform(get("/v3/api-docs/v1"))
                 .andExpect(status().isOk())

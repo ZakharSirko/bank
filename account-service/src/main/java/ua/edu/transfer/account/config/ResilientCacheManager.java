@@ -1,14 +1,19 @@
 package ua.edu.transfer.account.config;
 
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 
+import java.time.Duration;
 import java.util.Collection;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 /**
  * Кеш - оптимізація, а не джерело істини: збій Redis не має перетворюватись на помилку запиту.
@@ -17,16 +22,46 @@ import java.util.concurrent.ConcurrentMap;
  * Чому не тільки CacheErrorHandler: він охоплює виклики з анотацій, але TransactionAwareCacheManagerProxy
  * відкладає put/evict до afterCommit, і там виняток Redis вилетів би вже після коміту, повз обробник.
  * Ця обгортка стоїть під транзакційним декоратором, тож захищає і відкладені операції.
+ * <p>
+ * <b>Circuit breaker.</b> Коли Redis не відмовляє одразу, а "висить", кожна операція чекає таймаут
+ * (spring.data.redis.timeout) і запит до API сповільнюється на секунди. Після серії збоїв breaker
+ * відкривається: get/put одразу йдуть повз Redis (промах), без очікування; через waitDurationInOpenState
+ * кілька пробних викликів перевіряють, чи Redis повернувся. evict/clear виконуються завжди (лише
+ * фіксуючи результат у breaker): пропущене видалення залишило б у кеші застарілий баланс до кінця TTL.
  */
 public class ResilientCacheManager implements CacheManager {
 
     private static final Logger log = LoggerFactory.getLogger(ResilientCacheManager.class);
 
     private final CacheManager delegate;
+    private final CircuitBreaker breaker;
     private final ConcurrentMap<String, Cache> caches = new ConcurrentHashMap<>();
 
     public ResilientCacheManager(CacheManager delegate) {
+        this(delegate, defaultBreaker());
+    }
+
+    ResilientCacheManager(CacheManager delegate, CircuitBreaker breaker) {
         this.delegate = delegate;
+        this.breaker = breaker;
+        breaker.getEventPublisher().onStateTransition(e ->
+                log.warn("Redis cache circuit breaker: {}", e.getStateTransition()));
+    }
+
+    static CircuitBreaker defaultBreaker() {
+        return CircuitBreaker.of("redis-cache", CircuitBreakerConfig.custom()
+                .slidingWindowSize(10)
+                .minimumNumberOfCalls(5)
+                .failureRateThreshold(50)
+                .slowCallDurationThreshold(Duration.ofMillis(500))
+                .slowCallRateThreshold(80)
+                .waitDurationInOpenState(Duration.ofSeconds(30))
+                .permittedNumberOfCallsInHalfOpenState(2)
+                .build());
+    }
+
+    CircuitBreaker breaker() {
+        return breaker;
     }
 
     @Override
@@ -42,7 +77,7 @@ public class ResilientCacheManager implements CacheManager {
         return delegate.getCacheNames();
     }
 
-    static final class ResilientCache implements Cache {
+    final class ResilientCache implements Cache {
 
         private final Cache target;
 
@@ -62,22 +97,12 @@ public class ResilientCacheManager implements CacheManager {
 
         @Override
         public ValueWrapper get(Object key) {
-            try {
-                return target.get(key);
-            } catch (RuntimeException e) {
-                warn("get", key, e);
-                return null;
-            }
+            return guarded("get", key, () -> target.get(key), null, false);
         }
 
         @Override
         public <T> T get(Object key, Class<T> type) {
-            try {
-                return target.get(key, type);
-            } catch (RuntimeException e) {
-                warn("get", key, e);
-                return null;
-            }
+            return guarded("get", key, () -> target.get(key, type), null, false);
         }
 
         @Override
@@ -98,44 +123,54 @@ public class ResilientCacheManager implements CacheManager {
 
         @Override
         public void put(Object key, Object value) {
-            try {
+            guarded("put", key, () -> {
                 target.put(key, value);
-            } catch (RuntimeException e) {
-                warn("put", key, e);
-            }
+                return null;
+            }, null, false);
         }
 
         @Override
         public void evict(Object key) {
-            try {
-                target.evict(key);
-            } catch (RuntimeException e) {
-                warn("evict", key, e); // запис застаріє сам за TTL
-            }
+            guarded("evict", key, () -> {
+                target.evict(key); // запис застаріє сам за TTL, якщо видалити не вдалося
+                return null;
+            }, null, true);
         }
 
         @Override
         public boolean evictIfPresent(Object key) {
-            try {
-                return target.evictIfPresent(key);
-            } catch (RuntimeException e) {
-                warn("evict", key, e);
-                return false;
-            }
+            return guarded("evict", key, () -> target.evictIfPresent(key), false, true);
         }
 
         @Override
         public void clear() {
-            try {
+            guarded("clear", "*", () -> {
                 target.clear();
-            } catch (RuntimeException e) {
-                warn("clear", "*", e);
-            }
+                return null;
+            }, null, true);
         }
 
-        private void warn(String operation, Object key, RuntimeException e) {
-            log.warn("Cache '{}' {} failed for key {}, falling back to the database: {}",
-                    target.getName(), operation, key, e.toString());
+        /** @param always виконати навіть при відкритому breaker (видалення важливіше за швидкість) */
+        private <T> T guarded(String operation, Object key, Supplier<T> call, T fallback, boolean always) {
+            boolean permitted = breaker.tryAcquirePermission();
+            if (!permitted && !always) {
+                return fallback; // breaker відкритий: не чекаємо на Redis
+            }
+            long start = System.nanoTime();
+            try {
+                T result = call.get();
+                if (permitted) {
+                    breaker.onSuccess(System.nanoTime() - start, TimeUnit.NANOSECONDS);
+                }
+                return result;
+            } catch (RuntimeException e) {
+                if (permitted) {
+                    breaker.onError(System.nanoTime() - start, TimeUnit.NANOSECONDS, e);
+                }
+                log.warn("Cache '{}' {} failed for key {}, falling back to the database: {}",
+                        target.getName(), operation, key, e.toString());
+                return fallback;
+            }
         }
     }
 }
