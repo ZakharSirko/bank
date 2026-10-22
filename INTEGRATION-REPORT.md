@@ -177,11 +177,16 @@
 
 ## Запуск
 
+> Оновлено в гілці `security-and-cache`: API всіх сервісів тепер вимагає JWT від Keycloak (входить у кореневий
+> `docker-compose.yml`, порт 8180). Ролі, правила доступу, кеш і dev-користувачі описано в `SECURITY-CACHE-REPORT.md`.
+
 ```bash
-docker compose up -d                                   # з кореня
+docker compose up -d                                   # з кореня: БД, Mongo, Redis, Kafka, Keycloak
 cd account-service     && mvn spring-boot:run          # 8080
 cd transaction-service && mvn spring-boot:run          # 8081
 cd transfer-service    && SPRING_PROFILES_ACTIVE=simulator SIMULATOR_ACCOUNT_ENABLED=false mvn spring-boot:run   # 8083
+# токен (dev): curl -X POST localhost:8180/realms/bank/protocol/openid-connect/token -d grant_type=password \
+#   -d client_id=bank-cli -d client_secret=bank-cli-dev-secret -d username=client1 -d password=client1
 ```
 Якщо 27017 зайнятий локальною MongoDB: `MONGO_PORT=27018 docker compose up -d` і `MONGO_URI=mongodb://localhost:27018/history_db` для transaction-service.
 Стек з `account-service/docker-compose.yml` одночасно з кореневим не запускати: вони займають ті самі порти.
