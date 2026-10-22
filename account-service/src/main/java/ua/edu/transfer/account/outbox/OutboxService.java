@@ -33,9 +33,19 @@ public class OutboxService {
         Instant now = Instant.now();
         AccountEventPayload payload = new AccountEventPayload(eventId, eventType, a.getId(), a.getOwnerId(),
                 a.getIban(), a.getName(), a.getCurrency(), a.getStatus(), a.getDailyLimit(), now);
+        enqueue(eventId, "Account", a.getId().toString(), eventType, ACCOUNT_EVENTS_TOPIC, payload);
+    }
+
+    /**
+     * Довільне повідомлення в довільний топік. aggregateId стає ключем Kafka-запису,
+     * тобто визначає партицію і порядок доставки.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void enqueue(UUID eventId, String aggregateType, String aggregateId, String eventType,
+                        String topic, Object payload) {
         try {
-            repository.save(new OutboxEvent(eventId, "Account", a.getId().toString(), eventType,
-                    ACCOUNT_EVENTS_TOPIC, mapper.writeValueAsString(payload), now));
+            repository.save(new OutboxEvent(eventId, aggregateType, aggregateId, eventType,
+                    topic, mapper.writeValueAsString(payload), Instant.now()));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Cannot serialize " + eventType, e);
         }

@@ -12,7 +12,7 @@ public final class AccountMapper {
 
     public static AccountResponse toV1(Account a) {
         return new AccountResponse(a.getId(), a.getOwnerId(), a.getIban(), a.getName(),
-                a.getCurrency(), a.getBalance(), a.getDailyLimit(), a.getStatus(),
+                a.getCurrency(), a.getBalance(), a.getReserved(), a.getAvailableBalance(), a.getDailyLimit(), a.getStatus(),
                 a.getCreatedAt(), a.getUpdatedAt(), a.getVersion());
     }
 

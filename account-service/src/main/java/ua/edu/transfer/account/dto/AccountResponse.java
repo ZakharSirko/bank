@@ -15,6 +15,8 @@ public record AccountResponse(
         String name,
         CurrencyCode currency,
         BigDecimal balance,
+        BigDecimal reserved,
+        BigDecimal availableBalance,
         BigDecimal dailyLimit,
         AccountStatus status,
         Instant createdAt,

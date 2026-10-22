@@ -17,6 +17,9 @@ public class Account {
     public CurrencyCode getCurrency() { return currency; }
     public String getName() { return name; }
     public BigDecimal getBalance() { return balance; }
+    /** null лише для записів кешу, створених до появи поля. */
+    public BigDecimal getReserved() { return reserved == null ? BigDecimal.ZERO : reserved; }
+    public BigDecimal getAvailableBalance() { return balance.subtract(getReserved()); }
     public BigDecimal getDailyLimit() { return dailyLimit; }
     public AccountStatus getStatus() { return status; }
     public Instant getCreatedAt() { return createdAt; }
@@ -42,6 +45,10 @@ public class Account {
     /** Змінюється лише через ledger/сагу (наступні етапи), не через CRUD. */
     @Column(nullable = false, precision = 19, scale = 4)
     private BigDecimal balance;
+
+    /** Сума активних резервів під перекази (сага). Не може перевищувати balance. */
+    @Column(nullable = false, precision = 19, scale = 4)
+    private BigDecimal reserved;
 
     @Column(name = "daily_limit", precision = 19, scale = 2)
     private BigDecimal dailyLimit;
@@ -73,6 +80,7 @@ public class Account {
         a.name = name;
         a.dailyLimit = dailyLimit;
         a.balance = BigDecimal.ZERO.setScale(4);
+        a.reserved = BigDecimal.ZERO.setScale(4);
         a.status = AccountStatus.ACTIVE;
         a.createdAt = Instant.now();
         a.updatedAt = a.createdAt;
@@ -98,8 +106,50 @@ public class Account {
         if (target == AccountStatus.CLOSED && balance.signum() != 0) {
             throw new ConflictException("Account balance must be zero before closing");
         }
+        if (target == AccountStatus.CLOSED && getReserved().signum() != 0) {
+            throw new ConflictException("Account has funds reserved for transfers in progress");
+        }
         this.status = target;
         this.updatedAt = Instant.now();
+    }
+
+    // Операції саги. Бізнес-перевірки (статус, валюта, достатність) робить обробник команд,
+    // щоб повернути оркестратору причину відмови; тут лише інваріанти.
+
+    public void reserve(BigDecimal amount) {
+        requirePositive(amount);
+        if (getAvailableBalance().compareTo(amount) < 0) {
+            throw new IllegalStateException("Insufficient available balance on account " + id);
+        }
+        this.reserved = getReserved().add(amount);
+        this.updatedAt = Instant.now();
+    }
+
+    public void releaseReserve(BigDecimal amount) {
+        requirePositive(amount);
+        if (getReserved().compareTo(amount) < 0) {
+            throw new IllegalStateException("Cannot release more than reserved on account " + id);
+        }
+        this.reserved = getReserved().subtract(amount);
+        this.updatedAt = Instant.now();
+    }
+
+    /** Фіналізація списання: зарезервована сума залишає рахунок. */
+    public void debitReserved(BigDecimal amount) {
+        releaseReserve(amount);
+        this.balance = balance.subtract(amount);
+    }
+
+    public void credit(BigDecimal amount) {
+        requirePositive(amount);
+        this.balance = balance.add(amount);
+        this.updatedAt = Instant.now();
+    }
+
+    private static void requirePositive(BigDecimal amount) {
+        if (amount == null || amount.signum() <= 0) {
+            throw new IllegalArgumentException("Amount must be positive");
+        }
     }
 
 }

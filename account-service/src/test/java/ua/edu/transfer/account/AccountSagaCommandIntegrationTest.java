@@ -1,0 +1,340 @@
+package ua.edu.transfer.account;
+
+import com.jayway.jsonpath.JsonPath;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.KafkaContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.utility.DockerImageName;
+import ua.edu.transfer.account.config.TopicProperties;
+import ua.edu.transfer.account.domain.Account;
+import ua.edu.transfer.account.domain.AccountStatus;
+import ua.edu.transfer.account.domain.CurrencyCode;
+import ua.edu.transfer.account.domain.LedgerEntry;
+import ua.edu.transfer.account.outbox.OutboxEvent;
+import ua.edu.transfer.account.outbox.OutboxEventRepository;
+import ua.edu.transfer.account.repository.AccountRepository;
+import ua.edu.transfer.account.repository.LedgerEntryRepository;
+import ua.edu.transfer.account.saga.AccountCommand;
+import ua.edu.transfer.account.saga.AccountCommandHandler;
+import ua.edu.transfer.account.saga.CommandResult;
+import ua.edu.transfer.account.service.AccountService;
+
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Account Service як учасник саги: команди з account.commands -> баланс/резерв/ledger у PostgreSQL ->
+ * відповіді в account.replies і проводки в transaction.events через outbox. Формат команд такий самий,
+ * як у CommandMessage transfer-service (commandId = UUID(transferId + ":" + тип команди)).
+ */
+@SpringBootTest(properties = "outbox.publisher.poll-interval-ms=100")
+@Testcontainers
+class AccountSagaCommandIntegrationTest {
+
+    private static final Duration WAIT = Duration.ofSeconds(30);
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @Container
+    @ServiceConnection
+    static KafkaContainer kafka = new KafkaContainer(DockerImageName.parse("confluentinc/cp-kafka:7.6.1"));
+
+    @Container
+    static GenericContainer<?> redis = new GenericContainer<>(DockerImageName.parse("redis:7-alpine"))
+            .withExposedPorts(6379);
+
+    @DynamicPropertySource
+    static void redisProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.data.redis.host", redis::getHost);
+        registry.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+    }
+
+    @Autowired KafkaTemplate<String, String> kafkaTemplate;
+    @Autowired TopicProperties topics;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired AccountRepository accounts;
+    @Autowired LedgerEntryRepository ledger;
+    @Autowired OutboxEventRepository outbox;
+    @Autowired AccountService accountService;
+    @Autowired AccountCommandHandler handler;
+    @Autowired CacheManager cacheManager;
+
+    @BeforeEach
+    void clean() {
+        jdbc.execute("TRUNCATE processed_messages, outbox_events, ledger_entries, fund_reservations, accounts CASCADE");
+        cacheManager.getCache("accounts").clear();
+    }
+
+    // ---------- наскрізно через Kafka ----------
+
+    @Test
+    void fullSaga_viaKafka_movesMoney_andPublishesBookingsForHistory() throws Exception {
+        Account source = account(CurrencyCode.UAH, "1000.00", null);
+        Account destination = account(CurrencyCode.UAH, "0", null);
+        UUID transfer = UUID.randomUUID();
+
+        send(command(transfer, "ReserveFunds", source.getId(), source, destination, "300.00", "UAH"));
+        assertEquals("FundsReserved", JsonPath.read(awaitReplies(transfer, 1).get(0).value(), "$.eventType"));
+        assertBalance(source.getId(), "1000.00", "300.00");
+
+        send(command(transfer, "CreditBeneficiary", destination.getId(), source, destination, "300.00", "UAH"));
+        assertEquals("Credited", JsonPath.read(awaitReplies(transfer, 2).get(1).value(), "$.eventType"));
+        assertBalance(destination.getId(), "300.00", "0");
+
+        send(command(transfer, "ConfirmDebit", source.getId(), source, destination, "300.00", "UAH"));
+        ConsumerRecord<String, String> debited = awaitReplies(transfer, 3).get(2);
+        assertEquals("Debited", JsonPath.read(debited.value(), "$.eventType"));
+        assertEquals(transfer.toString(), debited.key(), "account.replies key = transferId");
+        assertEquals(transfer.toString(), JsonPath.read(debited.value(), "$.transferId"));
+        assertBalance(source.getId(), "700.00", "0");
+
+        // ledger: дві проводки, по одній на кожен рахунок
+        List<LedgerEntry> entries = ledger.findByTransferIdOrderById(transfer);
+        assertEquals(List.of(LedgerEntry.Direction.CREDIT, LedgerEntry.Direction.DEBIT),
+                entries.stream().map(LedgerEntry::getDirection).toList());
+
+        // transaction.events: формат IngestTransactionRequest transaction-service
+        List<ConsumerRecord<String, String>> bookings = awaitRecords(topics.transactionEvents(), transfer, 2);
+        ConsumerRecord<String, String> debit = bookings.stream()
+                .filter(r -> "DEBIT".equals(JsonPath.read(r.value(), "$.direction"))).findFirst().orElseThrow();
+        assertEquals(source.getId().toString(), debit.key(), "transaction.events key = accountId");
+        assertEquals(source.getId().toString(), JsonPath.read(debit.value(), "$.accountId"));
+        assertEquals(0, new BigDecimal("300").compareTo(
+                new BigDecimal(JsonPath.read(debit.value(), "$.amount.value").toString())));
+        assertEquals("UAH", JsonPath.read(debit.value(), "$.amount.currency"));
+        assertEquals("TRANSFER", JsonPath.read(debit.value(), "$.category"));
+        assertEquals(destination.getIban(), JsonPath.read(debit.value(), "$.counterparty.iban"));
+        assertNotNull(JsonPath.read(debit.value(), "$.eventId"));
+        assertNotNull(JsonPath.read(debit.value(), "$.bookedAt"));
+    }
+
+    @Test
+    void redeliveredCommand_isAppliedOnce_andAnsweredOnce() throws Exception {
+        Account source = account(CurrencyCode.UAH, "1000.00", null);
+        Account destination = account(CurrencyCode.UAH, "0", null);
+        UUID transfer = UUID.randomUUID();
+        String reserve = command(transfer, "ReserveFunds", source.getId(), source, destination, "250.00", "UAH");
+
+        send(reserve);
+        send(reserve); // повторна доставка: той самий commandId
+
+        awaitReplies(transfer, 1);
+        Thread.sleep(2_000); // даємо дублікату шанс бути (помилково) обробленим
+        assertEquals(1, awaitReplies(transfer, 1).size());
+        assertBalance(source.getId(), "1000.00", "250.00");
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM processed_messages", Integer.class));
+    }
+
+    // ---------- бізнес-правила (виклик обробника напряму) ----------
+
+    @Test
+    void reserve_isRejected_whenFundsInsufficient_orAccountInvalid() {
+        Account poor = account(CurrencyCode.UAH, "100.00", null);
+        Account usd = account(CurrencyCode.USD, "1000.00", null);
+        Account blocked = account(CurrencyCode.UAH, "1000.00", null);
+        Account limited = account(CurrencyCode.UAH, "1000.00", "200.00");
+        accountService.changeStatus(blocked.getId(), AccountStatus.BLOCKED);
+
+        assertRejected(reserve(poor, "100.01", "UAH"), "INSUFFICIENT_FUNDS");
+        assertRejected(reserve(usd, "10.00", "UAH"), "CURRENCY_MISMATCH");
+        assertRejected(reserve(blocked, "10.00", "UAH"), "ACCOUNT_NOT_ACTIVE");
+        assertRejected(handler.handle(cmd(UUID.randomUUID(), "ReserveFunds", UUID.randomUUID(), "1.00", "UAH")),
+                "ACCOUNT_NOT_FOUND");
+
+        // денний ліміт рахує вже утримані суми
+        assertEquals("FundsReserved", reserve(limited, "150.00", "UAH").reply());
+        assertRejected(reserve(limited, "60.00", "UAH"), "DAILY_LIMIT_EXCEEDED");
+
+        assertBalance(poor.getId(), "100.00", "0");
+        assertBalance(limited.getId(), "1000.00", "150.00");
+        assertEquals(List.of("ReserveFailed", "ReserveFailed", "ReserveFailed", "ReserveFailed",
+                "FundsReserved", "ReserveFailed"), replyTypesInOutbox());
+    }
+
+    @Test
+    void credit_isRejected_forInactiveBeneficiary() {
+        Account closed = account(CurrencyCode.UAH, "0", null);
+        accountService.close(closed.getId());
+
+        CommandResult result = handler.handle(cmd(UUID.randomUUID(), "CreditBeneficiary", closed.getId(), "10.00", "UAH"));
+
+        assertEquals("CreditFailed", result.reply());
+        assertEquals("BENEFICIARY_NOT_ACTIVE", result.reason());
+        assertBalance(closed.getId(), "0", "0");
+    }
+
+    @Test
+    void compensation_releasesReservation_withoutTouchingBalance() {
+        Account source = account(CurrencyCode.UAH, "500.00", null);
+        UUID transfer = UUID.randomUUID();
+
+        handler.handle(cmd(transfer, "ReserveFunds", source.getId(), "200.00", "UAH"));
+        assertBalance(source.getId(), "500.00", "200.00");
+
+        CommandResult released = handler.handle(cmd(transfer, "ReleaseFunds", source.getId(), "200.00", "UAH"));
+        CommandResult again = handler.handle(cmd(transfer, "ReleaseFunds", source.getId(), "200.00", "UAH"));
+
+        assertEquals("FundsReleased", released.reply());
+        assertEquals(CommandResult.Status.DUPLICATE, again.status());
+        assertBalance(source.getId(), "500.00", "0");
+        assertTrue(ledger.findByTransferIdOrderById(transfer).isEmpty(), "no money moved -> no ledger entries");
+    }
+
+    @Test
+    void releaseBeforeReserve_leavesTombstone_soLateReserveIsRefused() {
+        Account source = account(CurrencyCode.UAH, "500.00", null);
+        UUID transfer = UUID.randomUUID();
+
+        assertEquals("FundsReleased",
+                handler.handle(cmd(transfer, "ReleaseFunds", source.getId(), "100.00", "UAH")).reply());
+        CommandResult lateReserve = handler.handle(cmd(transfer, "ReserveFunds", source.getId(), "100.00", "UAH"));
+
+        assertRejected(lateReserve, "RESERVATION_CANCELLED");
+        assertBalance(source.getId(), "500.00", "0");
+    }
+
+    @Test
+    void confirmDebit_withoutReservation_givesNoReply() {
+        Account source = account(CurrencyCode.UAH, "500.00", null);
+
+        CommandResult result = handler.handle(cmd(UUID.randomUUID(), "ConfirmDebit", source.getId(), "100.00", "UAH"));
+
+        assertEquals(CommandResult.Status.UNRESOLVED, result.status());
+        assertTrue(replyTypesInOutbox().isEmpty());
+        assertBalance(source.getId(), "500.00", "0");
+    }
+
+    @Test
+    void balanceChange_evictsCachedAccount() {
+        Account source = account(CurrencyCode.UAH, "500.00", null);
+        accountService.get(source.getId()); // кешуємо
+        Cache cache = cacheManager.getCache("accounts");
+        assertNotNull(cache.get(source.getId()));
+
+        handler.handle(cmd(UUID.randomUUID(), "ReserveFunds", source.getId(), "120.00", "UAH"));
+
+        assertNull(cache.get(source.getId()), "stale balance must not stay in Redis");
+        assertEquals(0, new BigDecimal("120.00").compareTo(accountService.get(source.getId()).getReserved()));
+    }
+
+    // ---------- допоміжне ----------
+
+    private Account account(CurrencyCode currency, String balance, String dailyLimit) {
+        String iban = "UA" + ThreadLocalRandom.current().ints(27, 0, 10)
+                .collect(StringBuilder::new, StringBuilder::append, StringBuilder::append);
+        Account a = accounts.save(Account.open(UUID.randomUUID(), iban, currency, "acc",
+                dailyLimit == null ? null : new BigDecimal(dailyLimit)));
+        // поповнення API ще немає: баланс задаємо напряму
+        jdbc.update("UPDATE accounts SET balance = ? WHERE id = ?", new BigDecimal(balance), a.getId());
+        return a;
+    }
+
+    private CommandResult reserve(Account a, String amount, String currency) {
+        return handler.handle(cmd(UUID.randomUUID(), "ReserveFunds", a.getId(), amount, currency));
+    }
+
+    private static AccountCommand cmd(UUID transfer, String type, UUID accountId, String amount, String currency) {
+        return new AccountCommand(commandId(transfer, type), type, transfer, accountId, null, null,
+                new AccountCommand.Amount(new BigDecimal(amount), CurrencyCode.valueOf(currency)), 0, Instant.now());
+    }
+
+    private static UUID commandId(UUID transfer, String type) {
+        return UUID.nameUUIDFromBytes((transfer + ":" + type).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** JSON у форматі CommandMessage transfer-service. */
+    private static String command(UUID transfer, String type, UUID accountId, Account source, Account destination,
+                                  String amount, String currency) {
+        return """
+                {"commandId":"%s","commandType":"%s","transferId":"%s","accountId":"%s",
+                 "sourceAccountId":"%s","destinationAccountId":"%s",
+                 "amount":{"value":%s,"currency":"%s"},"attempt":0,"issuedAt":"%s"}
+                """.formatted(commandId(transfer, type), type, transfer, accountId, source.getId(),
+                destination.getId(), amount, currency, Instant.now());
+    }
+
+    private void send(String json) throws Exception {
+        String key = JsonPath.read(json, "$.accountId");
+        kafkaTemplate.send(topics.accountCommands(), key, json).get();
+    }
+
+    private void assertRejected(CommandResult result, String reason) {
+        assertEquals("ReserveFailed", result.reply());
+        assertEquals(reason, result.reason());
+    }
+
+    private void assertBalance(UUID id, String balance, String reserved) {
+        Account a = accounts.findById(id).orElseThrow();
+        assertEquals(0, new BigDecimal(balance).compareTo(a.getBalance()), "balance");
+        assertEquals(0, new BigDecimal(reserved).compareTo(a.getReserved()), "reserved");
+    }
+
+    private List<String> replyTypesInOutbox() {
+        return outbox.findAll(org.springframework.data.domain.Sort.by("id")).stream()
+                .filter(e -> e.getTopic().equals(topics.accountReplies()))
+                .map(OutboxEvent::getEventType).toList();
+    }
+
+    private List<ConsumerRecord<String, String>> awaitReplies(UUID transfer, int count) {
+        return awaitRecords(topics.accountReplies(), transfer, count);
+    }
+
+    /** Читає топік з початку, доки не набереться count записів цього переказу (або минуть 30 с). */
+    private List<ConsumerRecord<String, String>> awaitRecords(String topic, UUID transfer, int count) {
+        Map<String, Object> props = Map.of(
+                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
+                ConsumerConfig.GROUP_ID_CONFIG, "test-" + UUID.randomUUID(),
+                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
+                ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
+                ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
+        List<ConsumerRecord<String, String>> found = new ArrayList<>();
+        try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
+            consumer.subscribe(List.of(topic));
+            long deadline = System.currentTimeMillis() + WAIT.toMillis();
+            while (found.size() < count && System.currentTimeMillis() < deadline) {
+                for (ConsumerRecord<String, String> r : consumer.poll(Duration.ofMillis(500))) {
+                    if (transfer.toString().equals(JsonPath.read(r.value(), "$.transferId"))) {
+                        found.add(r);
+                    }
+                }
+            }
+            // ще трохи читаємо, щоб помітити зайві (дубльовані) записи
+            for (ConsumerRecord<String, String> r : consumer.poll(Duration.ofMillis(1_000))) {
+                if (transfer.toString().equals(JsonPath.read(r.value(), "$.transferId"))) {
+                    found.add(r);
+                }
+            }
+        }
+        assertTrue(found.size() >= count, () -> "expected " + count + " records in " + topic + ", got " + found.size());
+        found.sort(java.util.Comparator.comparing(r -> r.timestamp()));
+        return found;
+    }
+}
