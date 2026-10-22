@@ -179,6 +179,10 @@
 
 > Оновлено в гілці `security-and-cache`: API всіх сервісів тепер вимагає JWT від Keycloak (входить у кореневий
 > `docker-compose.yml`, порт 8180). Ролі, правила доступу, кеш і dev-користувачі описано в `SECURITY-CACHE-REPORT.md`.
+>
+> Оновлено в гілці `api-gateway`: єдина точка входу — API Gateway на порту 8088. Усе в Docker:
+> `mvn -DskipTests package` у кожній теці сервісу, далі `docker compose --profile apps up -d --build`; назовні опубліковано лише gateway.
+> Деталі — `API-GATEWAY-REPORT.md`. Нижче — dev-запуск сервісів з хоста.
 
 ```bash
 docker compose up -d                                   # з кореня: БД, Mongo, Redis, Kafka, Keycloak
