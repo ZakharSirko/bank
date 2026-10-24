@@ -10,9 +10,15 @@
 #   keycloak             8180        усі три (видавець JWT, realm bank; адмінка admin/admin)
 #   kafka-ui             8090        docker compose --profile tools up -d
 #   api-gateway          8088        єдина точка входу (профіль apps; сервіси - лише у внутрішній мережі)
+#   jaeger               16686       UI трасування (профілі apps і observability); OTLP 4318 - лише внутрішній
+#   prometheus           9091        метрики (профіль observability): docker compose --profile apps --profile observability up -d
+#   grafana              3001        дашборд «Bank overview» (профіль observability; admin/admin)
+#
+# Actuator застосунків (health, prometheus) - на внутрішньому порту 9090 кожного контейнера: не опублікований
+# і без маршруту в gateway; його читають healthcheck-и compose і Prometheus.
 #
 # Порти хоста можна змінити змінними ACCOUNT_DB_PORT, TRANSFER_DB_PORT, FRAUD_DB_PORT, MONGO_PORT, REDIS_PORT, KAFKA_PORT,
-# KEYCLOAK_PORT, KAFKA_UI_PORT (наприклад, якщо 27017 зайнятий локально встановленою MongoDB); тоді сервісам передати
+# KEYCLOAK_PORT, KAFKA_UI_PORT, JAEGER_UI_PORT, PROMETHEUS_PORT, GRAFANA_PORT (наприклад, якщо 27017 зайнятий локально встановленою MongoDB); тоді сервісам передати
 # DB_URL / MONGO_URI / REDIS_PORT / KAFKA_BOOTSTRAP / JWT_ISSUER_URI з тими самими портами.
 # Сервіси: або з хоста (mvn spring-boot:run, dev), або в контейнерах: docker compose --profile apps up -d --build.
 # Файли docker-compose.yml у теках сервісів лишились для автономного запуску; разом з цим
@@ -157,6 +163,15 @@ services:
       JWT_JWK_SET_URI: http://keycloak:8080/realms/bank/protocol/openid-connect/certs
       SERVER_PORT: "8080"
       SHOW_SQL: "false"
+      # спостережуваність: actuator на внутрішньому порту, трасування в Jaeger (OTLP)
+      MANAGEMENT_SERVER_PORT: "9090"
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9090/actuator/health/readiness || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
     depends_on:
       account-db: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -177,6 +192,15 @@ services:
       # таймаут кроку саги і кількість повторів (для e2e їх можна скоротити)
       TRANSFER_SAGA_STEPTIMEOUT: ${SAGA_STEP_TIMEOUT:-10s}
       TRANSFER_SAGA_MAXATTEMPTS: ${SAGA_MAX_ATTEMPTS:-5}
+      # спостережуваність: actuator на внутрішньому порту, трасування в Jaeger (OTLP)
+      MANAGEMENT_SERVER_PORT: "9090"
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9090/actuator/health/readiness || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
     depends_on:
       transfer-db: { condition: service_healthy }
       kafka: { condition: service_started }
@@ -193,6 +217,15 @@ services:
       JWT_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8180}/realms/bank
       JWT_JWK_SET_URI: http://keycloak:8080/realms/bank/protocol/openid-connect/certs
       SERVER_PORT: "8080"
+      # спостережуваність: actuator на внутрішньому порту, трасування в Jaeger (OTLP)
+      MANAGEMENT_SERVER_PORT: "9090"
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9090/actuator/health/readiness || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
     depends_on:
       history-db: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -209,6 +242,15 @@ services:
       JWT_JWK_SET_URI: http://keycloak:8080/realms/bank/protocol/openid-connect/certs
       SERVER_PORT: "8080"
       FRAUD_VELOCITY_MAX_COUNT: ${FRAUD_VELOCITY_MAX_COUNT:-10}
+      # спостережуваність: actuator на внутрішньому порту, трасування в Jaeger (OTLP)
+      MANAGEMENT_SERVER_PORT: "9090"
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9090/actuator/health/readiness || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
     depends_on:
       fraud-db: { condition: service_healthy }
       kafka: { condition: service_started }
@@ -230,13 +272,59 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:3000}
+      # спостережуваність: actuator на внутрішньому порту, трасування в Jaeger (OTLP)
+      MANAGEMENT_SERVER_PORT: "9090"
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9090/actuator/health/readiness || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
     depends_on:
       redis: { condition: service_healthy }
       keycloak: { condition: service_healthy }
-      account-service: { condition: service_started }
-      transfer-service: { condition: service_started }
-      transaction-service: { condition: service_started }
-      fraud-service: { condition: service_started }
+      # gateway стартує, коли сервіси готові (readiness: застосунок піднявся і БД доступна)
+      account-service: { condition: service_healthy }
+      transfer-service: { condition: service_healthy }
+      transaction-service: { condition: service_healthy }
+      fraud-service: { condition: service_healthy }
+
+  # ---------- Спостережуваність ----------
+  # Jaeger запускається разом із застосунками (вони завжди експортують trace-и), Prometheus і Grafana - профіль observability.
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    profiles: ["apps", "observability"]
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "${JAEGER_UI_PORT:-16686}:16686"
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    profiles: ["observability"]
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=2d"]
+    ports:
+      - "${PROMETHEUS_PORT:-9091}:9090"
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    profiles: ["observability"]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/bank-overview.json
+    ports:
+      - "${GRAFANA_PORT:-3001}:3000"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
 
   kafka-ui:
     image: provectuslabs/kafka-ui:latest

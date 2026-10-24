@@ -1,0 +1,16 @@
+# Prometheus: метрики застосунків з внутрішнього службового порту 9090 (/actuator/prometheus).
+# Порт не опублікований на хості й не має маршруту в gateway, тож автентифікація тут не потрібна.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: bank
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets:
+          - api-gateway:9090
+          - account-service:9090
+          - transfer-service:9090
+          - transaction-service:9090
+          - fraud-service:9090
