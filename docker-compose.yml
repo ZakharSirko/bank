@@ -3,6 +3,7 @@
 #   сервіс               порт хоста  використовує
 #   account-db           5433        account-service      (8080)
 #   transfer-db          5434        transfer-service     (8083)
+#   fraud-db             5435        fraud-service        (8084)
 #   history-db (mongo)   27017       transaction-service  (8081)
 #   redis                6379        account-service (кеш рахунків), transaction-service (кеш статистики)
 #   kafka                9092        усі три (з хоста); 29092 - для контейнерів у цій мережі
@@ -10,7 +11,7 @@
 #   kafka-ui             8090        docker compose --profile tools up -d
 #   api-gateway          8088        єдина точка входу (профіль apps; сервіси - лише у внутрішній мережі)
 #
-# Порти хоста можна змінити змінними ACCOUNT_DB_PORT, TRANSFER_DB_PORT, MONGO_PORT, REDIS_PORT, KAFKA_PORT,
+# Порти хоста можна змінити змінними ACCOUNT_DB_PORT, TRANSFER_DB_PORT, FRAUD_DB_PORT, MONGO_PORT, REDIS_PORT, KAFKA_PORT,
 # KEYCLOAK_PORT, KAFKA_UI_PORT (наприклад, якщо 27017 зайнятий локально встановленою MongoDB); тоді сервісам передати
 # DB_URL / MONGO_URI / REDIS_PORT / KAFKA_BOOTSTRAP / JWT_ISSUER_URI з тими самими портами.
 # Сервіси: або з хоста (mvn spring-boot:run, dev), або в контейнерах: docker compose --profile apps up -d --build.
@@ -47,6 +48,22 @@ services:
       - transfer-db-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d transfer_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  fraud-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: fraud_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: boomlog123321
+    ports:
+      - "${FRAUD_DB_PORT:-5435}:5432"
+    volumes:
+      - fraud-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d fraud_db"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -155,9 +172,11 @@ services:
       JWT_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8180}/realms/bank
       JWT_JWK_SET_URI: http://keycloak:8080/realms/bank/protocol/openid-connect/certs
       SERVER_PORT: "8080"
-      # реальний account-service + заглушка антифроду (Fraud Service ще немає)
-      SPRING_PROFILES_ACTIVE: simulator
-      SIMULATOR_ACCOUNT_ENABLED: "false"
+      # без профілю simulator: учасники саги - справжні account-service і fraud-service
+      # (заглушки FraudServiceSimulator / AccountServiceSimulator лишаються для тестів transfer-service)
+      # таймаут кроку саги і кількість повторів (для e2e їх можна скоротити)
+      TRANSFER_SAGA_STEPTIMEOUT: ${SAGA_STEP_TIMEOUT:-10s}
+      TRANSFER_SAGA_MAXATTEMPTS: ${SAGA_MAX_ATTEMPTS:-5}
     depends_on:
       transfer-db: { condition: service_healthy }
       kafka: { condition: service_started }
@@ -180,6 +199,21 @@ services:
       kafka: { condition: service_started }
       keycloak: { condition: service_healthy }
 
+  fraud-service:
+    profiles: ["apps"]
+    build: ./fraud-service
+    environment:
+      DB_URL: jdbc:postgresql://fraud-db:5432/fraud_db
+      KAFKA_BOOTSTRAP: kafka:29092
+      JWT_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8180}/realms/bank
+      JWT_JWK_SET_URI: http://keycloak:8080/realms/bank/protocol/openid-connect/certs
+      SERVER_PORT: "8080"
+      FRAUD_VELOCITY_MAX_COUNT: ${FRAUD_VELOCITY_MAX_COUNT:-10}
+    depends_on:
+      fraud-db: { condition: service_healthy }
+      kafka: { condition: service_started }
+      keycloak: { condition: service_healthy }
+
   api-gateway:
     profiles: ["apps"]
     build: ./api-gateway
@@ -190,6 +224,7 @@ services:
       ACCOUNT_SERVICE_URI: http://account-service:8080
       TRANSFER_SERVICE_URI: http://transfer-service:8080
       TRANSACTION_SERVICE_URI: http://transaction-service:8080
+      FRAUD_SERVICE_URI: http://fraud-service:8080
       KEYCLOAK_PUBLIC_URL: http://localhost:${KEYCLOAK_PORT:-8180}
       KEYCLOAK_INTERNAL_URL: http://keycloak:8080
       REDIS_HOST: redis
@@ -201,6 +236,7 @@ services:
       account-service: { condition: service_started }
       transfer-service: { condition: service_started }
       transaction-service: { condition: service_started }
+      fraud-service: { condition: service_started }
 
   kafka-ui:
     image: provectuslabs/kafka-ui:latest
@@ -216,5 +252,6 @@ services:
 volumes:
   account-db-data:
   transfer-db-data:
+  fraud-db-data:
   history-db-data:
   redis-data:
