@@ -2,6 +2,7 @@ package ua.edu.transfer.transfers.service;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import ua.edu.transfer.transfers.domain.SagaVersion;
 import ua.edu.transfer.transfers.domain.Transfer;
 import ua.edu.transfer.transfers.dto.CreateResult;
 import ua.edu.transfer.transfers.dto.CreateTransferRequest;
@@ -29,23 +30,28 @@ public class TransferCommandService {
     }
 
     public CreateResult create(UUID initiatorId, String idempotencyKey, CreateTransferRequest request) {
+        return create(SagaVersion.ORCHESTRATION, initiatorId, idempotencyKey, request);
+    }
+
+    public CreateResult create(SagaVersion version, UUID initiatorId, String idempotencyKey, CreateTransferRequest request) {
         validate(idempotencyKey, request);
 
         Optional<Transfer> existing = transfers.findByInitiatorIdAndIdempotencyKey(initiatorId, idempotencyKey);
         if (existing.isPresent()) {
-            return replay(existing.get(), request);
+            return replay(existing.get(), request, version);
         }
         try {
-            return new CreateResult(registrar.register(initiatorId, idempotencyKey, request), true);
+            return new CreateResult(registrar.register(version, initiatorId, idempotencyKey, request), true);
         } catch (DataIntegrityViolationException race) {
             Transfer winner = transfers.findByInitiatorIdAndIdempotencyKey(initiatorId, idempotencyKey)
                     .orElseThrow(() -> race);
-            return replay(winner, request);
+            return replay(winner, request, version);
         }
     }
 
-    private static CreateResult replay(Transfer existing, CreateTransferRequest request) {
-        boolean same = existing.getSourceAccountId().equals(request.sourceAccountId())
+    private static CreateResult replay(Transfer existing, CreateTransferRequest request, SagaVersion version) {
+        boolean same = existing.getSagaVersion() == version
+                && existing.getSourceAccountId().equals(request.sourceAccountId())
                 && existing.getDestinationAccountId().equals(request.destinationAccountId())
                 && existing.getCurrency() == request.amount().currency()
                 && existing.getAmount().compareTo(request.amount().value()) == 0;

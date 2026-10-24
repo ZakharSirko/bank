@@ -16,6 +16,8 @@ public enum SagaMessageType {
     DEBIT_FAILED("DebitFailed", true),
     FUNDS_RELEASED("FundsReleased", true),
     RELEASE_FAILED("ReleaseFailed", true),
+    SETTLED("Settled", true),
+    SETTLE_FAILED("SettleFailed", true),
     REVIEW_APPROVED("ReviewApproved", false),
     REVIEW_REJECTED("ReviewRejected", false),
     // ручне розв'язання ACTION_REQUIRED оператором (лише через REST, як і REVIEW_*)

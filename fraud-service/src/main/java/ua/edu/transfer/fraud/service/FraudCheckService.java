@@ -2,6 +2,7 @@ package ua.edu.transfer.fraud.service;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
+import ua.edu.transfer.fraud.messaging.ChoreographyEvent;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -65,13 +66,19 @@ public class FraudCheckService {
     /** @return результат перевірки або empty, якщо це дублікат уже обробленої команди */
     @Transactional
     public Optional<FraudCheck> check(FraudCommand command) {
+        return check(command, false);
+    }
+
+    /** @param choreography true - v2: рішення публікується подією в transfer.choreography замість fraud.events */
+    @Transactional
+    public Optional<FraudCheck> check(FraudCommand command, boolean choreography) {
         if (!processed.markProcessed(CONSUMER, command.commandId())) {
             log.info("Duplicate command {} for transfer {} skipped", command.commandId(), command.transferId());
             return Optional.empty();
         }
         Optional<FraudCheck> earlier = checks.findById(command.transferId());
         if (earlier.isPresent()) { // інша команда для того самого переказу: рішення вже ухвалене, повторюємо його
-            reply(command, earlier.get());
+            reply(command, earlier.get(), choreography);
             return earlier;
         }
 
@@ -92,7 +99,7 @@ public class FraudCheckService {
                 command.initiatorId(), command.sourceAccountId(), command.destinationAccountId(),
                 command.amount().value(), command.amount().currency(), assessment.score(), assessment.decision(),
                 assessment.rulesWithWeights(), now));
-        reply(command, check);
+        reply(command, check, choreography);
         // bank.fraud.decisions{decision} - частка REVIEW/REJECT; bank.fraud.rule.hits{rule} - яке правило спрацьовує
         registry.counter("bank.fraud.decisions", "decision", assessment.decision().name()).increment();
         assessment.hits().forEach(hit -> registry.counter("bank.fraud.rule.hits", "rule", hit.code()).increment());
@@ -101,9 +108,18 @@ public class FraudCheckService {
         return Optional.of(check);
     }
 
-    private void reply(FraudCommand command, FraudCheck check) {
+    private void reply(FraudCommand command, FraudCheck check, boolean choreography) {
         Assessment assessment = AssessmentView.of(check);
         UUID eventId = UUID.nameUUIDFromBytes((command.commandId() + ":reply").getBytes(StandardCharsets.UTF_8));
+        if (choreography) {
+            ChoreographyEvent event = new ChoreographyEvent(eventId, check.getDecision().eventType(), check.getTransferId(),
+                    command.sourceAccountId(), command.destinationAccountId(),
+                    new ChoreographyEvent.Money(command.amount().value(), command.amount().currency()),
+                    command.initiatorId(), assessment.reason(), clock.instant());
+            outbox.enqueue(eventId, topics.choreography(), check.getTransferId().toString(),
+                    check.getDecision().eventType(), event);
+            return;
+        }
         FraudReply payload = new FraudReply(eventId, check.getDecision().eventType(), check.getTransferId(),
                 assessment.reason(), check.getDecision().name(), check.getScore(), assessment.codes(), clock.instant());
         // ключ = transferId, як у контракті fraud.events

@@ -15,6 +15,9 @@ public record TransferResponse(
         String reason,
         Instant createdAt,
         Instant updatedAt,
-        UUID initiatorId
+        UUID initiatorId,
+        String sagaVersion,
+        Instant completedAt,
+        String sagaMode
 ) {
 }

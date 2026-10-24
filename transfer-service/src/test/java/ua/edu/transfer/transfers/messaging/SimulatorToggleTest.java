@@ -17,7 +17,7 @@ class SimulatorToggleTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withBean(KafkaTemplate.class, () -> new KafkaTemplate<>(new DefaultKafkaProducerFactory<>(Map.of())))
             .withBean(ObjectMapper.class, ObjectMapper::new)
-            .withBean(TopicProperties.class, () -> new TopicProperties("t", "fc", "fe", "ac", "ar"))
+            .withBean(TopicProperties.class, () -> new TopicProperties("t", "fc", "fe", "ac", "ar", "ch"))
             .withUserConfiguration(ParticipantSimulator.class, FraudServiceSimulator.class,
                     AccountServiceSimulator.class);
 

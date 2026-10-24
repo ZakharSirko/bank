@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://bank.example/contracts/kafka/saga-command.schema.json",
   "title": "Команда саги (account.commands, fraud.commands)",
-  "description": "Виробник: transfer-service (CommandMessage). Споживачі: account-service (AccountCommand) - ReserveFunds, CreditBeneficiary, ConfirmDebit, ReleaseFunds; fraud-service (FraudCommand) - CheckFraud. Ключ запису: accountId (account.commands) або transferId (fraud.commands). commandId однаковий для повторів одного кроку (дедуплікація).",
+  "description": "Виробник: transfer-service (CommandMessage). Споживачі: account-service (AccountCommand) - ReserveFunds, CreditBeneficiary, ConfirmDebit, ReleaseFunds, SettleTransfer (v3); fraud-service (FraudCommand) - CheckFraud. Ключ запису: accountId (account.commands) або transferId (fraud.commands). commandId однаковий для повторів одного кроку (дедуплікація).",
   "type": "object",
   "required": [
     "commandId",
@@ -27,7 +27,8 @@
         "ReserveFunds",
         "CreditBeneficiary",
         "ConfirmDebit",
-        "ReleaseFunds"
+        "ReleaseFunds",
+        "SettleTransfer"
       ]
     },
     "transferId": {

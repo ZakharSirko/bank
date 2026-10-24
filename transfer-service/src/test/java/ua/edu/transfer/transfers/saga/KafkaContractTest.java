@@ -45,6 +45,27 @@ class KafkaContractTest {
     }
 
     @Test
+    void producesChoreographyEvents_ofTheTransferService() {
+        for (String type : List.of(ChoreographyEvent.TRANSFER_REQUESTED, ChoreographyEvent.REVIEW_APPROVED,
+                ChoreographyEvent.REVIEW_REJECTED)) {
+            assertProduces("choreography-event", new ChoreographyEvent(UUID.randomUUID(), type, transfer, source,
+                    destination, amount, UUID.randomUUID(), null, Instant.now()));
+        }
+    }
+
+    @Test
+    void consumesChoreographyEvents_andRecognisesEveryParticipantType() {
+        assertThat(consume("choreography-event", ChoreographyEvent.class)).isNotEmpty();
+        for (String type : enumOf("choreography-event", "eventType")) {
+            if (List.of(ChoreographyEvent.TRANSFER_REQUESTED, ChoreographyEvent.REVIEW_APPROVED,
+                    ChoreographyEvent.REVIEW_REJECTED).contains(type)) {
+                continue; // власні події transfer-service
+            }
+            assertThat(SagaMessageType.fromParticipantWire(type)).as(type).isPresent();
+        }
+    }
+
+    @Test
     void consumesAccountReplies_andRecognisesEveryType() {
         assertThat(consume("account-reply", ReplyMessage.class)).isNotEmpty();
         for (String type : enumOf("account-reply", "eventType")) {

@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
+import ua.edu.transfer.transfers.saga.ChoreographyEvent;
 import ua.edu.transfer.transfers.saga.HandleResult;
 import ua.edu.transfer.transfers.saga.SagaMessageType;
 import ua.edu.transfer.transfers.saga.TransferSagaService;
@@ -44,6 +45,21 @@ public class SagaReplyListener {
     @KafkaListener(topics = "${app.kafka.topics.account-replies}")
     public void onAccountReply(ConsumerRecord<String, String> record) throws JsonProcessingException {
         process(record);
+    }
+
+    /** v2: події учасників хореографії (свої події transfer-service - TransferRequested, Review* - пропускаються). */
+    @KafkaListener(topics = "${app.kafka.topics.choreography}")
+    public void onChoreographyEvent(ConsumerRecord<String, String> record) throws JsonProcessingException {
+        ChoreographyEvent event = mapper.readValue(record.value(), ChoreographyEvent.class);
+        if (event.eventId() == null || event.transferId() == null || event.eventType() == null) {
+            throw new IllegalArgumentException("Choreography event without eventId/transferId/eventType"); // -> DLT
+        }
+        Optional<SagaMessageType> type = SagaMessageType.fromParticipantWire(event.eventType());
+        if (type.isEmpty()) {
+            return; // TransferRequested, ReviewApproved, ReviewRejected - наші власні події
+        }
+        HandleResult result = saga.handleChoreography(event.eventId(), event.transferId(), type.get(), event.reason());
+        log.debug("{} {} for transfer {} -> {}", record.topic(), event.eventType(), event.transferId(), result);
     }
 
     private void process(ConsumerRecord<String, String> record) throws JsonProcessingException {

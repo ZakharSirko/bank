@@ -10,7 +10,9 @@ public enum SagaCommand {
     RESERVE_FUNDS("ReserveFunds"),
     CREDIT_BENEFICIARY("CreditBeneficiary"),
     CONFIRM_DEBIT("ConfirmDebit"),
-    RELEASE_FUNDS("ReleaseFunds");
+    RELEASE_FUNDS("ReleaseFunds"),
+    // v3: зарахування отримувачу і списання з резерву відправника однією локальною транзакцією account-service
+    SETTLE_TRANSFER("SettleTransfer");
 
     private final String wireName;
 
@@ -29,6 +31,7 @@ public enum SagaCommand {
             case CREDITING -> CREDIT_BENEFICIARY;
             case COMPLETING -> CONFIRM_DEBIT;
             case COMPENSATING -> RELEASE_FUNDS;
+            case SETTLING -> SETTLE_TRANSFER;
             default -> null;
         };
         return Optional.ofNullable(command);

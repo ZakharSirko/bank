@@ -326,16 +326,16 @@ class TransferFlowIntegrationTest {
 
     @Test
     void saga_recordsTransitionCounters_andDurationOfFinishedSaga() {
-        double completedBefore = meters.counter("bank.transfer.transitions", "from", "COMPLETING", "to", "COMPLETED").count();
-        long durationsBefore = meters.timer("bank.transfer.saga.duration", "status", "COMPLETED").count();
+        double completedBefore = meters.counter("bank.transfer.transitions", "from", "COMPLETING", "to", "COMPLETED", "saga_version", "v1", "saga_mode", "none").count();
+        long durationsBefore = meters.timer("bank.transfer.saga.duration", "status", "COMPLETED", "saga_version", "v1", "saga_mode", "none").count();
         UUID id = newTransfer();
 
         drive(id, FRAUD_APPROVED, FUNDS_RESERVED, CREDITED, DEBITED);
 
         assertEquals(completedBefore + 1,
-                meters.counter("bank.transfer.transitions", "from", "COMPLETING", "to", "COMPLETED").count());
-        assertEquals(durationsBefore + 1, meters.timer("bank.transfer.saga.duration", "status", "COMPLETED").count());
-        assertTrue(meters.counter("bank.transfer.transitions", "from", "FRAUD_CHECK", "to", "RESERVING").count() >= 1);
+                meters.counter("bank.transfer.transitions", "from", "COMPLETING", "to", "COMPLETED", "saga_version", "v1", "saga_mode", "none").count());
+        assertEquals(durationsBefore + 1, meters.timer("bank.transfer.saga.duration", "status", "COMPLETED", "saga_version", "v1", "saga_mode", "none").count());
+        assertTrue(meters.counter("bank.transfer.transitions", "from", "FRAUD_CHECK", "to", "RESERVING", "saga_version", "v1", "saga_mode", "none").count() >= 1);
     }
 
     @Test

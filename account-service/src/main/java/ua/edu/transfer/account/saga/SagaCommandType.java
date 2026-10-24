@@ -8,7 +8,9 @@ public enum SagaCommandType {
     RESERVE_FUNDS("ReserveFunds"),
     CREDIT_BENEFICIARY("CreditBeneficiary"),
     CONFIRM_DEBIT("ConfirmDebit"),
-    RELEASE_FUNDS("ReleaseFunds");
+    RELEASE_FUNDS("ReleaseFunds"),
+    // v3: зарахування отримувачу і списання з резерву відправника однією локальною транзакцією
+    SETTLE_TRANSFER("SettleTransfer");
 
     private final String wireName;
 

@@ -11,7 +11,8 @@ public final class TransferMapper {
     public static TransferResponse toResponse(Transfer t) {
         return new TransferResponse(t.getId(), t.getSourceAccountId(), t.getDestinationAccountId(),
                 new MoneyDto(t.getAmount(), t.getCurrency()), t.getDescription(), t.getStatus(), t.getReason(),
-                t.getCreatedAt(), t.getUpdatedAt(), t.getInitiatorId());
+                t.getCreatedAt(), t.getUpdatedAt(), t.getInitiatorId(), t.getSagaVersion().api(), t.getCompletedAt(),
+                t.getSagaMode() == null ? null : t.getSagaMode().toLowerCase());
     }
 
     public static HistoryEntryResponse toResponse(TransferHistory h) {

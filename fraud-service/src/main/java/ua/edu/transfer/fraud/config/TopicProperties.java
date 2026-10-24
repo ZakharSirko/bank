@@ -7,6 +7,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record TopicProperties(
         String fraudCommands,
         String fraudEvents,
-        String transferEvents
+        String transferEvents,
+        String choreography
 ) {
 }

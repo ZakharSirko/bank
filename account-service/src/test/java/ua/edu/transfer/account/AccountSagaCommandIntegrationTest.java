@@ -353,6 +353,70 @@ class AccountSagaCommandIntegrationTest {
         assertBalance(destination.getId(), "100.00", "0");
     }
 
+    // ---------- v3: атомарний розрахунок; v2: відповідь подією хореографії ----------
+
+    private static AccountCommand settle(UUID transfer, Account source, Account destination, String amount, UUID commandId) {
+        return new AccountCommand(commandId, "SettleTransfer", transfer, source.getId(), source.getId(), destination.getId(),
+                new AccountCommand.Amount(new BigDecimal(amount), CurrencyCode.UAH), 0, Instant.now(), null);
+    }
+
+    @Test
+    void settle_creditsAndDebitsInOneTransaction_andIsIdempotentPerTransfer() {
+        Account source = account(CurrencyCode.UAH, "500.00", null);
+        Account destination = account(CurrencyCode.UAH, "0", null);
+        UUID transfer = UUID.randomUUID();
+        handler.handle(cmd(transfer, "ReserveFunds", source.getId(), "120.00", "UAH"));
+
+        CommandResult settled = handler.handle(settle(transfer, source, destination, "120.00", commandId(transfer, "SettleTransfer")));
+        CommandResult again = handler.handle(settle(transfer, source, destination, "120.00", UUID.randomUUID()));
+
+        assertEquals("Settled", settled.reply());
+        assertEquals("Settled", again.reply(), "повтор з новим commandId (ручне завершення) нічого не задвоює");
+        assertBalance(source.getId(), "380.00", "0");
+        assertBalance(destination.getId(), "120.00", "0");
+        assertEquals(List.of(LedgerEntry.Direction.CREDIT, LedgerEntry.Direction.DEBIT),
+                ledger.findByTransferIdOrderById(transfer).stream().map(LedgerEntry::getDirection).toList());
+    }
+
+    @Test
+    void settle_refusesWithoutReservation_orForInactiveBeneficiary_keepingTheReservationForCompensation() {
+        Account source = account(CurrencyCode.UAH, "500.00", null);
+        Account destination = account(CurrencyCode.UAH, "0", null);
+        CommandResult noReserve = handler.handle(settle(UUID.randomUUID(), source, destination, "10.00", UUID.randomUUID()));
+        assertEquals("SettleFailed", noReserve.reply());
+        assertEquals("NO_ACTIVE_RESERVATION", noReserve.reason());
+
+        UUID transfer = UUID.randomUUID();
+        handler.handle(cmd(transfer, "ReserveFunds", source.getId(), "50.00", "UAH"));
+        accountService.changeStatus(destination.getId(), AccountStatus.BLOCKED);
+        CommandResult blocked = handler.handle(settle(transfer, source, destination, "50.00", UUID.randomUUID()));
+
+        assertEquals("SettleFailed", blocked.reply());
+        assertEquals("BENEFICIARY_NOT_ACTIVE", blocked.reason());
+        assertBalance(source.getId(), "500.00", "50.00");          // резерв лишився: його зніме компенсація
+        assertEquals("FundsReleased", handler.handle(cmd(transfer, "ReleaseFunds", source.getId(), "50.00", "UAH")).reply());
+        assertBalance(source.getId(), "500.00", "0");
+    }
+
+    @Test
+    void choreographyChannel_publishesTheResultAsAnEventWithFullTransferData() throws Exception {
+        Account source = account(CurrencyCode.UAH, "500.00", null);
+        Account destination = account(CurrencyCode.UAH, "0", null);
+        UUID transfer = UUID.randomUUID();
+
+        CommandResult result = handler.handle(new AccountCommand(UUID.randomUUID(), "ReserveFunds", transfer, source.getId(),
+                source.getId(), destination.getId(), new AccountCommand.Amount(new BigDecimal("30.00"), CurrencyCode.UAH),
+                0, Instant.now(), null), AccountCommandHandler.Channel.CHOREOGRAPHY);
+
+        assertEquals("FundsReserved", result.reply());
+        assertTrue(replyTypesInOutbox().isEmpty(), "у хореографії немає відповіді оркестратору");
+        String payload = jdbc.queryForObject(
+                "SELECT payload FROM outbox_events WHERE topic = 'transfer.choreography'", String.class);
+        assertEquals("FundsReserved", JsonPath.read(payload, "$.eventType"));
+        assertEquals(destination.getId().toString(), JsonPath.read(payload, "$.destinationAccountId"));
+        assertEquals(30.0, ((Number) JsonPath.read(payload, "$.amount.value")).doubleValue(), 1e-9);
+    }
+
     @Test
     void processedMessages_olderThanRetention_arePurged() {
         UUID old = UUID.randomUUID();

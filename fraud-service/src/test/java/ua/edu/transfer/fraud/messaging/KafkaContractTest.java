@@ -27,6 +27,18 @@ class KafkaContractTest {
     }
 
     @Test
+    void consumesTransferRequested_andProducesDecisionEvents() {
+        assertThat(consume("choreography-event", ChoreographyEvent.class)).extracting(ChoreographyEvent::eventType)
+                .contains("TransferRequested");
+        for (Decision decision : Decision.values()) {
+            assertProduces("choreography-event", new ChoreographyEvent(UUID.randomUUID(), decision.eventType(),
+                    UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                    new ChoreographyEvent.Money(new java.math.BigDecimal("300.00"), ua.edu.transfer.fraud.domain.CurrencyCode.UAH),
+                    null, decision == Decision.APPROVE ? null : "FRAUD_" + decision + ":LARGE_AMOUNT;score=60", Instant.now()));
+        }
+    }
+
+    @Test
     void producesReplies_forEveryDecision() {
         for (Decision decision : Decision.values()) {
             assertProduces("fraud-reply", new FraudReply(UUID.randomUUID(), decision.eventType(), UUID.randomUUID(),

@@ -9,6 +9,7 @@ public record TopicProperties(
         String fraudCommands,
         String fraudEvents,
         String accountCommands,
-        String accountReplies
+        String accountReplies,
+        String choreography
 ) {
 }

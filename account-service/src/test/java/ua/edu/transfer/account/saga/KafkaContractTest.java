@@ -35,6 +35,25 @@ class KafkaContractTest {
     }
 
     @Test
+    void producesChoreographyEvents_forItsSteps() {
+        for (SagaReplyType type : SagaReplyType.values()) {
+            if (type == SagaReplyType.SETTLED || type == SagaReplyType.SETTLE_FAILED) {
+                continue; // атомарний розрахунок - лише v3 (оркестрація), у хореографії його немає
+            }
+            assertProduces("choreography-event", new ChoreographyEvent(UUID.randomUUID(), type.wireName(), UUID.randomUUID(),
+                    UUID.randomUUID(), UUID.randomUUID(),
+                    new ChoreographyEvent.Money(new BigDecimal("300.00"), ua.edu.transfer.account.domain.CurrencyCode.UAH),
+                    UUID.randomUUID(), type.wireName().endsWith("Failed") ? "INSUFFICIENT_FUNDS" : null, Instant.now()));
+        }
+    }
+
+    @Test
+    void consumesChoreographyEvents() {
+        assertThat(consume("choreography-event", ChoreographyEvent.class)).extracting(ChoreographyEvent::eventType)
+                .contains("FundsReserved");
+    }
+
+    @Test
     void producesBookings_forTransfersAndDeposits() {
         TransactionBookedEvent.Money money = new TransactionBookedEvent.Money(new BigDecimal("300.0000"), "UAH");
         assertProduces("transaction-booked", new TransactionBookedEvent(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),

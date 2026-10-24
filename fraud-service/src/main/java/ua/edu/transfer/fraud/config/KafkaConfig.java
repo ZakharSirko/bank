@@ -27,6 +27,12 @@ public class KafkaConfig {
         return topic(t.fraudEvents());
     }
 
+    /** v2 (хореографія): події саги переказу (створює й transfer-service; оголошення ідемпотентне). */
+    @Bean
+    NewTopic choreographyTopic(TopicProperties t) {
+        return topic(t.choreography());
+    }
+
     @Bean
     NewTopic transferEventsTopic(TopicProperties t) {
         return topic(t.transferEvents());

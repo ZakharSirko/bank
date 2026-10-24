@@ -16,31 +16,47 @@ public class SagaMessenger {
 
     private final OutboxService outbox;
     private final TopicProperties topics;
+    private final SagaMetrics metrics;
 
-    public SagaMessenger(OutboxService outbox, TopicProperties topics) {
+    public SagaMessenger(OutboxService outbox, TopicProperties topics, SagaMetrics metrics) {
         this.outbox = outbox;
         this.topics = topics;
+        this.metrics = metrics;
     }
 
     /** Відправляє команду, що відповідає поточному стану. Для станів без очікування нічого не робить. */
     public void sendCommandFor(Transfer t, int attempt) {
-        SagaCommand.forStatus(t.getStatus()).ifPresent(command -> {
-            boolean toFraud = command == SagaCommand.CHECK_FRAUD;
-            UUID accountId = command == SagaCommand.CREDIT_BENEFICIARY
-                    ? t.getDestinationAccountId() : t.getSourceAccountId();
-            String topic = toFraud ? topics.fraudCommands() : topics.accountCommands();
-            // ключ = рахунок: операції над одним рахунком впорядковані в межах партиції
-            String key = toFraud ? t.getId().toString() : accountId.toString();
-            // той самий commandId для повторів одного кроку (учасник дедуплікує); новий раунд - нові id
-            String round = t.getCommandRound() == 0 ? "" : ":r" + t.getCommandRound();
-            UUID commandId = UUID.nameUUIDFromBytes(
-                    (t.getId() + ":" + command.wireName() + round).getBytes(StandardCharsets.UTF_8));
+        SagaCommand.forStatus(t.getStatus()).ifPresent(command -> sendCommand(t, command, attempt));
+    }
 
-            CommandMessage payload = new CommandMessage(commandId, command.wireName(), t.getId(), accountId,
-                    t.getSourceAccountId(), t.getDestinationAccountId(),
-                    new MoneyDto(t.getAmount(), t.getCurrency()), attempt, Instant.now(), t.getInitiatorId());
-            outbox.enqueue(UUID.randomUUID(), topic, key, command.wireName(), payload);
-        });
+    /** Відправляє конкретну команду (v3 надсилає дві команди одночасно). */
+    public void sendCommand(Transfer t, SagaCommand command, int attempt) {
+        boolean toFraud = command == SagaCommand.CHECK_FRAUD;
+        UUID accountId = command == SagaCommand.CREDIT_BENEFICIARY
+                ? t.getDestinationAccountId() : t.getSourceAccountId();
+        String topic = toFraud ? topics.fraudCommands() : topics.accountCommands();
+        // ключ = рахунок: операції над одним рахунком впорядковані в межах партиції
+        String key = toFraud ? t.getId().toString() : accountId.toString();
+        // той самий commandId для повторів одного кроку (учасник дедуплікує); новий раунд - нові id
+        String round = t.getCommandRound() == 0 ? "" : ":r" + t.getCommandRound();
+        UUID commandId = UUID.nameUUIDFromBytes(
+                (t.getId() + ":" + command.wireName() + round).getBytes(StandardCharsets.UTF_8));
+
+        CommandMessage payload = new CommandMessage(commandId, command.wireName(), t.getId(), accountId,
+                t.getSourceAccountId(), t.getDestinationAccountId(),
+                new MoneyDto(t.getAmount(), t.getCurrency()), attempt, Instant.now(), t.getInitiatorId());
+        outbox.enqueue(UUID.randomUUID(), topic, key, command.wireName(), payload);
+        metrics.message(t, command.wireName());
+    }
+
+    /** v2: подія хореографії з повними даними переказу (кожен учасник має все, щоб зробити свій крок). */
+    public void publishChoreography(Transfer t, String eventType, String reason) {
+        UUID eventId = UUID.randomUUID();
+        ChoreographyEvent event = new ChoreographyEvent(eventId, eventType, t.getId(), t.getSourceAccountId(),
+                t.getDestinationAccountId(), new MoneyDto(t.getAmount(), t.getCurrency()), t.getInitiatorId(),
+                reason, Instant.now());
+        outbox.enqueue(eventId, topics.choreography(), t.getId().toString(), eventType, event);
+        metrics.message(t, eventType);
     }
 
     public void publishCreated(Transfer t) {

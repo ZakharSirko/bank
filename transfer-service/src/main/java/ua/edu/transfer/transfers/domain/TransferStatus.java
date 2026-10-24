@@ -11,6 +11,8 @@ public enum TransferStatus {
     CREDITING,        // чекаємо підтвердження зарахування отримувачу
     COMPLETING,       // чекаємо фіналізації списання
     COMPENSATING,     // чекаємо зняття резерву (компенсація)
+    SCREENING,        // v3: чекаємо антифрод і резерв, надіслані одночасно
+    SETTLING,         // v3: чекаємо атомарного розрахунку (зарахування + списання однією транзакцією)
     COMPLETED,        // кінцевий: успіх
     REJECTED,         // кінцевий: відхилено до будь-яких змін балансів (антифрод, брак коштів)
     FAILED,           // кінцевий: збій, компенсація виконана
@@ -19,7 +21,7 @@ public enum TransferStatus {
     /** Чекаємо відповіді від іншого сервісу (для таких станів діє таймаут і повтор команди). */
     public boolean isWaitingForParticipant() {
         return switch (this) {
-            case FRAUD_CHECK, RESERVING, CREDITING, COMPLETING, COMPENSATING -> true;
+            case FRAUD_CHECK, RESERVING, CREDITING, COMPLETING, COMPENSATING, SCREENING, SETTLING -> true;
             default -> false;
         };
     }

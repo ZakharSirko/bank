@@ -58,8 +58,39 @@ public class Transfer {
     @Column(name = "command_round", nullable = false)
     private int commandRound;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "saga_version", nullable = false, updatable = false, length = 20)
+    private SagaVersion sagaVersion = SagaVersion.ORCHESTRATION;
+
+    /** v3: результат антифроду (APPROVED / REVIEW / REJECTED) і резерву (RESERVED / FAILED), поки обидва не відомі. */
+    @Column(name = "fraud_outcome", length = 10)
+    private String fraudOutcome;
+
+    @Column(name = "funds_outcome", length = 10)
+    private String fundsOutcome;
+
+    /** v3 (RASS): обраний режим, оцінка ризику p̂, кошик ознак і причина рішення. */
+    @Column(name = "saga_mode", length = 12)
+    private String sagaMode;
+
+    @Column(name = "risk_estimate", precision = 6, scale = 5)
+    private java.math.BigDecimal riskEstimate;
+
+    @Column(name = "risk_bucket", length = 30)
+    private String riskBucket;
+
+    @Column(name = "decision_reason", length = 40)
+    private String decisionReason;
+
+    @Column(name = "risk_observed", nullable = false)
+    private boolean riskObserved;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
+
+    /** Перший перехід у кінцевий стан (для тривалості саги end-to-end). */
+    @Column(name = "completed_at")
+    private Instant completedAt;
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
@@ -73,7 +104,15 @@ public class Transfer {
     public static Transfer create(UUID initiatorId, String idempotencyKey, UUID sourceAccountId, UUID destinationAccountId,
                                   BigDecimal amount, CurrencyCode currency, String description,
                                   Instant now, Instant firstRetryAt) {
+        return create(SagaVersion.ORCHESTRATION, TransferStatus.FRAUD_CHECK, initiatorId, idempotencyKey,
+                sourceAccountId, destinationAccountId, amount, currency, description, now, firstRetryAt);
+    }
+
+    public static Transfer create(SagaVersion version, TransferStatus initialStatus, UUID initiatorId, String idempotencyKey,
+                                  UUID sourceAccountId, UUID destinationAccountId, BigDecimal amount, CurrencyCode currency,
+                                  String description, Instant now, Instant firstRetryAt) {
         Transfer t = new Transfer();
+        t.sagaVersion = version;
         t.id = UUID.randomUUID();
         t.idempotencyKey = idempotencyKey;
         t.initiatorId = initiatorId;
@@ -82,7 +121,7 @@ public class Transfer {
         t.amount = amount;
         t.currency = currency;
         t.description = description;
-        t.status = TransferStatus.FRAUD_CHECK;
+        t.status = initialStatus;
         t.attempts = 0;
         t.nextRetryAt = firstRetryAt;
         t.createdAt = now;
@@ -91,11 +130,42 @@ public class Transfer {
     }
 
     public void moveTo(TransferStatus to, String reason, Instant now, Instant nextRetryAt) {
+        if (to.isTerminal() && completedAt == null) {
+            this.completedAt = now;
+        }
         this.status = to;
         this.reason = abbreviate(reason);
         this.attempts = 0;
         this.nextRetryAt = nextRetryAt;
         this.updatedAt = now;
+    }
+
+    /** v3: рішення RASS для цього переказу. */
+    public void decideMode(String mode, double riskEstimate, String bucket, String reason) {
+        this.sagaMode = mode;
+        this.riskEstimate = java.math.BigDecimal.valueOf(riskEstimate).setScale(5, java.math.RoundingMode.HALF_UP);
+        this.riskBucket = bucket;
+        this.decisionReason = reason;
+    }
+
+    /** v3: результат переказу враховано в оцінці ризику (рівно один раз на переказ). */
+    public boolean markRiskObserved() {
+        if (riskObserved) {
+            return false;
+        }
+        riskObserved = true;
+        return true;
+    }
+
+    /** Причина без зміни стану (v3: антифрод уже відповів, а резерв ще ні). */
+    public void noteReason(String reason) {
+        this.reason = abbreviate(reason);
+    }
+
+    /** v3: запам'ятовує результат одного з паралельних кроків. */
+    public void recordOutcomes(String fraudOutcome, String fundsOutcome) {
+        this.fraudOutcome = fraudOutcome;
+        this.fundsOutcome = fundsOutcome;
     }
 
     public void startNewCommandRound() {
@@ -127,6 +197,14 @@ public class Transfer {
     public int getCommandRound() { return commandRound; }
     public Instant getNextRetryAt() { return nextRetryAt; }
     public Instant getCreatedAt() { return createdAt; }
+    public Instant getCompletedAt() { return completedAt; }
+    public SagaVersion getSagaVersion() { return sagaVersion; }
+    public String getFraudOutcome() { return fraudOutcome; }
+    public String getFundsOutcome() { return fundsOutcome; }
+    public String getSagaMode() { return sagaMode; }
+    public java.math.BigDecimal getRiskEstimate() { return riskEstimate; }
+    public String getRiskBucket() { return riskBucket; }
+    public String getDecisionReason() { return decisionReason; }
     public Instant getUpdatedAt() { return updatedAt; }
     public Long getVersion() { return version; }
 }

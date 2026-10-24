@@ -6,6 +6,6 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 
 @Configuration
 @EnableScheduling
-@EnableConfigurationProperties({SagaProperties.class, TopicProperties.class})
+@EnableConfigurationProperties({SagaProperties.class, TopicProperties.class, RassProperties.class})
 public class AppConfig {
 }

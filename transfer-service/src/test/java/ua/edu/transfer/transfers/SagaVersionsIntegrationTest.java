@@ -1,0 +1,279 @@
+package ua.edu.transfer.transfers;
+
+import com.jayway.jsonpath.JsonPath;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import ua.edu.transfer.transfers.domain.CurrencyCode;
+import ua.edu.transfer.transfers.domain.SagaVersion;
+import ua.edu.transfer.transfers.domain.Transfer;
+import ua.edu.transfer.transfers.domain.TransferResolution;
+import ua.edu.transfer.transfers.domain.TransferStatus;
+import ua.edu.transfer.transfers.dto.CreateTransferRequest;
+import ua.edu.transfer.transfers.dto.MoneyDto;
+import ua.edu.transfer.transfers.dto.ReviewDecision;
+import ua.edu.transfer.transfers.exception.ConflictException;
+import ua.edu.transfer.transfers.repository.TransferRepository;
+import ua.edu.transfer.transfers.saga.HandleResult;
+import ua.edu.transfer.transfers.saga.SagaMessageType;
+import ua.edu.transfer.transfers.saga.TransferSagaService;
+import ua.edu.transfer.transfers.saga.rass.RiskEstimator;
+import ua.edu.transfer.transfers.service.TransferCommandService;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static ua.edu.transfer.transfers.saga.SagaMessageType.*;
+
+/**
+ * v2 (хореографія) і v3 (RASS) на реальному PostgreSQL. Kafka вимкнена: відповіді/події учасників подаємо напряму,
+ * надіслане читаємо з outbox. ε = 0 - режим v3 визначається лише моделлю (детерміновано).
+ */
+@SpringBootTest(properties = {
+        "outbox.publisher.enabled=false",
+        "transfer.saga.scanner.enabled=false",
+        "spring.kafka.listener.auto-startup=false",
+        "spring.kafka.admin.auto-create=false",
+        "saga.v3.epsilon=0"})
+@AutoConfigureMockMvc
+@Testcontainers
+class SagaVersionsIntegrationTest {
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @Autowired JdbcTemplate jdbc;
+    @Autowired TransferRepository transfers;
+    @Autowired TransferCommandService commands;
+    @Autowired TransferSagaService saga;
+    @Autowired RiskEstimator risk;
+    @Autowired ua.edu.transfer.transfers.saga.rass.CostModel costs;
+    @Autowired MockMvc mvc;
+
+    @BeforeEach
+    void clean() {
+        jdbc.execute("TRUNCATE processed_messages, outbox_events, transfer_history, transfer_resolutions, transfers, saga_risk_stats CASCADE");
+        costs.reset(); // ΔL і C_comp - початкові (у тестах учасники «відповідають» за мілісекунди)
+    }
+
+    private UUID create(SagaVersion version, String amount) {
+        return commands.create(version, TestJwt.CLIENT1, "key-" + UUID.randomUUID(), new CreateTransferRequest(
+                UUID.randomUUID(), UUID.randomUUID(), new MoneyDto(new BigDecimal(amount), CurrencyCode.UAH), "test"))
+                .transfer().getId();
+    }
+
+    private void reply(UUID id, SagaMessageType type, String reason) {
+        assertEquals(HandleResult.APPLIED, saga.handle(UUID.randomUUID(), id, type, reason), type.name());
+    }
+
+    private void event(UUID id, SagaMessageType type, String reason) {
+        assertEquals(HandleResult.APPLIED, saga.handleChoreography(UUID.randomUUID(), id, type, reason), type.name());
+    }
+
+    private Transfer get(UUID id) {
+        return transfers.findById(id).orElseThrow();
+    }
+
+    private List<String> outbox(String topic) {
+        return jdbc.queryForList("SELECT event_type FROM outbox_events WHERE topic = ? ORDER BY id", String.class, topic);
+    }
+
+    // ============================== v2: хореографія ==============================
+
+    @Test
+    void v2_publishesTransferRequested_noCommands_statusIsAProjectionOfEvents() {
+        UUID id = create(SagaVersion.CHOREOGRAPHY, "300.00");
+
+        assertEquals(List.of("TransferRequested"), outbox("transfer.choreography"));
+        assertTrue(outbox("fraud.commands").isEmpty() && outbox("account.commands").isEmpty(), "координатора немає");
+        assertEquals(TransferStatus.FRAUD_CHECK, get(id).getStatus());
+
+        event(id, FRAUD_APPROVED, null);
+        assertEquals(TransferStatus.RESERVING, get(id).getStatus());
+        event(id, FUNDS_RESERVED, null);
+        event(id, CREDITED, null);
+        event(id, DEBITED, null);
+
+        Transfer t = get(id);
+        assertEquals(TransferStatus.COMPLETED, t.getStatus());
+        assertNotNull(t.getCompletedAt());
+        assertTrue(outbox("account.commands").isEmpty(), "transfer-service нічого не наказував учасникам");
+        assertTrue(outbox("transfer.events").contains("TransferCompleted"), "fraud-service дізнається про відомого отримувача");
+    }
+
+    @Test
+    void v2_failurePath_compensationIsTriggeredByEvents() {
+        UUID id = create(SagaVersion.CHOREOGRAPHY, "300.00");
+        event(id, FRAUD_APPROVED, null);
+        event(id, FUNDS_RESERVED, null);
+        event(id, CREDIT_FAILED, "BENEFICIARY_NOT_ACTIVE");
+        assertEquals(TransferStatus.COMPENSATING, get(id).getStatus());
+        event(id, FUNDS_RELEASED, null);
+        assertEquals(TransferStatus.FAILED, get(id).getStatus());
+        assertEquals("BENEFICIARY_NOT_ACTIVE", get(id).getReason());
+    }
+
+    @Test
+    void v2_watchdogOnlyMarksStalledTransfer_andProjectionResumesOnLateEvent() {
+        UUID id = create(SagaVersion.CHOREOGRAPHY, "300.00");
+        jdbc.update("UPDATE transfers SET next_retry_at = now() - interval '1 second' WHERE id = ?", id);
+
+        assertEquals(1, saga.retryDueTransfers());
+        assertEquals(TransferStatus.ACTION_REQUIRED, get(id).getStatus());
+        assertEquals("STALLED_IN_FRAUD_CHECK", get(id).getReason());
+        assertTrue(outbox("fraud.commands").isEmpty(), "watchdog нічого не повторює");
+
+        event(id, FRAUD_APPROVED, null);                    // fraud-service відновився: подія прийшла пізно
+        assertEquals(TransferStatus.RESERVING, get(id).getStatus());
+    }
+
+    @Test
+    void v2_review_publishesReviewApproved_forAccountService_andManualResolutionIsNotAvailable() {
+        UUID id = create(SagaVersion.CHOREOGRAPHY, "60000.00");
+        event(id, FRAUD_REVIEW, "FRAUD_REVIEW:LARGE_AMOUNT;score=60");
+        assertEquals(TransferStatus.MANUAL_REVIEW, get(id).getStatus());
+
+        saga.review(id, ReviewDecision.APPROVE, "checked");
+        assertEquals(TransferStatus.RESERVING, get(id).getStatus());
+        assertEquals(List.of("TransferRequested", "ReviewApproved"), outbox("transfer.choreography"));
+
+        assertEquals(HandleResult.IGNORED, saga.handle(UUID.randomUUID(), id, FRAUD_APPROVED, null),
+                "відповіді на командні топіки v2 не стосуються");
+        jdbc.update("UPDATE transfers SET status = 'ACTION_REQUIRED' WHERE id = ?", id);
+        assertThrows(ConflictException.class,
+                () -> saga.resolve(id, TransferResolution.Action.COMPLETE, "x", TestJwt.OPERATOR));
+    }
+
+    // ============================== v3: RASS ==============================
+
+    @Test
+    void v3_lowRisk_speculates_fraudAndReserveTogether_thenOneAtomicSettlement() {
+        UUID id = create(SagaVersion.PARALLEL, "1000.00");      // апріорі p̂ = 0.1 < p* -> SPECULATIVE
+
+        Transfer t = get(id);
+        assertEquals("SPECULATIVE", t.getSagaMode());
+        assertEquals(TransferStatus.SCREENING, t.getStatus());
+        assertEquals("1k-10k|new", t.getRiskBucket());
+        assertEquals(0, new BigDecimal("0.10000").compareTo(t.getRiskEstimate()));
+        assertEquals(List.of("CheckFraud"), outbox("fraud.commands"));
+        assertEquals(List.of("ReserveFunds"), outbox("account.commands"), "резерв - одночасно з антифродом");
+
+        reply(id, FUNDS_RESERVED, null);
+        assertEquals(TransferStatus.SCREENING, get(id).getStatus());
+        reply(id, FRAUD_APPROVED, null);
+        assertEquals(TransferStatus.SETTLING, get(id).getStatus());
+        assertEquals(List.of("ReserveFunds", "SettleTransfer"), outbox("account.commands"));
+        reply(id, SETTLED, null);
+
+        assertEquals(TransferStatus.COMPLETED, get(id).getStatus());
+        Map<String, Object> stats = jdbc.queryForMap("SELECT alpha, beta, observations FROM saga_risk_stats WHERE bucket = '1k-10k|new'");
+        assertEquals(1.0, (Double) stats.get("alpha"), 1e-9);
+        assertEquals(10.0, (Double) stats.get("beta"), 1e-9, "успіх: β0 + γ·0 + 1");
+    }
+
+    @Test
+    void v3_speculation_lost_fraudRejectsAfterReserve_compensates_andRiskEstimateGrows() {
+        UUID id = create(SagaVersion.PARALLEL, "1000.00");
+        reply(id, FUNDS_RESERVED, null);
+        reply(id, FRAUD_REJECTED, "FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100");
+
+        assertEquals(TransferStatus.COMPENSATING, get(id).getStatus());
+        assertEquals(List.of("ReserveFunds", "ReleaseFunds"), outbox("account.commands"));
+        reply(id, FUNDS_RELEASED, null);
+
+        Transfer t = get(id);
+        assertEquals(TransferStatus.REJECTED, t.getStatus());
+        assertEquals("FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100", t.getReason());
+        assertTrue(risk.estimate("1k-10k|new") > 0.1, "невдача: α зростає -> p̂ вище за апріорну");
+    }
+
+    @Test
+    void v3_highRisk_bucket_runsConservatively_withoutAnyWastedReservation() {
+        jdbc.update("INSERT INTO saga_risk_stats (bucket, alpha, beta, observations, updated_at) VALUES ('1k-10k|new', 6, 4, 10, now())");
+        UUID id = create(SagaVersion.PARALLEL, "1000.00");
+
+        Transfer t = get(id);
+        assertEquals("CONSERVATIVE", t.getSagaMode());
+        assertEquals(TransferStatus.FRAUD_CHECK, t.getStatus());
+        assertTrue(outbox("account.commands").isEmpty(), "резерв - лише після рішення антифроду");
+
+        reply(id, FRAUD_REJECTED, "FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100");
+        assertEquals(TransferStatus.REJECTED, get(id).getStatus());
+        assertTrue(outbox("account.commands").isEmpty(), "нічого компенсувати");
+    }
+
+    @Test
+    void v3_review_holdsSpeculativeReservation_untilOperatorDecides() {
+        UUID id = create(SagaVersion.PARALLEL, "1000.00");
+        reply(id, FUNDS_RESERVED, null);
+        reply(id, FRAUD_REVIEW, "FRAUD_REVIEW:LARGE_AMOUNT;score=60");
+
+        Transfer t = get(id);
+        assertEquals(TransferStatus.MANUAL_REVIEW, t.getStatus());
+        assertNotNull(t.getNextRetryAt(), "резерв утримується не довше review-hold-timeout");
+        assertTrue(t.getNextRetryAt().isAfter(Instant.now().plus(Duration.ofHours(23))));
+
+        saga.review(id, ReviewDecision.APPROVE, "checked");
+        assertEquals(TransferStatus.SETTLING, get(id).getStatus());
+        assertEquals(List.of("ReserveFunds", "SettleTransfer"), outbox("account.commands"));
+    }
+
+    @Test
+    void v3_estimator_betaBernoulliWithExponentialForgetting() {
+        risk.observe("ge50k|new", true);   // α = 1 + 1, β = 9 + 0
+        risk.observe("ge50k|new", true);   // α = 1 + 0.99·(2 − 1) + 1 = 2.99, β = 9 + 0.99·0 = 9
+        risk.observe("ge50k|new", false);  // α = 1 + 0.99·1.99 = 2.9701, β = 9 + 0 + 1 = 10
+
+        Map<String, Object> s = jdbc.queryForMap("SELECT alpha, beta, observations FROM saga_risk_stats WHERE bucket = 'ge50k|new'");
+        assertEquals(2.9701, (Double) s.get("alpha"), 1e-9);
+        assertEquals(10.0, (Double) s.get("beta"), 1e-9);
+        assertEquals(3L, s.get("observations"));
+        assertEquals(2.9701 / 12.9701, risk.estimate("ge50k|new"), 1e-9);
+    }
+
+    // ============================== ендпоінти версій ==============================
+
+    @Test
+    void endpoints_createTransfersOfEachVersion_readThemViaV1() throws Exception {
+        for (String[] v : new String[][]{{"/api/v1/transfers", "v1"}, {"/api/v2/transfers", "v2"}, {"/api/v3/transfers", "v3"}}) {
+            String body = mvc.perform(post(v[0]).with(TestJwt.client(TestJwt.CLIENT1)).header("Idempotency-Key", "k-" + v[1])
+                            .contentType(MediaType.APPLICATION_JSON).content("""
+                                    {"sourceAccountId":"%s","destinationAccountId":"%s","amount":{"value":10.00,"currency":"UAH"}}
+                                    """.formatted(UUID.randomUUID(), UUID.randomUUID())))
+                    .andExpect(status().isAccepted())
+                    .andExpect(jsonPath("$.sagaVersion").value(v[1]))
+                    .andReturn().getResponse().getContentAsString();
+            String id = JsonPath.read(body, "$.id");
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/transfers/{id}", id)
+                            .with(TestJwt.client(TestJwt.CLIENT1)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.sagaVersion").value(v[1]));
+        }
+        mvc.perform(post("/api/v3/transfers").with(TestJwt.operator()).header("Idempotency-Key", "op")
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"sourceAccountId":"%s","destinationAccountId":"%s","amount":{"value":10.00,"currency":"UAH"}}
+                        """.formatted(UUID.randomUUID(), UUID.randomUUID()))).andExpect(status().isForbidden());
+        // той самий ключ для іншої версії - інший запит
+        mvc.perform(post("/api/v2/transfers").with(TestJwt.client(TestJwt.CLIENT1)).header("Idempotency-Key", "k-v1")
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"sourceAccountId":"%s","destinationAccountId":"%s","amount":{"value":10.00,"currency":"UAH"}}
+                        """.formatted(UUID.randomUUID(), UUID.randomUUID()))).andExpect(status().isConflict());
+    }
+}

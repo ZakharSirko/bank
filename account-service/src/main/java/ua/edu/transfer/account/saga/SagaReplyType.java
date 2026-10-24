@@ -9,7 +9,9 @@ public enum SagaReplyType {
     DEBITED("Debited"),
     DEBIT_FAILED("DebitFailed"),
     FUNDS_RELEASED("FundsReleased"),
-    RELEASE_FAILED("ReleaseFailed");
+    RELEASE_FAILED("ReleaseFailed"),
+    SETTLED("Settled"),
+    SETTLE_FAILED("SettleFailed");
 
     private final String wireName;
 

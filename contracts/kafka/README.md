@@ -9,6 +9,7 @@ JSON Schema (draft 2020-12) для кожного топіка. Схема — �
 | `fraud-reply` | `fraud.events` | fraud-service | transfer-service |
 | `transfer-event` | `transfer.events` | transfer-service | fraud-service |
 | `transaction-booked` | `transaction.events` | account-service | transaction-service |
+| `choreography-event` | `transfer.choreography` (v2) | transfer-, fraud-, account-service | ті самі (кожен реагує на подію попереднього кроку) |
 
 Перевіряють їх тести `KafkaContractTest` у кожному сервісі (consumer-driven у спрощеному вигляді):
 - **виробник** серіалізує свої справжні DTO і перевіряє, що JSON відповідає схемі (і що кожен його тип повідомлення є в `enum` схеми);

@@ -41,6 +41,16 @@ public class KafkaConfig {
         return topic(t.accountReplies());
     }
 
+    @Bean
+    NewTopic choreographyTopic(TopicProperties t) {
+        return topic(t.choreography());
+    }
+
+    @Bean
+    NewTopic choreographyDlt(TopicProperties t) {
+        return topic(t.choreography() + ".DLT");
+    }
+
     /** DLT мусить мати не менше партицій, ніж джерело: за замовчуванням запис іде в ту саму партицію. */
     @Bean
     NewTopic fraudEventsDlt(TopicProperties t) {

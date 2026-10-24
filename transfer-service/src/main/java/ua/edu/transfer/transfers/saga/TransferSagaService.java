@@ -6,13 +6,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.edu.transfer.transfers.config.SagaProperties;
 import ua.edu.transfer.transfers.domain.Transfer;
-import ua.edu.transfer.transfers.domain.TransferHistory;
+import ua.edu.transfer.transfers.domain.SagaVersion;
 import ua.edu.transfer.transfers.domain.TransferResolution;
 import ua.edu.transfer.transfers.domain.TransferStatus;
 import ua.edu.transfer.transfers.dto.ReviewDecision;
 import ua.edu.transfer.transfers.exception.ConflictException;
 import ua.edu.transfer.transfers.exception.TransferNotFoundException;
-import ua.edu.transfer.transfers.repository.TransferHistoryRepository;
 import ua.edu.transfer.transfers.repository.TransferRepository;
 import ua.edu.transfer.transfers.repository.TransferResolutionRepository;
 
@@ -38,24 +37,28 @@ public class TransferSagaService {
     private static final Logger audit = LoggerFactory.getLogger("transfer.audit");
     static final String CONSUMER = "transfer-saga";
 
+    static final String CHOREOGRAPHY_CONSUMER = "transfer-choreography";
+
     private final TransferRepository transfers;
-    private final TransferHistoryRepository history;
     private final ProcessedMessageStore processed;
     private final SagaMessenger messenger;
+    private final SagaRecorder recorder;
     private final SagaProperties props;
-    private final SagaMetrics metrics;
     private final TransferResolutionRepository resolutions;
+    private final ChoreographySaga choreography;
+    private final RassSaga rass;
 
-    public TransferSagaService(TransferRepository transfers, TransferHistoryRepository history,
-                               ProcessedMessageStore processed, SagaMessenger messenger, SagaProperties props,
-                               SagaMetrics metrics, TransferResolutionRepository resolutions) {
+    public TransferSagaService(TransferRepository transfers, ProcessedMessageStore processed, SagaMessenger messenger,
+                               SagaRecorder recorder, SagaProperties props, TransferResolutionRepository resolutions,
+                               ChoreographySaga choreography, RassSaga rass) {
         this.transfers = transfers;
-        this.history = history;
         this.processed = processed;
         this.messenger = messenger;
+        this.recorder = recorder;
         this.props = props;
-        this.metrics = metrics;
         this.resolutions = resolutions;
+        this.choreography = choreography;
+        this.rass = rass;
     }
 
     /** Обробка відповіді учасника (з Kafka). Безпечна до повторної доставки й до запізнілих відповідей. */
@@ -71,6 +74,13 @@ public class TransferSagaService {
         if (!processed.markProcessed(CONSUMER, messageId)) {
             log.info("Duplicate message {} ({}) for transfer {} skipped", messageId, type, transferId);
             return HandleResult.DUPLICATE;
+        }
+        if (t.getSagaVersion() == SagaVersion.PARALLEL) {
+            return rass.handle(t, type, reason);
+        }
+        if (t.getSagaVersion() == SagaVersion.CHOREOGRAPHY) {
+            log.info("Reply {} ignored for transfer {}: v2 is driven by choreography events", type, transferId);
+            return HandleResult.IGNORED;
         }
 
         Optional<TransferStatus> next = SagaTransitions.next(t.getStatus(), type);
@@ -92,9 +102,29 @@ public class TransferSagaService {
         }
         SagaMessageType type = decision == ReviewDecision.APPROVE
                 ? SagaMessageType.REVIEW_APPROVED : SagaMessageType.REVIEW_REJECTED;
-        TransferStatus next = SagaTransitions.next(t.getStatus(), type).orElseThrow();
-        transition(t, next, effectiveReason(t, type, next, comment));
+        switch (t.getSagaVersion()) {
+            case CHOREOGRAPHY -> choreography.review(t, type, comment);
+            case PARALLEL -> rass.operator(t, type, comment == null || comment.isBlank() ? type.name() : comment);
+            default -> {
+                TransferStatus next = SagaTransitions.next(t.getStatus(), type).orElseThrow();
+                transition(t, next, effectiveReason(t, type, next, comment));
+            }
+        }
         return t;
+    }
+
+    /** v2: подія учасника хореографії -> статус переказу (проєкція). */
+    @Transactional
+    public HandleResult handleChoreography(UUID eventId, UUID transferId, SagaMessageType type, String reason) {
+        Optional<Transfer> found = transfers.lockById(transferId);
+        if (found.isEmpty() || found.get().getSagaVersion() != SagaVersion.CHOREOGRAPHY) {
+            log.warn("Choreography event {} ({}) refers to unknown v2 transfer {}", eventId, type, transferId);
+            return HandleResult.UNKNOWN_TRANSFER;
+        }
+        if (!processed.markProcessed(CHOREOGRAPHY_CONSUMER, eventId)) {
+            return HandleResult.DUPLICATE;
+        }
+        return choreography.project(found.get(), type, reason);
     }
 
     /**
@@ -108,13 +138,20 @@ public class TransferSagaService {
             throw new ConflictException("Transfer is in status " + t.getStatus()
                     + "; manual resolution is possible only in ACTION_REQUIRED");
         }
+        if (t.getSagaVersion() == SagaVersion.CHOREOGRAPHY) {
+            // у хореографії немає координатора, який повторив би кроки: лише звірка й виправлення вручну
+            throw new ConflictException("Manual resolution is not available for v2 (choreography) transfers");
+        }
         SagaMessageType type = action == TransferResolution.Action.COMPLETE
                 ? SagaMessageType.MANUAL_COMPLETE : SagaMessageType.MANUAL_ROLLBACK;
-        TransferStatus next = SagaTransitions.next(t.getStatus(), type).orElseThrow();
         resolutions.save(new TransferResolution(t.getId(), action, operatorId, comment, t.getReason(), Instant.now()));
         audit.info("Transfer {} {} by {} (was {}): {}", t.getId(), action, operatorId, t.getReason(), comment);
         t.startNewCommandRound();
-        transition(t, next, type.name());
+        if (t.getSagaVersion() == SagaVersion.PARALLEL) {
+            rass.operator(t, type, null);
+        } else {
+            transition(t, SagaTransitions.next(t.getStatus(), type).orElseThrow(), type.name());
+        }
         return t;
     }
 
@@ -131,7 +168,13 @@ public class TransferSagaService {
     @Transactional
     public int retryDueTransfers() {
         List<Transfer> due = transfers.lockDueForRetry(Instant.now(), props.scanBatchSize());
-        due.forEach(this::retryOrEscalate);
+        for (Transfer t : due) {
+            switch (t.getSagaVersion()) {
+                case CHOREOGRAPHY -> choreography.stall(t);
+                case PARALLEL -> rass.retryOrEscalate(t, props.maxAttempts(), backoff(t.getAttempts() + 1));
+                default -> retryOrEscalate(t);
+            }
+        }
         return due.size();
     }
 
@@ -168,17 +211,11 @@ public class TransferSagaService {
     }
 
     private void transition(Transfer t, TransferStatus to, String reason) {
-        TransferStatus from = t.getStatus();
-        Instant now = Instant.now();
-        t.moveTo(to, reason, now, to.isWaitingForParticipant() ? now.plus(props.stepTimeout()) : null);
-        history.save(new TransferHistory(t.getId(), from, to, t.getReason(), now));
+        recorder.move(t, to, reason, to.isWaitingForParticipant() ? Instant.now().plus(props.stepTimeout()) : null);
         messenger.sendCommandFor(t, 0);
-        messenger.publishOutcome(t);
-        metrics.transition(from, to, t.getCreatedAt(), now);
-        log.info("Transfer {}: {} -> {} ({})", t.getId(), from, to, t.getReason());
     }
 
-    private static String effectiveReason(Transfer t, SagaMessageType type, TransferStatus to, String reason) {
+    static String effectiveReason(Transfer t, SagaMessageType type, TransferStatus to, String reason) {
         if (to == TransferStatus.ACTION_REQUIRED) {
             // оператору видно і що не вдалося, і чому: DEBIT_FAILED:NO_RESERVATION
             return reason == null || reason.isBlank() ? type.name() : type.name() + ":" + reason;

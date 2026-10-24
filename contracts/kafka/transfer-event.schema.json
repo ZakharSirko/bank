@@ -71,6 +71,8 @@
         "CREDITING",
         "COMPLETING",
         "COMPENSATING",
+        "SCREENING",
+        "SETTLING",
         "COMPLETED",
         "REJECTED",
         "FAILED",

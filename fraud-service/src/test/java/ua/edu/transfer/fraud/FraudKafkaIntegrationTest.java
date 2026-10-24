@@ -95,6 +95,10 @@ class FraudKafkaIntegrationTest {
 
     /** Відповіді для переказу з fraud.events (читаємо з початку топіка, плюс секунда на можливі дублікати). */
     List<ConsumerRecord<String, String>> replies(UUID transfer, int expected) {
+        return records("fraud.events", transfer, expected);
+    }
+
+    List<ConsumerRecord<String, String>> records(String topic, UUID transfer, int expected) {
         Map<String, Object> props = Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
                 ConsumerConfig.GROUP_ID_CONFIG, "test-" + UUID.randomUUID(),
@@ -103,7 +107,7 @@ class FraudKafkaIntegrationTest {
                 ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
         List<ConsumerRecord<String, String>> found = new ArrayList<>();
         try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
-            consumer.subscribe(List.of("fraud.events"));
+            consumer.subscribe(List.of(topic));
             long deadline = System.currentTimeMillis() + 30_000;
             while (found.size() < expected && System.currentTimeMillis() < deadline) {
                 consumer.poll(Duration.ofMillis(500)).forEach(r -> { if (transfer.toString().equals(r.key())) found.add(r); });
@@ -224,6 +228,26 @@ class FraudKafkaIntegrationTest {
 
         ConsumerRecord<String, String> again = check(initiator, source, destination, "15000");
         assertThat((Integer) JsonPath.read(again.value(), "$.score")).isZero(); // отримувач уже відомий
+    }
+
+    @Test
+    void choreography_transferRequested_isChecked_andDecisionIsPublishedAsEvent() throws Exception {
+        UUID transfer = UUID.randomUUID();
+        UUID source = UUID.randomUUID();
+        UUID destination = UUID.randomUUID();
+        kafkaTemplate.send("transfer.choreography", transfer.toString(), """
+                {"eventId":"%s","eventType":"TransferRequested","transferId":"%s","sourceAccountId":"%s",
+                 "destinationAccountId":"%s","amount":{"value":600000,"currency":"UAH"},
+                 "initiatorId":"%s","reason":null,"occurredAt":"2026-10-24T09:00:00Z"}
+                """.formatted(UUID.randomUUID(), transfer, source, destination, UUID.randomUUID())).get();
+
+        ConsumerRecord<String, String> decision = records("transfer.choreography", transfer, 2).stream()
+                .filter(r -> !r.value().contains("TransferRequested")).findFirst().orElseThrow();
+        assertThat((String) JsonPath.read(decision.value(), "$.eventType")).isEqualTo("FraudRejected");
+        assertThat((String) JsonPath.read(decision.value(), "$.reason")).startsWith("FRAUD_REJECT:VERY_LARGE_AMOUNT");
+        assertThat((String) JsonPath.read(decision.value(), "$.destinationAccountId")).isEqualTo(destination.toString());
+        assertThat(checks.findById(transfer)).isPresent();         // той самий журнал перевірок, що й для v1/v3
+        assertThat(records("fraud.events", transfer, 0)).isEmpty(); // оркестратору нічого
     }
 
     @Test

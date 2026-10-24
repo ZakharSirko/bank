@@ -22,6 +22,13 @@ public interface TransferRepository extends JpaRepository<Transfer, UUID>, JpaSp
     @Query("select t from Transfer t where t.id = :id")
     Optional<Transfer> lockById(@Param("id") UUID id);
 
+    /** Ознака ризику v3: чи завершував цей ініціатор переказ цьому отримувачу раніше (частковий індекс). */
+    @Query(value = """
+            SELECT EXISTS (SELECT 1 FROM transfers WHERE initiator_id = :initiator AND destination_account_id = :destination
+                           AND status = 'COMPLETED')
+            """, nativeQuery = true)
+    boolean knownRecipient(@Param("initiator") UUID initiator, @Param("destination") UUID destination);
+
     /** SKIP LOCKED: кілька інстансів сервісу не беруть одні й ті самі перекази. */
     @Query(value = """
             SELECT * FROM transfers

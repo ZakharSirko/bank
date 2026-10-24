@@ -105,9 +105,12 @@ class SagaTransitionsTest {
 
     @Test
     void everyMessageTypeIsUsedInSomeTransition() {
+        // v1 (оркестрація, і проєкція v2) або v3 (RASS: Settled / SettleFailed є лише там)
         for (SagaMessageType message : SagaMessageType.values()) {
             boolean used = Arrays.stream(TransferStatus.values())
-                    .anyMatch(status -> SagaTransitions.next(status, message).isPresent());
+                    .anyMatch(status -> SagaTransitions.next(status, message).isPresent()
+                            || RassTransitions.next(new RassTransitions.State(status, null, null), message, null).isPresent()
+                            || RassTransitions.next(new RassTransitions.State(status, "APPROVED", "RESERVED"), message, null).isPresent());
             assertTrue(used, message + " is never used (dead contract)");
         }
     }
@@ -115,6 +118,12 @@ class SagaTransitionsTest {
     @Test
     void everyWaitingStatusHasACommand_andOnlyWaitingStatuses() {
         for (TransferStatus status : TransferStatus.values()) {
+            if (status == SCREENING) {
+                // v3: чекає ДВОХ відповідей (антифрод і резерв) - команди обирає RassSaga, а не forStatus
+                assertTrue(status.isWaitingForParticipant());
+                assertTrue(SagaCommand.forStatus(status).isEmpty());
+                continue;
+            }
             assertEquals(status.isWaitingForParticipant(), SagaCommand.forStatus(status).isPresent(),
                     "command presence must match waiting flag for " + status);
         }

@@ -62,8 +62,28 @@ public class AccountCommandHandler {
         this.booking = booking;
     }
 
+    /** Куди відповідати: оркестратору (account.replies) або подією хореографії (transfer.choreography). */
+    public enum Channel { ORCHESTRATION, CHOREOGRAPHY }
+
+    private final ThreadLocal<Channel> channel = ThreadLocal.withInitial(() -> Channel.ORCHESTRATION);
+
     @Transactional
     public CommandResult handle(AccountCommand c) {
+        return handle(c, Channel.ORCHESTRATION);
+    }
+
+    /** Та сама обробка команди (ті самі запобіжники) для будь-якої версії саги; різниться лише канал відповіді. */
+    @Transactional
+    public CommandResult handle(AccountCommand c, Channel replyChannel) {
+        channel.set(replyChannel);
+        try {
+            return doHandle(c);
+        } finally {
+            channel.remove();
+        }
+    }
+
+    private CommandResult doHandle(AccountCommand c) {
         Optional<SagaCommandType> type = SagaCommandType.fromWire(c.commandType());
         if (type.isEmpty()) {
             log.info("Ignoring unsupported command '{}' for transfer {}", c.commandType(), c.transferId());
@@ -79,6 +99,7 @@ public class AccountCommandHandler {
             case CREDIT_BENEFICIARY -> credit(c);
             case CONFIRM_DEBIT -> confirmDebit(c);
             case RELEASE_FUNDS -> release(c);
+            case SETTLE_TRANSFER -> settle(c);
         };
         log.info("Transfer {}: {} on account {} -> {} {}", c.transferId(), c.commandType(), c.accountId(),
                 result.reply() != null ? result.reply() : result.status(),
@@ -228,12 +249,69 @@ public class AccountCommandHandler {
         return reply(c, SagaReplyType.FUNDS_RELEASED, null);
     }
 
+    /**
+     * v3: атомарний розрахунок - зарахування отримувачу і списання з резерву відправника в ОДНІЙ локальній транзакції
+     * (обидва рахунки в цьому сервісі). Проміжного стану «отримувачу зараховано, відправнику ще ні» не існує, тож
+     * сума балансів не «подвоюється» між кроками, а замість двох команд і двох відповідей - одна пара.
+     * Рахунки блокуються в порядку id (без взаємоблокувань з іншими розрахунками). Ідемпотентна за переказом.
+     */
+    private CommandResult settle(AccountCommand c) {
+        UUID sourceId = c.sourceAccountId() != null ? c.sourceAccountId() : c.accountId();
+        UUID destinationId = c.destinationAccountId();
+        Optional<FundReservation> reservation = reservations.findById(c.transferId());
+        if (reservation.isPresent() && reservation.get().getStatus() == FundReservation.Status.CONFIRMED
+                && hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
+            return reply(c, SagaReplyType.SETTLED, null);
+        }
+        if (destinationId == null) {
+            return reply(c, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_FOUND");
+        }
+        boolean sourceFirst = sourceId.compareTo(destinationId) < 0;
+        Optional<Account> firstLocked = accounts.lockById(sourceFirst ? sourceId : destinationId);
+        Optional<Account> secondLocked = accounts.lockById(sourceFirst ? destinationId : sourceId);
+        Optional<Account> source = sourceFirst ? firstLocked : secondLocked;
+        Optional<Account> destination = sourceFirst ? secondLocked : firstLocked;
+        if (reservation.isEmpty() || reservation.get().getStatus() != FundReservation.Status.RESERVED) {
+            return reply(c, SagaReplyType.SETTLE_FAILED, "NO_ACTIVE_RESERVATION");
+        }
+        if (destination.isEmpty()) {
+            return reply(c, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_FOUND");
+        }
+        Account to = destination.get();
+        if (to.getStatus() != AccountStatus.ACTIVE) {
+            return reply(c, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_ACTIVE");
+        }
+        FundReservation r = reservation.get();
+        if (to.getCurrency() != r.getCurrency()) {
+            return reply(c, SagaReplyType.SETTLE_FAILED, "CURRENCY_MISMATCH");
+        }
+        if (source.isEmpty()) {
+            return reply(c, SagaReplyType.SETTLE_FAILED, "ACCOUNT_NOT_FOUND");
+        }
+        Account from = source.get();
+        to.credit(r.getAmount());
+        booking.book(to, c.transferId(), LedgerEntry.Direction.CREDIT, r.getAmount(), from.getId(), "TRANSFER");
+        from.debitReserved(r.getAmount());
+        r.confirm();
+        booking.book(from, c.transferId(), LedgerEntry.Direction.DEBIT, r.getAmount(), to.getId(), "TRANSFER");
+        return reply(c, SagaReplyType.SETTLED, null);
+    }
+
     private boolean hasBooking(UUID transferId, LedgerEntry.Direction direction) {
         return ledger.findByTransferIdOrderById(transferId).stream().anyMatch(e -> e.getDirection() == direction);
     }
 
     private CommandResult reply(AccountCommand c, SagaReplyType type, String reason) {
         UUID eventId = deterministicId(c.commandId() + ":reply");
+        if (channel.get() == Channel.CHOREOGRAPHY) {
+            // v2: результат кроку - подія для наступного учасника (і для проєкції статусу в transfer-service)
+            ChoreographyEvent event = new ChoreographyEvent(eventId, type.wireName(), c.transferId(),
+                    c.sourceAccountId(), c.destinationAccountId(),
+                    new ChoreographyEvent.Money(c.amount().value(), c.amount().currency()), c.initiatorId(),
+                    reason, Instant.now());
+            outbox.enqueue(eventId, "Transfer", c.transferId().toString(), type.wireName(), topics.choreography(), event);
+            return CommandResult.replied(type, reason);
+        }
         SagaReply payload = new SagaReply(eventId, type.wireName(), c.transferId(), c.accountId(), reason, Instant.now());
         // ключ = transferId, як у контракті account.replies
         outbox.enqueue(eventId, "Transfer", c.transferId().toString(), type.wireName(),
