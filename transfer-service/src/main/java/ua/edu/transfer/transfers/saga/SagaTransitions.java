@@ -38,8 +38,18 @@ public final class SagaTransitions {
                 case CREDIT_FAILED -> COMPENSATING;
                 default -> null;
             };
-            case COMPLETING -> message == SagaMessageType.DEBITED ? COMPLETED : null;
-            case COMPENSATING -> message == SagaMessageType.FUNDS_RELEASED ? FAILED : null;
+            // Відмова списати / зняти резерв означає суперечливий стан у учасника (гроші отримувачу вже
+            // зараховано або вже списано): автоматично не виправити, лише звірка оператором.
+            case COMPLETING -> switch (message) {
+                case DEBITED -> COMPLETED;
+                case DEBIT_FAILED -> ACTION_REQUIRED;
+                default -> null;
+            };
+            case COMPENSATING -> switch (message) {
+                case FUNDS_RELEASED -> FAILED;
+                case RELEASE_FAILED -> ACTION_REQUIRED;
+                default -> null;
+            };
             default -> null; // COMPLETED, REJECTED, FAILED, ACTION_REQUIRED: кінцеві стани
         };
         return Optional.ofNullable(result);

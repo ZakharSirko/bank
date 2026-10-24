@@ -321,6 +321,34 @@ class TransferFlowIntegrationTest {
     }
 
     @Test
+    void saga_debitFailed_stopsInActionRequired_withVisibleReason() {
+        UUID id = newTransfer();
+        drive(id, FRAUD_APPROVED, FUNDS_RESERVED, CREDITED);
+
+        assertEquals(HandleResult.APPLIED, saga.handle(UUID.randomUUID(), id, DEBIT_FAILED, "NO_RESERVATION"));
+
+        Transfer t = transfers.findById(id).orElseThrow();
+        assertEquals(TransferStatus.ACTION_REQUIRED, t.getStatus());
+        assertEquals("DEBIT_FAILED:NO_RESERVATION", t.getReason());
+        assertNull(t.getNextRetryAt(), "кінцевий стан: сканер таймаутів його не чіпає");
+        assertEquals("TransferActionRequired", outboxTypes().get(outboxTypes().size() - 1));
+        assertEquals(List.of("FRAUD_CHECK", "RESERVING", "CREDITING", "COMPLETING", "ACTION_REQUIRED"), historyOf(id));
+    }
+
+    @Test
+    void saga_releaseFailed_duringCompensation_stopsInActionRequired() {
+        UUID id = newTransfer();
+        drive(id, FRAUD_APPROVED, FUNDS_RESERVED);
+        saga.handle(UUID.randomUUID(), id, CREDIT_FAILED, "BENEFICIARY_NOT_ACTIVE");
+
+        assertEquals(HandleResult.APPLIED, saga.handle(UUID.randomUUID(), id, RELEASE_FAILED, "DEBIT_ALREADY_CONFIRMED"));
+
+        Transfer t = transfers.findById(id).orElseThrow();
+        assertEquals(TransferStatus.ACTION_REQUIRED, t.getStatus());
+        assertEquals("RELEASE_FAILED:DEBIT_ALREADY_CONFIRMED", t.getReason());
+    }
+
+    @Test
     void saga_rejections_doNotCompensate() {
         UUID byFraud = newTransfer();
         drive(byFraud, FRAUD_REJECTED);

@@ -144,6 +144,10 @@ public class TransferSagaService {
     }
 
     private static String effectiveReason(Transfer t, SagaMessageType type, TransferStatus to, String reason) {
+        if (to == TransferStatus.ACTION_REQUIRED) {
+            // оператору видно і що не вдалося, і чому: DEBIT_FAILED:NO_RESERVATION
+            return reason == null || reason.isBlank() ? type.name() : type.name() + ":" + reason;
+        }
         if (reason != null && !reason.isBlank()) {
             return reason;
         }

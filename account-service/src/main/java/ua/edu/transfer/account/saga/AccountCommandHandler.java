@@ -32,6 +32,9 @@ import java.util.UUID;
  *       відповідь оркестратору і подія для історії (обидві через outbox) фіксуються разом.</li>
  *   <li>Рахунок блокується (SELECT ... FOR UPDATE): паралельні операції над ним виконуються послідовно.</li>
  *   <li>Бізнес-відмова (брак коштів, неактивний рахунок, інша валюта) - це відповідь, а не виняток.</li>
+ *   <li>Суперечливий стан (списання без резерву, зняття резерву після списання) - теж явна відповідь
+ *       (DebitFailed / ReleaseFailed з причиною): оркестратор одразу віддає переказ на звірку з видимою
+ *       причиною, а не чекає вичерпання повторів.</li>
  * </ul>
  */
 @Service
@@ -159,13 +162,15 @@ public class AccountCommandHandler {
         if (reservation.isPresent() && reservation.get().getStatus() == FundReservation.Status.CONFIRMED) {
             return reply(c, SagaReplyType.DEBITED, null);
         }
-        if (found.isEmpty() || reservation.isEmpty()
-                || reservation.get().getStatus() != FundReservation.Status.RESERVED) {
-            // Списати нічого: резерву немає або його вже знято. Відповіді в контракті для цього немає;
-            // оркестратор після вичерпання повторів переведе переказ в ACTION_REQUIRED (звірка).
-            log.error("Transfer {}: ConfirmDebit without active reservation (reservation={})", c.transferId(),
-                    reservation.map(r -> r.getStatus().name()).orElse("none"));
-            return CommandResult.of(CommandResult.Status.UNRESOLVED);
+        if (found.isEmpty()) {
+            return reply(c, SagaReplyType.DEBIT_FAILED, "ACCOUNT_NOT_FOUND");
+        }
+        if (reservation.isEmpty() || reservation.get().getStatus() != FundReservation.Status.RESERVED) {
+            // Списати нічого: резерву немає або його вже знято. Гроші отримувачу вже зараховано, тож
+            // автоматично нічого не виправити - оркестратор переведе переказ в ACTION_REQUIRED (звірка).
+            String reason = reservation.isEmpty() ? "NO_RESERVATION" : "RESERVATION_" + reservation.get().getStatus().name();
+            log.warn("Transfer {}: ConfirmDebit without active reservation ({})", c.transferId(), reason);
+            return reply(c, SagaReplyType.DEBIT_FAILED, reason);
         }
         Account a = found.get();
         FundReservation r = reservation.get();
@@ -197,8 +202,8 @@ public class AccountCommandHandler {
             case RELEASED -> { }
             case CONFIRMED -> {
                 // Гроші вже списано: автоматичне "зняття резерву" задвоїло б їх. Лише звірка оператором.
-                log.error("Transfer {}: ReleaseFunds after debit was confirmed", c.transferId());
-                return CommandResult.of(CommandResult.Status.UNRESOLVED);
+                log.warn("Transfer {}: ReleaseFunds after debit was confirmed", c.transferId());
+                return reply(c, SagaReplyType.RELEASE_FAILED, "DEBIT_ALREADY_CONFIRMED");
             }
         }
         return reply(c, SagaReplyType.FUNDS_RELEASED, null);

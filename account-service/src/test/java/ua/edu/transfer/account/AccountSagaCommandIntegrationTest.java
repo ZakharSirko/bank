@@ -244,14 +244,43 @@ class AccountSagaCommandIntegrationTest {
     }
 
     @Test
-    void confirmDebit_withoutReservation_givesNoReply() {
+    void confirmDebit_withoutReservation_isAnsweredWithDebitFailed() {
         Account source = account(CurrencyCode.UAH, "500.00", null);
 
         CommandResult result = handler.handle(cmd(UUID.randomUUID(), "ConfirmDebit", source.getId(), "100.00", "UAH"));
 
-        assertEquals(CommandResult.Status.UNRESOLVED, result.status());
-        assertTrue(replyTypesInOutbox().isEmpty());
+        assertEquals("DebitFailed", result.reply());
+        assertEquals("NO_RESERVATION", result.reason());
+        assertEquals(List.of("DebitFailed"), replyTypesInOutbox());
         assertBalance(source.getId(), "500.00", "0");
+    }
+
+    @Test
+    void confirmDebit_afterReservationWasReleased_isAnsweredWithDebitFailed() {
+        Account source = account(CurrencyCode.UAH, "500.00", null);
+        UUID transfer = UUID.randomUUID();
+        handler.handle(cmd(transfer, "ReserveFunds", source.getId(), "100.00", "UAH"));
+        handler.handle(cmd(transfer, "ReleaseFunds", source.getId(), "100.00", "UAH"));
+
+        CommandResult result = handler.handle(cmd(transfer, "ConfirmDebit", source.getId(), "100.00", "UAH"));
+
+        assertEquals("DebitFailed", result.reply());
+        assertEquals("RESERVATION_RELEASED", result.reason());
+        assertBalance(source.getId(), "500.00", "0");
+    }
+
+    @Test
+    void release_afterConfirmedDebit_isAnsweredWithReleaseFailed_andDoesNotReturnMoney() {
+        Account source = account(CurrencyCode.UAH, "500.00", null);
+        UUID transfer = UUID.randomUUID();
+        handler.handle(cmd(transfer, "ReserveFunds", source.getId(), "100.00", "UAH"));
+        handler.handle(cmd(transfer, "ConfirmDebit", source.getId(), "100.00", "UAH"));
+
+        CommandResult result = handler.handle(cmd(transfer, "ReleaseFunds", source.getId(), "100.00", "UAH"));
+
+        assertEquals("ReleaseFailed", result.reply());
+        assertEquals("DEBIT_ALREADY_CONFIRMED", result.reason());
+        assertBalance(source.getId(), "400.00", "0");
     }
 
     @Test

@@ -13,7 +13,9 @@ public enum SagaMessageType {
     CREDITED("Credited", true),
     CREDIT_FAILED("CreditFailed", true),
     DEBITED("Debited", true),
+    DEBIT_FAILED("DebitFailed", true),
     FUNDS_RELEASED("FundsReleased", true),
+    RELEASE_FAILED("ReleaseFailed", true),
     REVIEW_APPROVED("ReviewApproved", false),
     REVIEW_REJECTED("ReviewRejected", false);
 

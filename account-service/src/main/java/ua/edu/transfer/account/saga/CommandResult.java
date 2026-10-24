@@ -6,8 +6,7 @@ public record CommandResult(Status status, String reply, String reason) {
     public enum Status {
         REPLIED,    // команду виконано або відхилено, відповідь записано в outbox
         DUPLICATE,  // команду з таким commandId уже оброблено
-        IGNORED,    // невідомий тип команди
-        UNRESOLVED  // стан суперечливий, відповіді немає: оркестратор після таймаутів віддасть переказ на звірку
+        IGNORED     // невідомий тип команди
     }
 
     static CommandResult replied(SagaReplyType type, String reason) {

@@ -39,6 +39,16 @@ class SagaTransitionsTest {
     }
 
     @Test
+    void participantRefusalToDebitOrRelease_goesToOperator() {
+        assertEquals(ACTION_REQUIRED, apply(COMPLETING, DEBIT_FAILED));
+        assertEquals(ACTION_REQUIRED, apply(COMPENSATING, RELEASE_FAILED));
+        assertTrue(SagaTransitions.next(CREDITING, DEBIT_FAILED).isEmpty());     // не на тому кроці
+        assertTrue(SagaTransitions.next(COMPLETING, RELEASE_FAILED).isEmpty());
+        assertEquals(Optional.of(DEBIT_FAILED), SagaMessageType.fromParticipantWire("DebitFailed"));
+        assertEquals(Optional.of(RELEASE_FAILED), SagaMessageType.fromParticipantWire("ReleaseFailed"));
+    }
+
+    @Test
     void rejectionsHappenBeforeAnyBalanceChange() {
         assertEquals(REJECTED, apply(FRAUD_CHECK, FRAUD_REJECTED));
         assertEquals(REJECTED, apply(RESERVING, RESERVE_FAILED));
