@@ -72,6 +72,7 @@ class FraudKafkaIntegrationTest {
     @Autowired BlockedAccountRepository blocklist;
     @Autowired JdbcTemplate jdbc;
     @Autowired ProcessedMessageCleanup cleanup;
+    @Autowired io.micrometer.core.instrument.MeterRegistry meters;
 
     @BeforeEach
     void clean() {
@@ -147,7 +148,12 @@ class FraudKafkaIntegrationTest {
 
     @Test
     void veryLargeAmount_isRejected() throws Exception {
+        double rejectsBefore = meters.counter("bank.fraud.decisions", "decision", "REJECT").count();
+        double hitsBefore = meters.counter("bank.fraud.rule.hits", "rule", "VERY_LARGE_AMOUNT").count();
         ConsumerRecord<String, String> reply = check(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "600000.00");
+
+        assertThat(meters.counter("bank.fraud.decisions", "decision", "REJECT").count()).isEqualTo(rejectsBefore + 1);
+        assertThat(meters.counter("bank.fraud.rule.hits", "rule", "VERY_LARGE_AMOUNT").count()).isEqualTo(hitsBefore + 1);
 
         assertThat((String) JsonPath.read(reply.value(), "$.eventType")).isEqualTo("FraudRejected");
         assertThat((String) JsonPath.read(reply.value(), "$.reason")).startsWith("FRAUD_REJECT:VERY_LARGE_AMOUNT");

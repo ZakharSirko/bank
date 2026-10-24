@@ -1,5 +1,6 @@
 package ua.edu.transfer.fraud.service;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -43,10 +44,12 @@ public class FraudCheckService {
     private final TopicProperties topics;
     private final FraudProperties properties;
     private final Clock clock;
+    private final MeterRegistry registry;
 
     public FraudCheckService(FraudCheckRepository checks, BlockedAccountRepository blocklist,
                              KnownRecipientStore recipients, ProcessedMessageStore processed, RiskEngine engine,
-                             OutboxService outbox, TopicProperties topics, FraudProperties properties, Clock clock) {
+                             OutboxService outbox, TopicProperties topics, FraudProperties properties, Clock clock,
+                             MeterRegistry registry) {
         this.checks = checks;
         this.blocklist = blocklist;
         this.recipients = recipients;
@@ -56,6 +59,7 @@ public class FraudCheckService {
         this.topics = topics;
         this.properties = properties;
         this.clock = clock;
+        this.registry = registry;
     }
 
     /** @return результат перевірки або empty, якщо це дублікат уже обробленої команди */
@@ -89,6 +93,9 @@ public class FraudCheckService {
                 command.amount().value(), command.amount().currency(), assessment.score(), assessment.decision(),
                 assessment.rulesWithWeights(), now));
         reply(command, check);
+        // bank.fraud.decisions{decision} - частка REVIEW/REJECT; bank.fraud.rule.hits{rule} - яке правило спрацьовує
+        registry.counter("bank.fraud.decisions", "decision", assessment.decision().name()).increment();
+        assessment.hits().forEach(hit -> registry.counter("bank.fraud.rule.hits", "rule", hit.code()).increment());
         log.info("Transfer {}: {} score={} rules=[{}]", command.transferId(), assessment.decision(),
                 assessment.score(), assessment.rulesWithWeights());
         return Optional.of(check);

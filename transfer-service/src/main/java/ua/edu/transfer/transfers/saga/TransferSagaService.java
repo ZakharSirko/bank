@@ -40,14 +40,17 @@ public class TransferSagaService {
     private final ProcessedMessageStore processed;
     private final SagaMessenger messenger;
     private final SagaProperties props;
+    private final SagaMetrics metrics;
 
     public TransferSagaService(TransferRepository transfers, TransferHistoryRepository history,
-                               ProcessedMessageStore processed, SagaMessenger messenger, SagaProperties props) {
+                               ProcessedMessageStore processed, SagaMessenger messenger, SagaProperties props,
+                               SagaMetrics metrics) {
         this.transfers = transfers;
         this.history = history;
         this.processed = processed;
         this.messenger = messenger;
         this.props = props;
+        this.metrics = metrics;
     }
 
     /** Обробка відповіді учасника (з Kafka). Безпечна до повторної доставки й до запізнілих відповідей. */
@@ -140,6 +143,7 @@ public class TransferSagaService {
         history.save(new TransferHistory(t.getId(), from, to, t.getReason(), now));
         messenger.sendCommandFor(t, 0);
         messenger.publishOutcome(t);
+        metrics.transition(from, to, t.getCreatedAt(), now);
         log.info("Transfer {}: {} -> {} ({})", t.getId(), from, to, t.getReason());
     }
 

@@ -2,6 +2,8 @@ package ua.edu.transfer.history.config;
 
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import io.github.resilience4j.micrometer.tagged.TaggedCircuitBreakerMetricsPublisher;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cache.Cache;
@@ -32,6 +34,7 @@ public class ResilientCacheManager implements CacheManager {
 
     private final CacheManager delegate;
     private final CircuitBreaker breaker;
+    private final MeterRegistry registry; // null - без метрик (unit-тести)
     private final ConcurrentMap<String, Cache> caches = new ConcurrentHashMap<>();
 
     public ResilientCacheManager(CacheManager delegate) {
@@ -39,8 +42,20 @@ public class ResilientCacheManager implements CacheManager {
     }
 
     ResilientCacheManager(CacheManager delegate, CircuitBreaker breaker) {
+        this(delegate, breaker, null);
+    }
+
+    /**
+     * Метрики: {@code bank.cache.requests{cache,result}} (hit / miss / error / skipped - breaker відкритий)
+     * і стан breaker-а ({@code resilience4j_circuitbreaker_state{name="redis-cache"}}, як у gateway).
+     */
+    public ResilientCacheManager(CacheManager delegate, CircuitBreaker breaker, MeterRegistry registry) {
         this.delegate = delegate;
         this.breaker = breaker;
+        this.registry = registry;
+        if (registry != null) {
+            new TaggedCircuitBreakerMetricsPublisher(registry).publishMetrics(breaker);
+        }
         breaker.getEventPublisher().onStateTransition(e ->
                 log.warn("Redis cache circuit breaker: {}", e.getStateTransition()));
     }
@@ -94,12 +109,23 @@ public class ResilientCacheManager implements CacheManager {
 
         @Override
         public ValueWrapper get(Object key) {
-            return guarded("get", key, () -> target.get(key), null, false);
+            return guarded("get", key, () -> counted(target.get(key)), null, false);
         }
 
         @Override
         public <T> T get(Object key, Class<T> type) {
-            return guarded("get", key, () -> target.get(key, type), null, false);
+            return guarded("get", key, () -> counted(target.get(key, type)), null, false);
+        }
+
+        private <T> T counted(T value) {
+            count(value != null ? "hit" : "miss");
+            return value;
+        }
+
+        private void count(String result) {
+            if (registry != null) {
+                registry.counter("bank.cache.requests", "cache", target.getName(), "result", result).increment();
+            }
         }
 
         @Override
@@ -151,6 +177,9 @@ public class ResilientCacheManager implements CacheManager {
         private <T> T guarded(String operation, Object key, Supplier<T> call, T fallback, boolean always) {
             boolean permitted = breaker.tryAcquirePermission();
             if (!permitted && !always) {
+                if ("get".equals(operation)) {
+                    count("skipped");
+                }
                 return fallback; // breaker відкритий: не чекаємо на Redis
             }
             long start = System.nanoTime();
@@ -163,6 +192,9 @@ public class ResilientCacheManager implements CacheManager {
             } catch (RuntimeException e) {
                 if (permitted) {
                     breaker.onError(System.nanoTime() - start, TimeUnit.NANOSECONDS, e);
+                }
+                if ("get".equals(operation)) {
+                    count("error");
                 }
                 log.warn("Cache '{}' {} failed for key {}, falling back to the database: {}",
                         target.getName(), operation, key, e.toString());

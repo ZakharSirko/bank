@@ -60,6 +60,7 @@ class GatewayRoutingSecurityTest {
     }
 
     @Autowired ApplicationContext context;
+    @Autowired io.micrometer.core.instrument.MeterRegistry meters;
     @Autowired ReactiveClientRegistrationRepository registrations;
     WebTestClient client;
 
@@ -249,6 +250,7 @@ class GatewayRoutingSecurityTest {
 
     @Test
     void transferCreation_isRateLimitedPerUser_withSeparateBucketFromReads() {
+        double limitedBefore = meters.counter("bank.gateway.rate.limited", "route", "transfer-create").count();
         String user = bearer(UUID.randomUUID().toString(), "CLIENT");
         for (int i = 0; i < 3; i++) {
             client.post().uri("/api/v1/transfers").header(HttpHeaders.AUTHORIZATION, user)
@@ -268,6 +270,8 @@ class GatewayRoutingSecurityTest {
                 .jsonPath("$.title").isEqualTo("Too Many Requests")
                 .jsonPath("$.instance").isEqualTo("/api/v1/transfers");
         assertThat(TRANSFER.requests()).hasSize(3);
+        assertThat(meters.counter("bank.gateway.rate.limited", "route", "transfer-create").count())
+                .isEqualTo(limitedBefore + 1);
 
         client.get().uri("/api/v1/transfers").header(HttpHeaders.AUTHORIZATION, user).exchange()
                 .expectStatus().isOk();                                    // читання - окреме "відро"

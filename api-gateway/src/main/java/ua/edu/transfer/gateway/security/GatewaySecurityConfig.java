@@ -1,6 +1,7 @@
 package ua.edu.transfer.gateway.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
@@ -61,7 +62,8 @@ public class GatewaySecurityConfig {
 
     @Bean
     SecurityWebFilterChain gatewaySecurity(ServerHttpSecurity http, ObjectMapper mapper,
-                                           ReactiveClientRegistrationRepository clients) {
+                                           ReactiveClientRegistrationRepository clients,
+                                           @Value("${management.server.port:-1}") int managementPort) {
         ProblemDetailHandlers problems = new ProblemDetailHandlers(mapper);
 
         DefaultServerOAuth2AuthorizationRequestResolver pkce = new DefaultServerOAuth2AuthorizationRequestResolver(clients);
@@ -85,6 +87,8 @@ public class GatewaySecurityConfig {
                 .authorizeExchange(ex -> ex
                         .pathMatchers(HttpMethod.OPTIONS).permitAll()
                         .pathMatchers(PUBLIC).permitAll()
+                        // службовий порт (docker): доступний лише у внутрішній мережі (Prometheus), не опублікований
+                        .matchers(exchange -> onPort(exchange, managementPort)).permitAll()
                         .pathMatchers("/actuator/**").hasRole("ADMIN")
                         .anyExchange().authenticated())
                 .oauth2ResourceServer(rs -> rs
@@ -110,6 +114,11 @@ public class GatewaySecurityConfig {
         boolean safeMethod = Set.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.OPTIONS, HttpMethod.TRACE)
                 .contains(exchange.getRequest().getMethod());
         return safeMethod || hasBearer(exchange) ? MatchResult.notMatch() : MatchResult.match();
+    }
+
+    static Mono<MatchResult> onPort(ServerWebExchange exchange, int port) {
+        java.net.InetSocketAddress local = exchange.getRequest().getLocalAddress();
+        return port > 0 && local != null && local.getPort() == port ? MatchResult.match() : MatchResult.notMatch();
     }
 
     static boolean hasBearer(ServerWebExchange exchange) {

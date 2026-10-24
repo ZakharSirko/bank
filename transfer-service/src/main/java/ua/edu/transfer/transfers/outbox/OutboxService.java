@@ -14,10 +14,12 @@ public class OutboxService {
 
     private final OutboxEventRepository repository;
     private final ObjectMapper mapper;
+    private final OutboxTracing tracing;
 
-    public OutboxService(OutboxEventRepository repository, ObjectMapper mapper) {
+    public OutboxService(OutboxEventRepository repository, ObjectMapper mapper, OutboxTracing tracing) {
         this.repository = repository;
         this.mapper = mapper;
+        this.tracing = tracing;
     }
 
     /**
@@ -27,8 +29,10 @@ public class OutboxService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void enqueue(UUID eventId, String topic, String key, String eventType, Object payload) {
         try {
-            repository.save(new OutboxEvent(eventId, key, eventType, topic,
-                    mapper.writeValueAsString(payload), Instant.now()));
+            OutboxEvent event = new OutboxEvent(eventId, key, eventType, topic,
+                    mapper.writeValueAsString(payload), Instant.now());
+            event.setTraceparent(tracing.currentTraceparent());
+            repository.save(event);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Cannot serialize " + eventType, e);
         }

@@ -25,6 +25,10 @@ public final class TestJwt {
         return user(OPERATOR, "ROLE_OPERATOR");
     }
 
+    public static RequestPostProcessor admin() {
+        return user(UUID.fromString("44444444-4444-4444-4444-444444444444"), "ROLE_ADMIN");
+    }
+
     private static RequestPostProcessor user(UUID id, String role) {
         return jwt().jwt(j -> j.subject(id.toString())).authorities(new SimpleGrantedAuthority(role));
     }

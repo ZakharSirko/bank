@@ -34,6 +34,9 @@ public class OutboxEvent {
     @Column(name = "published_at")
     private Instant publishedAt;
 
+    @Column(name = "traceparent", length = 55)
+    private String traceparent;
+
     protected OutboxEvent() {
     }
 
@@ -46,6 +49,11 @@ public class OutboxEvent {
         this.payload = payload;
         this.createdAt = createdAt;
     }
+
+    /** W3C traceparent span-а, у якому подію записано (OutboxTracing); null - без трасування. */
+    public void setTraceparent(String traceparent) { this.traceparent = traceparent; }
+
+    public String getTraceparent() { return traceparent; }
 
     public void markPublished(Instant at) { this.publishedAt = at; }
 

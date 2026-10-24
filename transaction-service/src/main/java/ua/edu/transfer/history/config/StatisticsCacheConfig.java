@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.cache.CacheManager;
@@ -57,6 +59,7 @@ public class StatisticsCacheConfig {
 
     @Bean
     CacheManager cacheManager(RedisConnectionFactory connectionFactory, CircuitBreaker redisCacheBreaker,
+                              ObjectProvider<MeterRegistry> registry,
                               @Value("${app.cache.statistics.ttl:10m}") Duration ttl) {
         ObjectMapper mapper = new ObjectMapper();
         mapper.registerModule(new JavaTimeModule());
@@ -85,6 +88,6 @@ public class StatisticsCacheConfig {
                         new Jackson2JsonRedisSerializer<>(mapper, type)))));
         RedisCacheManager redisCacheManager = builder.build();
         redisCacheManager.afterPropertiesSet(); // не бін (його обгортає ResilientCacheManager): кеші створюємо самі
-        return new ResilientCacheManager(redisCacheManager, redisCacheBreaker);
+        return new ResilientCacheManager(redisCacheManager, redisCacheBreaker, registry.getIfAvailable());
     }
 }

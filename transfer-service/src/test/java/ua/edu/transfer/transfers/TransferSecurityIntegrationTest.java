@@ -71,6 +71,17 @@ class TransferSecurityIntegrationTest {
     }
 
     @Test
+    void actuator_onApplicationPort_onlyHealthIsPublic() throws Exception {
+        mvc.perform(get("/actuator/health")).andExpect(status().isOk());
+        mvc.perform(get("/actuator/health/readiness")).andExpect(status().isOk());
+        mvc.perform(get("/actuator/prometheus")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/actuator/prometheus").with(client(CLIENT1))).andExpect(status().isForbidden());
+        // у тестах реєстр Prometheus вимкнений (Spring Boot test), тож вміст метрики - через /actuator/metrics
+        mvc.perform(get("/actuator/metrics/bank.outbox.pending").with(admin())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("bank.outbox.pending"));
+    }
+
+    @Test
     void onlyClientsCreateTransfers() throws Exception {
         mvc.perform(post("/api/v1/transfers").with(operator()).header("Idempotency-Key", "op")
                         .contentType(MediaType.APPLICATION_JSON).content("""

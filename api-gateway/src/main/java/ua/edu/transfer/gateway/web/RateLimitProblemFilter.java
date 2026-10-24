@@ -2,6 +2,9 @@ package ua.edu.transfer.gateway.web;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.springframework.cloud.gateway.route.Route;
+import org.springframework.cloud.gateway.support.ServerWebExchangeUtils;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -28,9 +31,11 @@ public class RateLimitProblemFilter implements WebFilter, Ordered {
     static final String RETRY_AFTER_SECONDS = "1"; // поповнення відра - щонайменше 1 запит/с
 
     private final ObjectMapper mapper;
+    private final MeterRegistry registry;
 
-    public RateLimitProblemFilter(ObjectMapper mapper) {
+    public RateLimitProblemFilter(ObjectMapper mapper, MeterRegistry registry) {
         this.mapper = mapper;
+        this.registry = registry;
     }
 
     @Override
@@ -46,6 +51,9 @@ public class RateLimitProblemFilter implements WebFilter, Ordered {
                 if (!HttpStatus.TOO_MANY_REQUESTS.equals(getStatusCode()) || isCommitted()) {
                     return super.setComplete();
                 }
+                Route route = exchange.getAttribute(ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR);
+                // bank.gateway.rate.limited{route} - скільки запитів відхилив rate limiter і на якому маршруті
+                registry.counter("bank.gateway.rate.limited", "route", route == null ? "unknown" : route.getId()).increment();
                 ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS,
                         "Rate limit exceeded for this user. Retry after the time given in Retry-After.");
                 pd.setTitle("Too Many Requests");

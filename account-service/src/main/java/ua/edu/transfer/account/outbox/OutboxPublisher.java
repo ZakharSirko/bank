@@ -30,12 +30,14 @@ public class OutboxPublisher {
 
     private final OutboxEventRepository repository;
     private final KafkaTemplate<String, String> kafka;
+    private final OutboxTracing tracing;
     private final int batchSize;
 
     public OutboxPublisher(OutboxEventRepository repository, KafkaTemplate<String, String> kafka,
-                           @Value("${outbox.publisher.batch-size:100}") int batchSize) {
+                           OutboxTracing tracing, @Value("${outbox.publisher.batch-size:100}") int batchSize) {
         this.repository = repository;
         this.kafka = kafka;
+        this.tracing = tracing;
         this.batchSize = batchSize;
     }
 
@@ -49,7 +51,8 @@ public class OutboxPublisher {
             record.headers().add("eventId", event.getEventId().toString().getBytes(StandardCharsets.UTF_8));
             record.headers().add("eventType", event.getEventType().getBytes(StandardCharsets.UTF_8));
             try {
-                kafka.send(record).get(10, TimeUnit.SECONDS); // чекаємо підтвердження брокера (acks=all)
+                tracing.inTrace(event.getTraceparent(), event.getEventType(), () -> kafka.send(record))
+                        .get(10, TimeUnit.SECONDS); // чекаємо підтвердження брокера (acks=all)
                 event.markPublished(Instant.now());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();

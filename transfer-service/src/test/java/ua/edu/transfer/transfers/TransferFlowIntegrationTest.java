@@ -73,6 +73,7 @@ class TransferFlowIntegrationTest {
     @Autowired TransferCommandService commands;
     @Autowired TransferSagaService saga;
     @Autowired ProcessedMessageCleanup cleanup;
+    @Autowired io.micrometer.core.instrument.MeterRegistry meters;
 
     @BeforeEach
     void clean() {
@@ -323,6 +324,20 @@ class TransferFlowIntegrationTest {
     }
 
     @Test
+    void saga_recordsTransitionCounters_andDurationOfFinishedSaga() {
+        double completedBefore = meters.counter("bank.transfer.transitions", "from", "COMPLETING", "to", "COMPLETED").count();
+        long durationsBefore = meters.timer("bank.transfer.saga.duration", "status", "COMPLETED").count();
+        UUID id = newTransfer();
+
+        drive(id, FRAUD_APPROVED, FUNDS_RESERVED, CREDITED, DEBITED);
+
+        assertEquals(completedBefore + 1,
+                meters.counter("bank.transfer.transitions", "from", "COMPLETING", "to", "COMPLETED").count());
+        assertEquals(durationsBefore + 1, meters.timer("bank.transfer.saga.duration", "status", "COMPLETED").count());
+        assertTrue(meters.counter("bank.transfer.transitions", "from", "FRAUD_CHECK", "to", "RESERVING").count() >= 1);
+    }
+
+    @Test
     void saga_debitFailed_stopsInActionRequired_withVisibleReason() {
         UUID id = newTransfer();
         drive(id, FRAUD_APPROVED, FUNDS_RESERVED, CREDITED);
@@ -348,6 +363,14 @@ class TransferFlowIntegrationTest {
         Transfer t = transfers.findById(id).orElseThrow();
         assertEquals(TransferStatus.ACTION_REQUIRED, t.getStatus());
         assertEquals("RELEASE_FAILED:DEBIT_ALREADY_CONFIRMED", t.getReason());
+    }
+
+    @Test
+    void outboxLag_isExposedAsGauges() {
+        newTransfer(); // CheckFraud у outbox, publisher у тесті вимкнений
+
+        assertTrue(meters.get("bank.outbox.pending").gauge().value() >= 1);
+        assertTrue(meters.get("bank.outbox.oldest.age").gauge().value() >= 0);
     }
 
     @Test

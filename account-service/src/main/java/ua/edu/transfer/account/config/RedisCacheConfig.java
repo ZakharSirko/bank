@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.EnableCaching;
@@ -41,7 +43,7 @@ public class RedisCacheConfig {
     static final String KEY_PREFIX = "account-service:v2:";
 
     @Bean
-    public CacheManager cacheManager(RedisConnectionFactory connectionFactory,
+    public CacheManager cacheManager(RedisConnectionFactory connectionFactory, ObjectProvider<MeterRegistry> registry,
                                      @Value("${spring.cache.redis.time-to-live:5m}") Duration ttl) {
         ObjectMapper mapper = new ObjectMapper();
         mapper.registerModule(new JavaTimeModule());
@@ -63,6 +65,7 @@ public class RedisCacheConfig {
         RedisCacheManager redisCacheManager = RedisCacheManager.builder(connectionFactory)
                 .cacheDefaults(config)
                 .build();
-        return new TransactionAwareCacheManagerProxy(new ResilientCacheManager(redisCacheManager));
+        return new TransactionAwareCacheManagerProxy(new ResilientCacheManager(redisCacheManager,
+                ResilientCacheManager.defaultBreaker(), registry.getIfAvailable()));
     }
 }

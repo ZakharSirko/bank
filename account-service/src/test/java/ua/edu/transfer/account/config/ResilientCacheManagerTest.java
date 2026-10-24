@@ -138,4 +138,25 @@ class ResilientCacheManagerTest {
         assertThat(manager.breaker().getState()).isEqualTo(CircuitBreaker.State.CLOSED);
         assertThat(cache.get("k").get()).isEqualTo("v");
     }
+
+    @Test
+    void metrics_countHitsMissesAndSkips_andExposeBreakerState() {
+        io.micrometer.core.instrument.simple.SimpleMeterRegistry meters = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        FlakyCache redis = new FlakyCache(0);
+        redis.failing = false;
+        CircuitBreaker breaker = breaker(Duration.ofMinutes(1));
+        ResilientCacheManager manager = new ResilientCacheManager(managerOf(redis), breaker, meters);
+        Cache cache = manager.getCache("accounts");
+
+        cache.get("k");          // промах
+        cache.put("k", "v");
+        cache.get("k");          // влучання
+        breaker.transitionToOpenState();
+        cache.get("k");          // breaker відкритий: Redis пропущено
+
+        assertThat(meters.counter("bank.cache.requests", "cache", "accounts", "result", "miss").count()).isEqualTo(1);
+        assertThat(meters.counter("bank.cache.requests", "cache", "accounts", "result", "hit").count()).isEqualTo(1);
+        assertThat(meters.counter("bank.cache.requests", "cache", "accounts", "result", "skipped").count()).isEqualTo(1);
+        assertThat(meters.get("resilience4j.circuitbreaker.state").tag("state", "open").gauge().value()).isEqualTo(1);
+    }
 }
