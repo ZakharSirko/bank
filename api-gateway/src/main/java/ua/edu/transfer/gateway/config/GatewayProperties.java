@@ -14,7 +14,7 @@ public record GatewayProperties(
         Keycloak keycloak
 ) {
     /** Адреси сервісів, куди маршрутизуються запити. */
-    public record Services(URI account, URI transfer, URI transaction) {
+    public record Services(URI account, URI transfer, URI transaction, URI fraud) {
     }
 
     /** Звідки браузеру дозволено звертатися до API (фронт на іншому origin). */

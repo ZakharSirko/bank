@@ -41,6 +41,7 @@ class GatewayRoutingSecurityTest {
     static final StubService ACCOUNT = StubService.start("account");
     static final StubService TRANSFER = StubService.start("transfer");
     static final StubService TRANSACTION = StubService.start("transaction");
+    static final StubService FRAUD = StubService.start("fraud");
 
     @Container
     static GenericContainer<?> redis = new GenericContainer<>(DockerImageName.parse("redis:7-alpine")).withExposedPorts(6379);
@@ -50,6 +51,7 @@ class GatewayRoutingSecurityTest {
         registry.add("gateway.services.account", () -> ACCOUNT.uri().toString());
         registry.add("gateway.services.transfer", () -> TRANSFER.uri().toString());
         registry.add("gateway.services.transaction", () -> TRANSACTION.uri().toString());
+        registry.add("gateway.services.fraud", () -> FRAUD.uri().toString());
         registry.add("spring.data.redis.host", redis::getHost);
         registry.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
     }
@@ -67,6 +69,7 @@ class GatewayRoutingSecurityTest {
         ACCOUNT.reset();
         TRANSFER.reset();
         TRANSACTION.reset();
+        FRAUD.reset();
     }
 
     private void expectRoutedTo(StubService target, String method, String path) {
@@ -87,17 +90,21 @@ class GatewayRoutingSecurityTest {
                 {"/api/v1/accounts/" + account + "/statistics/summary?currency=UAH", "transaction"},
                 {"/api/v1/transactions/abc", "transaction"},
                 {"/api/v1/transfers/" + UUID.randomUUID(), "transfer"},
-                {"/api/v1/transfers?status=COMPLETED", "transfer"}};
+                {"/api/v1/transfers?status=COMPLETED", "transfer"},
+                {"/api/v1/fraud/checks?decision=REVIEW", "fraud"},
+                {"/api/v1/fraud/blocklist", "fraud"}};
         for (String[] c : cases) {
             ACCOUNT.reset();
             TRANSFER.reset();
             TRANSACTION.reset();
+            FRAUD.reset();
             client.get().uri(c[0]).header(HttpHeaders.AUTHORIZATION, CLIENT1).exchange()
                     .expectStatus().isOk()
                     .expectBody().jsonPath("$.service").isEqualTo(c[1]);
             StubService target = switch (c[1]) {
                 case "account" -> ACCOUNT;
                 case "transfer" -> TRANSFER;
+                case "fraud" -> FRAUD;
                 default -> TRANSACTION;
             };
             expectRoutedTo(target, "GET", c[0]);

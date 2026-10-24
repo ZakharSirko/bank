@@ -25,6 +25,7 @@ import java.util.concurrent.TimeoutException;
  *   POST /api/v1/transfers                                          -> transfer-service (суворіший ліміт)
  *   /api/v1/transfers/**                                            -> transfer-service
  *   /api/v1/accounts/**, /api/v2/accounts/**                         -> account-service
+ *   /api/v1/fraud/**                                                -> fraud-service (перевірки, чорний список)
  *   /docs/{service}/...                                             -> /v3/api-docs сервісу (агрегований Swagger UI)
  * </pre>
  * Історія під /api/v1/accounts/{id}/... перевіряється раніше за загальний маршрут рахунків (order).
@@ -38,6 +39,7 @@ public class RoutesConfig {
     static final String ACCOUNT = "account-service";
     static final String TRANSFER = "transfer-service";
     static final String TRANSACTION = "transaction-service";
+    static final String FRAUD = "fraud-service";
 
     @Bean
     RouteLocator apiRoutes(RouteLocatorBuilder routes, GatewayProperties props,
@@ -47,6 +49,7 @@ public class RoutesConfig {
         URI account = props.services().account();
         URI transfer = props.services().transfer();
         URI transaction = props.services().transaction();
+        URI fraud = props.services().fraud();
 
         return routes.routes()
                 .route("history", r -> r.order(1)
@@ -67,6 +70,10 @@ public class RoutesConfig {
                         .path("/api/v1/accounts", "/api/v1/accounts/**", "/api/v2/accounts", "/api/v2/accounts/**")
                         .filters(f -> api(f, ACCOUNT, apiRateLimiter, apiKeyResolver))
                         .uri(account))
+                .route("fraud", r -> r.order(5)
+                        .path("/api/v1/fraud/**")
+                        .filters(f -> api(f, FRAUD, apiRateLimiter, apiKeyResolver))
+                        .uri(fraud))
                 // OpenAPI-описи сервісів для Swagger UI gateway (публічні, як і /v3/api-docs у самих сервісах)
                 .route("docs-accounts-v1", r -> r.path("/docs/accounts/v1")
                         .filters(f -> docs(f, "/v3/api-docs/v1")).uri(account))
@@ -76,6 +83,8 @@ public class RoutesConfig {
                         .filters(f -> docs(f, "/v3/api-docs")).uri(transfer))
                 .route("docs-history", r -> r.path("/docs/history")
                         .filters(f -> docs(f, "/v3/api-docs")).uri(transaction))
+                .route("docs-fraud", r -> r.path("/docs/fraud")
+                        .filters(f -> docs(f, "/v3/api-docs")).uri(fraud))
                 .build();
     }
 
