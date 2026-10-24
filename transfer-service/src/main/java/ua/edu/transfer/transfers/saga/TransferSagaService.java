@@ -7,12 +7,14 @@ import org.springframework.transaction.annotation.Transactional;
 import ua.edu.transfer.transfers.config.SagaProperties;
 import ua.edu.transfer.transfers.domain.Transfer;
 import ua.edu.transfer.transfers.domain.TransferHistory;
+import ua.edu.transfer.transfers.domain.TransferResolution;
 import ua.edu.transfer.transfers.domain.TransferStatus;
 import ua.edu.transfer.transfers.dto.ReviewDecision;
 import ua.edu.transfer.transfers.exception.ConflictException;
 import ua.edu.transfer.transfers.exception.TransferNotFoundException;
 import ua.edu.transfer.transfers.repository.TransferHistoryRepository;
 import ua.edu.transfer.transfers.repository.TransferRepository;
+import ua.edu.transfer.transfers.repository.TransferResolutionRepository;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -33,6 +35,7 @@ import java.util.UUID;
 public class TransferSagaService {
 
     private static final Logger log = LoggerFactory.getLogger(TransferSagaService.class);
+    private static final Logger audit = LoggerFactory.getLogger("transfer.audit");
     static final String CONSUMER = "transfer-saga";
 
     private final TransferRepository transfers;
@@ -41,16 +44,18 @@ public class TransferSagaService {
     private final SagaMessenger messenger;
     private final SagaProperties props;
     private final SagaMetrics metrics;
+    private final TransferResolutionRepository resolutions;
 
     public TransferSagaService(TransferRepository transfers, TransferHistoryRepository history,
                                ProcessedMessageStore processed, SagaMessenger messenger, SagaProperties props,
-                               SagaMetrics metrics) {
+                               SagaMetrics metrics, TransferResolutionRepository resolutions) {
         this.transfers = transfers;
         this.history = history;
         this.processed = processed;
         this.messenger = messenger;
         this.props = props;
         this.metrics = metrics;
+        this.resolutions = resolutions;
     }
 
     /** Обробка відповіді учасника (з Kafka). Безпечна до повторної доставки й до запізнілих відповідей. */
@@ -90,6 +95,32 @@ public class TransferSagaService {
         TransferStatus next = SagaTransitions.next(t.getStatus(), type).orElseThrow();
         transition(t, next, effectiveReason(t, type, next, comment));
         return t;
+    }
+
+    /**
+     * Ручне розв'язання переказу в ACTION_REQUIRED (оператор після звірки стану на боці рахунків).
+     * Новий раунд команд (нові commandId), запис аудиту і перехід: COMPLETE -> CREDITING, ROLLBACK -> COMPENSATING.
+     */
+    @Transactional
+    public Transfer resolve(UUID transferId, TransferResolution.Action action, String comment, UUID operatorId) {
+        Transfer t = transfers.lockById(transferId).orElseThrow(() -> new TransferNotFoundException(transferId));
+        if (t.getStatus() != TransferStatus.ACTION_REQUIRED) {
+            throw new ConflictException("Transfer is in status " + t.getStatus()
+                    + "; manual resolution is possible only in ACTION_REQUIRED");
+        }
+        SagaMessageType type = action == TransferResolution.Action.COMPLETE
+                ? SagaMessageType.MANUAL_COMPLETE : SagaMessageType.MANUAL_ROLLBACK;
+        TransferStatus next = SagaTransitions.next(t.getStatus(), type).orElseThrow();
+        resolutions.save(new TransferResolution(t.getId(), action, operatorId, comment, t.getReason(), Instant.now()));
+        audit.info("Transfer {} {} by {} (was {}): {}", t.getId(), action, operatorId, t.getReason(), comment);
+        t.startNewCommandRound();
+        transition(t, next, type.name());
+        return t;
+    }
+
+    @Transactional(readOnly = true)
+    public List<TransferResolution> resolutions(UUID transferId) {
+        return resolutions.findByTransferIdOrderById(transferId);
     }
 
     /**

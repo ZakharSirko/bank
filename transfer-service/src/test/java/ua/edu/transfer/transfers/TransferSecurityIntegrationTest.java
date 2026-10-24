@@ -71,6 +71,20 @@ class TransferSecurityIntegrationTest {
     }
 
     @Test
+    void manualResolution_isForOperatorsOnly_andRequiresComment() throws Exception {
+        String body = "{\"action\":\"ROLLBACK\",\"comment\":\"reconciled\"}";
+        UUID any = UUID.randomUUID();
+        mvc.perform(post("/api/v1/transfers/{id}/resolution", any).with(client(CLIENT1))
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/transfers/{id}/resolution", any).with(operator())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"ROLLBACK\"}")).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/v1/transfers/{id}/resolution", any).with(operator())
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/transfers/{id}/resolutions", any).with(client(CLIENT1))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/transfers/{id}/resolutions", any).with(admin())).andExpect(status().isOk());
+    }
+
+    @Test
     void actuator_onApplicationPort_onlyHealthIsPublic() throws Exception {
         mvc.perform(get("/actuator/health")).andExpect(status().isOk());
         mvc.perform(get("/actuator/health/readiness")).andExpect(status().isOk());

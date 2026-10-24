@@ -31,8 +31,10 @@ public class SagaMessenger {
             String topic = toFraud ? topics.fraudCommands() : topics.accountCommands();
             // ключ = рахунок: операції над одним рахунком впорядковані в межах партиції
             String key = toFraud ? t.getId().toString() : accountId.toString();
+            // той самий commandId для повторів одного кроку (учасник дедуплікує); новий раунд - нові id
+            String round = t.getCommandRound() == 0 ? "" : ":r" + t.getCommandRound();
             UUID commandId = UUID.nameUUIDFromBytes(
-                    (t.getId() + ":" + command.wireName()).getBytes(StandardCharsets.UTF_8));
+                    (t.getId() + ":" + command.wireName() + round).getBytes(StandardCharsets.UTF_8));
 
             CommandMessage payload = new CommandMessage(commandId, command.wireName(), t.getId(), accountId,
                     t.getSourceAccountId(), t.getDestinationAccountId(),

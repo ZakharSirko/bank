@@ -3,7 +3,7 @@ package ua.edu.transfer.transfers.saga;
 import java.util.Arrays;
 import java.util.Optional;
 
-/** Повідомлення, що рухають сагу. REVIEW_* приходять лише від оператора через REST, не з Kafka. */
+/** Повідомлення, що рухають сагу. REVIEW_* і MANUAL_* приходять лише від оператора через REST, не з Kafka. */
 public enum SagaMessageType {
     FRAUD_APPROVED("FraudApproved", true),
     FRAUD_REVIEW("FraudReview", true),
@@ -17,7 +17,10 @@ public enum SagaMessageType {
     FUNDS_RELEASED("FundsReleased", true),
     RELEASE_FAILED("ReleaseFailed", true),
     REVIEW_APPROVED("ReviewApproved", false),
-    REVIEW_REJECTED("ReviewRejected", false);
+    REVIEW_REJECTED("ReviewRejected", false),
+    // ручне розв'язання ACTION_REQUIRED оператором (лише через REST, як і REVIEW_*)
+    MANUAL_COMPLETE("ManualComplete", false),
+    MANUAL_ROLLBACK("ManualRollback", false);
 
     private final String wireName;
     private final boolean fromParticipant;

@@ -274,8 +274,10 @@ class AccountSagaCommandIntegrationTest {
     @Test
     void release_afterConfirmedDebit_isAnsweredWithReleaseFailed_andDoesNotReturnMoney() {
         Account source = account(CurrencyCode.UAH, "500.00", null);
+        Account destination = account(CurrencyCode.UAH, "0", null);
         UUID transfer = UUID.randomUUID();
         handler.handle(cmd(transfer, "ReserveFunds", source.getId(), "100.00", "UAH"));
+        handler.handle(cmd(transfer, "CreditBeneficiary", destination.getId(), "100.00", "UAH"));
         handler.handle(cmd(transfer, "ConfirmDebit", source.getId(), "100.00", "UAH"));
 
         CommandResult result = handler.handle(cmd(transfer, "ReleaseFunds", source.getId(), "100.00", "UAH"));
@@ -283,6 +285,72 @@ class AccountSagaCommandIntegrationTest {
         assertEquals("ReleaseFailed", result.reply());
         assertEquals("DEBIT_ALREADY_CONFIRMED", result.reason());
         assertBalance(source.getId(), "400.00", "0");
+    }
+
+    // ---------- запобіжники для ручного розв'язання (команди нового раунду) ----------
+
+    @Test
+    void credit_withoutActiveReservation_isRefused_soMoneyCannotAppearFromNowhere() {
+        Account source = account(CurrencyCode.UAH, "500.00", null);
+        Account destination = account(CurrencyCode.UAH, "0", null);
+        UUID released = UUID.randomUUID();
+        handler.handle(cmd(released, "ReserveFunds", source.getId(), "100.00", "UAH"));
+        handler.handle(cmd(released, "ReleaseFunds", source.getId(), "100.00", "UAH"));
+
+        CommandResult afterRelease = handler.handle(cmd(released, "CreditBeneficiary", destination.getId(), "100.00", "UAH"));
+        CommandResult noReservation = handler.handle(cmd(UUID.randomUUID(), "CreditBeneficiary", destination.getId(), "5.00", "UAH"));
+
+        assertEquals("CreditFailed", afterRelease.reply());
+        assertEquals("NO_ACTIVE_RESERVATION", afterRelease.reason());
+        assertEquals("NO_ACTIVE_RESERVATION", noReservation.reason());
+        assertBalance(destination.getId(), "0", "0");
+    }
+
+    @Test
+    void credit_isIdempotentPerTransfer_evenWithNewCommandId() {
+        Account source = account(CurrencyCode.UAH, "500.00", null);
+        Account destination = account(CurrencyCode.UAH, "0", null);
+        UUID transfer = UUID.randomUUID();
+        handler.handle(cmd(transfer, "ReserveFunds", source.getId(), "100.00", "UAH"));
+        handler.handle(cmd(transfer, "CreditBeneficiary", destination.getId(), "100.00", "UAH"));
+
+        // новий раунд після ручного розв'язання: інший commandId
+        CommandResult again = handler.handle(new AccountCommand(UUID.randomUUID(), "CreditBeneficiary", transfer,
+                destination.getId(), null, null, new AccountCommand.Amount(new BigDecimal("100.00"), CurrencyCode.UAH),
+                0, Instant.now(), null));
+
+        assertEquals("Credited", again.reply());
+        assertBalance(destination.getId(), "100.00", "0");
+        assertEquals(1, ledger.findByTransferIdOrderById(transfer).size());
+    }
+
+    @Test
+    void confirmDebit_beforeCredit_isRefused_soMoneyCannotDisappear() {
+        Account source = account(CurrencyCode.UAH, "500.00", null);
+        UUID transfer = UUID.randomUUID();
+        handler.handle(cmd(transfer, "ReserveFunds", source.getId(), "100.00", "UAH"));
+
+        CommandResult result = handler.handle(cmd(transfer, "ConfirmDebit", source.getId(), "100.00", "UAH"));
+
+        assertEquals("DebitFailed", result.reply());
+        assertEquals("CREDIT_NOT_BOOKED", result.reason());
+        assertBalance(source.getId(), "500.00", "100.00");
+    }
+
+    @Test
+    void release_afterCredit_isRefused_soSenderIsNotRefundedTwice() {
+        Account source = account(CurrencyCode.UAH, "500.00", null);
+        Account destination = account(CurrencyCode.UAH, "0", null);
+        UUID transfer = UUID.randomUUID();
+        handler.handle(cmd(transfer, "ReserveFunds", source.getId(), "100.00", "UAH"));
+        handler.handle(cmd(transfer, "CreditBeneficiary", destination.getId(), "100.00", "UAH"));
+
+        CommandResult result = handler.handle(cmd(transfer, "ReleaseFunds", source.getId(), "100.00", "UAH"));
+
+        assertEquals("ReleaseFailed", result.reply());
+        assertEquals("CREDIT_ALREADY_BOOKED", result.reason());
+        assertBalance(source.getId(), "500.00", "100.00");
+        assertBalance(destination.getId(), "100.00", "0");
     }
 
     @Test

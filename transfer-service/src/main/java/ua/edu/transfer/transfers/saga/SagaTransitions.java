@@ -50,7 +50,15 @@ public final class SagaTransitions {
                 case RELEASE_FAILED -> ACTION_REQUIRED;
                 default -> null;
             };
-            default -> null; // COMPLETED, REJECTED, FAILED, ACTION_REQUIRED: кінцеві стани
+            // Ручне розв'язання після звірки. Обидва шляхи йдуть через ідемпотентні команди учасника з його
+            // запобіжниками: COMPLETE - знову зарахування (повторне не задвоїть) і списання; ROLLBACK - зняття
+            // резерву (відмовить, якщо отримувачу вже зараховано). Суперечність знову дасть ACTION_REQUIRED.
+            case ACTION_REQUIRED -> switch (message) {
+                case MANUAL_COMPLETE -> CREDITING;
+                case MANUAL_ROLLBACK -> COMPENSATING;
+                default -> null;
+            };
+            default -> null; // COMPLETED, REJECTED, FAILED: кінцеві стани
         };
         return Optional.ofNullable(result);
     }

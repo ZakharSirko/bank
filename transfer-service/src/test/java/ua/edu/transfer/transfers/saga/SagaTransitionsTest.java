@@ -62,14 +62,28 @@ class SagaTransitionsTest {
     }
 
     @Test
-    void terminalStatesIgnoreEveryMessage() {
+    void terminalStatesIgnoreEveryMessage_exceptManualResolutionOfActionRequired() {
         for (TransferStatus status : TransferStatus.values()) {
             if (!status.isTerminal()) continue;
             for (SagaMessageType message : SagaMessageType.values()) {
-                assertTrue(SagaTransitions.next(status, message).isEmpty(),
-                        status + " must ignore " + message);
+                boolean resolution = status == ACTION_REQUIRED && (message == MANUAL_COMPLETE || message == MANUAL_ROLLBACK);
+                assertEquals(resolution, SagaTransitions.next(status, message).isPresent(),
+                        status + " + " + message);
             }
         }
+    }
+
+    @Test
+    void manualResolution_isAcceptedOnlyInActionRequired_andOnlyFromOperator() {
+        assertEquals(CREDITING, apply(ACTION_REQUIRED, MANUAL_COMPLETE));      // знову зарахування (ідемпотентне) і списання
+        assertEquals(COMPENSATING, apply(ACTION_REQUIRED, MANUAL_ROLLBACK));   // зняття резерву
+        for (TransferStatus status : TransferStatus.values()) {
+            if (status == ACTION_REQUIRED) continue;
+            assertTrue(SagaTransitions.next(status, MANUAL_COMPLETE).isEmpty(), status + " + MANUAL_COMPLETE");
+            assertTrue(SagaTransitions.next(status, MANUAL_ROLLBACK).isEmpty(), status + " + MANUAL_ROLLBACK");
+        }
+        assertTrue(SagaMessageType.fromParticipantWire("ManualComplete").isEmpty());
+        assertTrue(SagaMessageType.fromParticipantWire("ManualRollback").isEmpty());
     }
 
     @Test

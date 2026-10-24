@@ -2,8 +2,6 @@ package ua.edu.transfer.account.saga;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.cache.Cache;
-import org.springframework.cache.CacheManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.edu.transfer.account.config.TopicProperties;
@@ -15,6 +13,7 @@ import ua.edu.transfer.account.outbox.OutboxService;
 import ua.edu.transfer.account.repository.AccountRepository;
 import ua.edu.transfer.account.repository.FundReservationRepository;
 import ua.edu.transfer.account.repository.LedgerEntryRepository;
+import ua.edu.transfer.account.service.LedgerBooking;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -42,7 +41,6 @@ public class AccountCommandHandler {
 
     private static final Logger log = LoggerFactory.getLogger(AccountCommandHandler.class);
     static final String CONSUMER = "account-saga";
-    static final String ACCOUNTS_CACHE = "accounts";
 
     private final AccountRepository accounts;
     private final FundReservationRepository reservations;
@@ -50,18 +48,18 @@ public class AccountCommandHandler {
     private final ProcessedMessageStore processed;
     private final OutboxService outbox;
     private final TopicProperties topics;
-    private final CacheManager cacheManager;
+    private final LedgerBooking booking;
 
     public AccountCommandHandler(AccountRepository accounts, FundReservationRepository reservations,
                                  LedgerEntryRepository ledger, ProcessedMessageStore processed,
-                                 OutboxService outbox, TopicProperties topics, CacheManager cacheManager) {
+                                 OutboxService outbox, TopicProperties topics, LedgerBooking booking) {
         this.accounts = accounts;
         this.reservations = reservations;
         this.ledger = ledger;
         this.processed = processed;
         this.outbox = outbox;
         this.topics = topics;
-        this.cacheManager = cacheManager;
+        this.booking = booking;
     }
 
     @Transactional
@@ -137,9 +135,16 @@ public class AccountCommandHandler {
         return null;
     }
 
-    /** Зараховує кошти отримувачу: проводка CREDIT і подія для історії. */
+    /**
+     * Зараховує кошти отримувачу: проводка CREDIT і подія для історії. Ідемпотентне за переказом (повторне
+     * зарахування після ручного завершення не задвоїть гроші) і можливе лише під активний резерв відправника:
+     * інакше гроші отримувача з'явилися б нізвідки.
+     */
     private CommandResult credit(AccountCommand c) {
         Optional<Account> found = accounts.lockById(c.accountId());
+        if (hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
+            return reply(c, SagaReplyType.CREDITED, null);
+        }
         if (found.isEmpty()) {
             return reply(c, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_FOUND");
         }
@@ -150,8 +155,12 @@ public class AccountCommandHandler {
         if (a.getCurrency() != c.amount().currency()) {
             return reply(c, SagaReplyType.CREDIT_FAILED, "CURRENCY_MISMATCH");
         }
+        Optional<FundReservation> reservation = reservations.findById(c.transferId());
+        if (reservation.isEmpty() || reservation.get().getStatus() == FundReservation.Status.RELEASED) {
+            return reply(c, SagaReplyType.CREDIT_FAILED, "NO_ACTIVE_RESERVATION");
+        }
         a.credit(c.amount().value());
-        book(a, c.transferId(), LedgerEntry.Direction.CREDIT, c.amount().value(), c.sourceAccountId());
+        booking.book(a, c.transferId(), LedgerEntry.Direction.CREDIT, c.amount().value(), c.sourceAccountId(), "TRANSFER");
         return reply(c, SagaReplyType.CREDITED, null);
     }
 
@@ -172,11 +181,16 @@ public class AccountCommandHandler {
             log.warn("Transfer {}: ConfirmDebit without active reservation ({})", c.transferId(), reason);
             return reply(c, SagaReplyType.DEBIT_FAILED, reason);
         }
+        if (!hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
+            // Списання без зарахування знищило б гроші: лише після Credited (або ручної звірки)
+            log.warn("Transfer {}: ConfirmDebit before the beneficiary was credited", c.transferId());
+            return reply(c, SagaReplyType.DEBIT_FAILED, "CREDIT_NOT_BOOKED");
+        }
         Account a = found.get();
         FundReservation r = reservation.get();
         a.debitReserved(r.getAmount());
         r.confirm();
-        book(a, c.transferId(), LedgerEntry.Direction.DEBIT, r.getAmount(), c.destinationAccountId());
+        booking.book(a, c.transferId(), LedgerEntry.Direction.DEBIT, r.getAmount(), c.destinationAccountId(), "TRANSFER");
         return reply(c, SagaReplyType.DEBITED, null);
     }
 
@@ -191,6 +205,11 @@ public class AccountCommandHandler {
             return reply(c, SagaReplyType.FUNDS_RELEASED, null);
         }
         FundReservation r = reservation.get();
+        if (r.getStatus() == FundReservation.Status.RESERVED && hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
+            // Отримувачу вже зараховано: зняття резерву повернуло б гроші відправнику вдруге
+            log.warn("Transfer {}: ReleaseFunds after the beneficiary was credited", c.transferId());
+            return reply(c, SagaReplyType.RELEASE_FAILED, "CREDIT_ALREADY_BOOKED");
+        }
         switch (r.getStatus()) {
             case RESERVED -> {
                 found.ifPresent(a -> {
@@ -209,24 +228,8 @@ public class AccountCommandHandler {
         return reply(c, SagaReplyType.FUNDS_RELEASED, null);
     }
 
-    /** Проводка ledger + подія transaction.events у тій самій транзакції, що й зміна балансу. */
-    private void book(Account a, UUID transferId, LedgerEntry.Direction direction, BigDecimal amount,
-                      UUID counterpartyAccountId) {
-        LedgerEntry entry = ledger.save(new LedgerEntry(a, transferId, direction, amount, Instant.now()));
-        evictFromCache(a.getId());
-
-        TransactionBookedEvent.Counterparty counterparty = counterpartyAccountId == null ? null
-                : accounts.findById(counterpartyAccountId)
-                        .map(o -> new TransactionBookedEvent.Counterparty(o.getName(), o.getIban(), null))
-                        .orElse(null);
-        UUID eventId = deterministicId("booking:" + transferId + ":" + a.getId() + ":" + direction);
-        TransactionBookedEvent event = new TransactionBookedEvent(eventId, transferId, a.getId(), a.getOwnerId(),
-                direction.name(),
-                new TransactionBookedEvent.Money(amount, a.getCurrency().name()), counterparty,
-                "TRANSFER", List.of(), entry.getBookedAt());
-        // ключ = рахунок: події одного рахунку впорядковані в межах партиції
-        outbox.enqueue(eventId, "Account", a.getId().toString(), "TransactionBooked",
-                topics.transactionEvents(), event);
+    private boolean hasBooking(UUID transferId, LedgerEntry.Direction direction) {
+        return ledger.findByTransferIdOrderById(transferId).stream().anyMatch(e -> e.getDirection() == direction);
     }
 
     private CommandResult reply(AccountCommand c, SagaReplyType type, String reason) {
@@ -238,15 +241,8 @@ public class AccountCommandHandler {
         return CommandResult.replied(type, reason);
     }
 
-    /**
-     * Видаляє рахунок з кешу. TransactionAwareCacheManagerProxy відкладає це до коміту (раніше інший запит
-     * міг би знову закешувати старий баланс), а ResilientCacheManager не дає збою Redis зірвати обробку.
-     */
     private void evictFromCache(UUID accountId) {
-        Cache cache = cacheManager.getCache(ACCOUNTS_CACHE);
-        if (cache != null) {
-            cache.evict(accountId);
-        }
+        booking.evict(accountId);
     }
 
     private static UUID deterministicId(String seed) {

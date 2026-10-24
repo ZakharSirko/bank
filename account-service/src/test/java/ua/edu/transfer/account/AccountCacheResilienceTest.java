@@ -12,6 +12,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ua.edu.transfer.account.domain.CurrencyCode;
+import ua.edu.transfer.account.domain.FundReservation;
+import ua.edu.transfer.account.repository.FundReservationRepository;
 import ua.edu.transfer.account.saga.AccountCommand;
 import ua.edu.transfer.account.saga.AccountCommandHandler;
 
@@ -43,6 +45,7 @@ class AccountCacheResilienceTest {
 
     @Autowired MockMvc mvc;
     @Autowired AccountCommandHandler handler;
+    @Autowired FundReservationRepository reservations;
 
     @Test
     void api_and_saga_keepWorking_whenRedisIsDown() throws Exception {
@@ -61,6 +64,8 @@ class AccountCacheResilienceTest {
                 .andExpect(status().isForbidden());
 
         UUID transfer = UUID.randomUUID();                                         // сага: evict після коміту
+        reservations.save(FundReservation.reserved(transfer, UUID.fromString(id), new BigDecimal("10.00"),
+                CurrencyCode.UAH));                                                // зарахування - лише під резерв
         var result = handler.handle(new AccountCommand(UUID.randomUUID(), "CreditBeneficiary", transfer,
                 UUID.fromString(id), null, null, new AccountCommand.Amount(new BigDecimal("10.00"), CurrencyCode.UAH),
                 0, Instant.now(), null));

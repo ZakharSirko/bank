@@ -108,4 +108,24 @@ public class TransferController {
     public TransferResponse review(@PathVariable UUID id, @Valid @RequestBody ReviewRequest request) {
         return TransferMapper.toResponse(saga.review(id, request.decision(), request.comment()));
     }
+
+    @PostMapping("/{id}/resolution")
+    @Operation(summary = "Manual resolution of a transfer in ACTION_REQUIRED (OPERATOR/ADMIN)",
+            description = "Check the account side first: GET /api/v1/accounts/transfer-state/{id}. "
+                    + "COMPLETE re-runs credit (idempotent) and debit; ROLLBACK releases the reservation. "
+                    + "The account service refuses unsafe steps, then the transfer returns to ACTION_REQUIRED.")
+    @ApiResponse(responseCode = "409", description = "Transfer is not in ACTION_REQUIRED")
+    @ApiResponse(responseCode = "403", description = "Only OPERATOR/ADMIN")
+    @PreAuthorize("hasAnyRole('OPERATOR', 'ADMIN')")
+    public TransferResponse resolve(@PathVariable UUID id, @Valid @RequestBody ResolutionRequest request,
+                                    Authentication auth) {
+        return TransferMapper.toResponse(saga.resolve(id, request.action(), request.comment(), CurrentUser.id(auth)));
+    }
+
+    @GetMapping("/{id}/resolutions")
+    @Operation(summary = "Audit of manual resolutions of a transfer (OPERATOR/ADMIN)")
+    @PreAuthorize("hasAnyRole('OPERATOR', 'ADMIN')")
+    public List<ResolutionResponse> resolutions(@PathVariable UUID id) {
+        return saga.resolutions(id).stream().map(ResolutionResponse::of).toList();
+    }
 }

@@ -54,6 +54,10 @@ public class Transfer {
     @Column(name = "next_retry_at")
     private Instant nextRetryAt;
 
+    /** Раунд команд саги: збільшується при ручному розв'язанні, щоб нові команди мали нові commandId. */
+    @Column(name = "command_round", nullable = false)
+    private int commandRound;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -94,6 +98,10 @@ public class Transfer {
         this.updatedAt = now;
     }
 
+    public void startNewCommandRound() {
+        this.commandRound++;
+    }
+
     public void scheduleRetry(Instant now, Instant nextRetryAt) {
         this.attempts++;
         this.nextRetryAt = nextRetryAt;
@@ -116,6 +124,7 @@ public class Transfer {
     public TransferStatus getStatus() { return status; }
     public String getReason() { return reason; }
     public int getAttempts() { return attempts; }
+    public int getCommandRound() { return commandRound; }
     public Instant getNextRetryAt() { return nextRetryAt; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }

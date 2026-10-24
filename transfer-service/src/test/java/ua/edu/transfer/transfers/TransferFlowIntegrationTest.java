@@ -25,6 +25,7 @@ import ua.edu.transfer.transfers.dto.MoneyDto;
 import ua.edu.transfer.transfers.dto.ReviewDecision;
 import ua.edu.transfer.transfers.exception.ConflictException;
 import ua.edu.transfer.transfers.repository.TransferRepository;
+import ua.edu.transfer.transfers.domain.TransferResolution;
 import ua.edu.transfer.transfers.saga.HandleResult;
 import ua.edu.transfer.transfers.saga.ProcessedMessageCleanup;
 import ua.edu.transfer.transfers.saga.SagaMessageType;
@@ -511,6 +512,81 @@ class TransferFlowIntegrationTest {
         assertEquals(1, cleanup.purge()); // retention за замовчуванням - 7 днів
         assertEquals(List.of(fresh), jdbc.queryForList(
                 "SELECT message_id FROM processed_messages WHERE consumer = 'test'", UUID.class));
+    }
+
+    // ---------- ручне розв'язання ACTION_REQUIRED ----------
+
+    private List<String> commandIds(String commandType) {
+        return jdbc.queryForList("SELECT payload FROM outbox_events WHERE event_type = ? ORDER BY id", String.class, commandType)
+                .stream().map(p -> (String) com.jayway.jsonpath.JsonPath.read(p, "$.commandId")).toList();
+    }
+
+    @Test
+    void resolution_complete_rerunsCreditAndDebit_withNewCommandIds_andIsAudited() {
+        UUID id = newTransfer();
+        drive(id, FRAUD_APPROVED, FUNDS_RESERVED);
+        exhaust(id);                                                    // CREDITING_UNCONFIRMED
+        assertEquals(TransferStatus.ACTION_REQUIRED, statusOf(id));
+
+        saga.resolve(id, TransferResolution.Action.COMPLETE, "credit confirmed in account-service", TestJwt.OPERATOR);
+
+        Transfer t = transfers.findById(id).orElseThrow();
+        assertEquals(TransferStatus.CREDITING, t.getStatus());
+        assertEquals("MANUAL_COMPLETE", t.getReason());
+        assertNotNull(t.getNextRetryAt(), "знову чекаємо відповіді учасника з таймаутом");
+        List<String> credits = commandIds("CreditBeneficiary");
+        assertEquals(2, credits.size());
+        assertNotEquals(credits.get(0), credits.get(1), "новий раунд - новий commandId, інакше учасник відкине як дублікат");
+
+        drive(id, CREDITED, DEBITED);
+        assertEquals(TransferStatus.COMPLETED, statusOf(id));
+        assertEquals(List.of("FRAUD_CHECK", "RESERVING", "CREDITING", "ACTION_REQUIRED", "CREDITING", "COMPLETING", "COMPLETED"),
+                historyOf(id));
+        List<TransferResolution> audit = saga.resolutions(id);
+        assertEquals(1, audit.size());
+        assertEquals(TransferResolution.Action.COMPLETE, audit.get(0).getAction());
+        assertEquals(TestJwt.OPERATOR, audit.get(0).getOperatorId());
+        assertEquals("CREDITING_UNCONFIRMED", audit.get(0).getFromReason());
+    }
+
+    @Test
+    void resolution_rollback_releasesReservation_thenFailsWithManualReason() {
+        UUID id = newTransfer();
+        drive(id, FRAUD_APPROVED, FUNDS_RESERVED);
+        exhaust(id);
+
+        saga.resolve(id, TransferResolution.Action.ROLLBACK, "credit never happened", TestJwt.OPERATOR);
+        assertEquals(TransferStatus.COMPENSATING, statusOf(id));
+        assertEquals(1, commandIds("ReleaseFunds").size(), "ReleaseFunds нового раунду");
+
+        drive(id, FUNDS_RELEASED);
+        Transfer t = transfers.findById(id).orElseThrow();
+        assertEquals(TransferStatus.FAILED, t.getStatus());
+        assertEquals("MANUAL_ROLLBACK", t.getReason());
+    }
+
+    @Test
+    void resolution_whenParticipantRefuses_returnsToActionRequired() {
+        UUID id = newTransfer();
+        drive(id, FRAUD_APPROVED, FUNDS_RESERVED);
+        exhaust(id);
+        saga.resolve(id, TransferResolution.Action.ROLLBACK, "try rollback", TestJwt.OPERATOR);
+
+        // account-service: отримувачу вже зараховано -> відкат небезпечний
+        assertEquals(HandleResult.APPLIED, saga.handle(UUID.randomUUID(), id, RELEASE_FAILED, "CREDIT_ALREADY_BOOKED"));
+
+        assertEquals(TransferStatus.ACTION_REQUIRED, statusOf(id));
+        assertEquals("RELEASE_FAILED:CREDIT_ALREADY_BOOKED", transfers.findById(id).orElseThrow().getReason());
+    }
+
+    @Test
+    void resolution_isPossibleOnlyInActionRequired() {
+        UUID id = newTransfer();
+
+        assertThrows(ConflictException.class,
+                () -> saga.resolve(id, TransferResolution.Action.COMPLETE, "x", TestJwt.OPERATOR));
+        assertEquals(TransferStatus.FRAUD_CHECK, statusOf(id));
+        assertTrue(saga.resolutions(id).isEmpty());
     }
 
     @Test

@@ -1,3 +1,4 @@
 package ua.edu.transfer.history.domain;
 
-public enum TransactionCategory { TRANSFER, PAYMENT, FEE, REFUND, OTHER }
+/** DEPOSIT - поповнення рахунку оператором (account-service, етап deposits-ops). */
+public enum TransactionCategory { TRANSFER, DEPOSIT, PAYMENT, FEE, REFUND, OTHER }
