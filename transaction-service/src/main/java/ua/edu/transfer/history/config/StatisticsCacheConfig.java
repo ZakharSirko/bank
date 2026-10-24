@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.cache.CacheManager;
@@ -37,6 +38,8 @@ import static ua.edu.transfer.history.cache.StatisticsCacheKeys.*;
  *   <li>Інвалідація - версіями рахунку (див. StatisticsCacheKeys), TTL обмежує життя осиротілих записів.</li>
  *   <li>Окремий типізований серіалізатор на кожен кеш: без службових полів класу в JSON.</li>
  *   <li>Збій Redis = промах (ResilientCacheManager): статистика рахується з MongoDB.</li>
+ *   <li>Один circuit breaker на весь Redis цього сервісу: і кеш, і читання версії рахунку (StatisticsCacheKeys).
+ *       Інакше при «завислому» Redis кеш уже пропускався б, а читання версії й далі чекало б таймаут на кожен запит.</li>
  * </ul>
  * Вимикається app.cache.enabled=false (тоді @Cacheable не діє).
  */
@@ -48,7 +51,12 @@ public class StatisticsCacheConfig {
     static final String KEY_PREFIX = "transaction-service:v1:";
 
     @Bean
-    CacheManager cacheManager(RedisConnectionFactory connectionFactory,
+    CircuitBreaker redisCacheBreaker() {
+        return ResilientCacheManager.defaultBreaker();
+    }
+
+    @Bean
+    CacheManager cacheManager(RedisConnectionFactory connectionFactory, CircuitBreaker redisCacheBreaker,
                               @Value("${app.cache.statistics.ttl:10m}") Duration ttl) {
         ObjectMapper mapper = new ObjectMapper();
         mapper.registerModule(new JavaTimeModule());
@@ -77,6 +85,6 @@ public class StatisticsCacheConfig {
                         new Jackson2JsonRedisSerializer<>(mapper, type)))));
         RedisCacheManager redisCacheManager = builder.build();
         redisCacheManager.afterPropertiesSet(); // не бін (його обгортає ResilientCacheManager): кеші створюємо самі
-        return new ResilientCacheManager(redisCacheManager);
+        return new ResilientCacheManager(redisCacheManager, redisCacheBreaker);
     }
 }
