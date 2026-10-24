@@ -26,6 +26,7 @@ import ua.edu.transfer.transfers.dto.ReviewDecision;
 import ua.edu.transfer.transfers.exception.ConflictException;
 import ua.edu.transfer.transfers.repository.TransferRepository;
 import ua.edu.transfer.transfers.saga.HandleResult;
+import ua.edu.transfer.transfers.saga.ProcessedMessageCleanup;
 import ua.edu.transfer.transfers.saga.SagaMessageType;
 import ua.edu.transfer.transfers.saga.TransferSagaService;
 import ua.edu.transfer.transfers.service.TransferCommandService;
@@ -71,6 +72,7 @@ class TransferFlowIntegrationTest {
     @Autowired TransferRepository transfers;
     @Autowired TransferCommandService commands;
     @Autowired TransferSagaService saga;
+    @Autowired ProcessedMessageCleanup cleanup;
 
     @BeforeEach
     void clean() {
@@ -474,6 +476,18 @@ class TransferFlowIntegrationTest {
         assertFalse(outboxTypes().contains("ReleaseFunds"), "результат зарахування невідомий: резерв не знімаємо");
         assertEquals("TransferActionRequired", outboxTypes().get(outboxTypes().size() - 1));
         assertNull(t.getNextRetryAt());
+    }
+
+    @Test
+    void processedMessages_olderThanRetention_arePurged() {
+        UUID old = UUID.randomUUID();
+        UUID fresh = UUID.randomUUID();
+        jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '8 days')", old);
+        jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '1 day')", fresh);
+
+        assertEquals(1, cleanup.purge()); // retention за замовчуванням - 7 днів
+        assertEquals(List.of(fresh), jdbc.queryForList(
+                "SELECT message_id FROM processed_messages WHERE consumer = 'test'", UUID.class));
     }
 
     @Test

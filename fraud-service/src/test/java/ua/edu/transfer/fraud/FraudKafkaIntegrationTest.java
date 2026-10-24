@@ -23,6 +23,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 import ua.edu.transfer.fraud.domain.BlockedAccount;
 import ua.edu.transfer.fraud.domain.Decision;
+import ua.edu.transfer.fraud.messaging.ProcessedMessageCleanup;
 import ua.edu.transfer.fraud.repository.BlockedAccountRepository;
 import ua.edu.transfer.fraud.repository.FraudCheckRepository;
 
@@ -70,6 +71,7 @@ class FraudKafkaIntegrationTest {
     @Autowired FraudCheckRepository checks;
     @Autowired BlockedAccountRepository blocklist;
     @Autowired JdbcTemplate jdbc;
+    @Autowired ProcessedMessageCleanup cleanup;
 
     @BeforeEach
     void clean() {
@@ -216,6 +218,18 @@ class FraudKafkaIntegrationTest {
 
         ConsumerRecord<String, String> again = check(initiator, source, destination, "15000");
         assertThat((Integer) JsonPath.read(again.value(), "$.score")).isZero(); // отримувач уже відомий
+    }
+
+    @Test
+    void processedMessages_olderThanRetention_arePurged() {
+        UUID old = UUID.randomUUID();
+        UUID fresh = UUID.randomUUID();
+        jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '8 days')", old);
+        jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '1 day')", fresh);
+
+        assertThat(cleanup.purge()).isEqualTo(1); // retention за замовчуванням - 7 днів
+        assertThat(jdbc.queryForList("SELECT message_id FROM processed_messages WHERE consumer = 'test'", UUID.class))
+                .containsExactly(fresh);
     }
 
     @Test

@@ -33,6 +33,7 @@ import ua.edu.transfer.account.repository.AccountRepository;
 import ua.edu.transfer.account.repository.LedgerEntryRepository;
 import ua.edu.transfer.account.saga.AccountCommand;
 import ua.edu.transfer.account.saga.AccountCommandHandler;
+import ua.edu.transfer.account.saga.ProcessedMessageCleanup;
 import ua.edu.transfer.account.saga.CommandResult;
 import ua.edu.transfer.account.service.AccountService;
 
@@ -86,6 +87,7 @@ class AccountSagaCommandIntegrationTest {
     @Autowired AccountService accountService;
     @Autowired AccountCommandHandler handler;
     @Autowired CacheManager cacheManager;
+    @Autowired ProcessedMessageCleanup cleanup;
 
     @BeforeEach
     void clean() {
@@ -281,6 +283,18 @@ class AccountSagaCommandIntegrationTest {
         assertEquals("ReleaseFailed", result.reply());
         assertEquals("DEBIT_ALREADY_CONFIRMED", result.reason());
         assertBalance(source.getId(), "400.00", "0");
+    }
+
+    @Test
+    void processedMessages_olderThanRetention_arePurged() {
+        UUID old = UUID.randomUUID();
+        UUID fresh = UUID.randomUUID();
+        jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '8 days')", old);
+        jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '1 day')", fresh);
+
+        assertEquals(1, cleanup.purge()); // retention за замовчуванням - 7 днів
+        assertEquals(List.of(fresh), jdbc.queryForList(
+                "SELECT message_id FROM processed_messages WHERE consumer = 'test'", UUID.class));
     }
 
     @Test
