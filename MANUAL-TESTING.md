@@ -16,12 +16,12 @@ PostgreSQL ×3, MongoDB, Redis, Kafka — усе в Docker (`docker compose --pr
 1. **Docker Desktop** запущений (`docker version` показує Server).
 2. **JDK 21+** (на цьому комп'ютері: `C:\Program Files\Java\jdk-25`) і **Maven** (вбудований в IntelliJ:
    `D:\IntelliJ IDEA 2025.2.3\plugins\maven-plugin\lib\maven3\bin\mvn.cmd`).
-3. Гілка `fraud-service` (містить усі попередні етапи). Незакомічені зміни (кореневий `pom.xml`, `.idea`) при перемиканні зберігаються.
+3. Гілка `fixes` (містить усі попередні етапи). Незакомічені зміни (кореневий `pom.xml`, `.idea`) при перемиканні зберігаються.
 
 ```ps1
 cd "D:\IntelliJ IDEA 2025.2.3\projects\bank"
-git checkout fraud-service
-git log --oneline -1          # docs: fraud service report, manual testing with real anti-fraud (або новіший коміт)
+git checkout fixes
+git log --oneline -1          # docs: fixes report, Redis outage before/after (або новіший коміт)
 ```
 
 4. **Зупинити старі compose-стеки окремих сервісів** — вони займають ті самі порти (5433, 5434, 6379, 9092, 8090, 27017).
@@ -85,8 +85,17 @@ for ($i = 0; $i -lt 60; $i++) {
     Start-Sleep 2
 }
 $h | Format-List
+# gateway буває готовий раніше за сервіси: чекаємо рядка «Started …Application» у лозі кожного
+foreach ($s in "account-service", "transfer-service", "transaction-service", "fraud-service") {
+    for ($i = 0; $i -lt 90; $i++) {
+        if (docker compose logs --no-color $s | Select-String "Started \w+Application") { break }
+        Start-Sleep 2
+    }
+    "$s started"
+}
 ```
-Очікувано: `status : UP` (у контрольному прогоні — приблизно через 40 с після `up`).
+Очікувано: `status : UP` (у контрольному прогоні — приблизно через 40 с після `up`) і чотири рядки `… started`.
+Без очікування сервісів перші запити можуть отримати `503` від gateway (сервіс ще стартує).
 
 **1.4. Swagger UI** (необов'язково): відкрити у браузері http://localhost:8088/swagger-ui.html — угорі список
 `accounts v1 / accounts v2 / transfers / history / fraud`. Кнопка **Authorize → keycloak** → логін `client1` / `client1`
@@ -511,21 +520,23 @@ Start-Sleep 20      # дати breaker-ам закритися (див. нижч
 ```
 Що побачите (заміряно під час контрольного прогону):
 ```text
-account 504  5 018 ms | statistics 504  5 011 ms
-account 200  4 114 ms | statistics 504  5 009 ms
-account 200  2 086 ms | statistics 504  5 008 ms
-account 200  2 091 ms | statistics 200  4 110 ms      <- або 503 за ~5 мс, якщо breaker gateway уже відкрився
-account 200  2 093 ms | statistics 200  4 100 ms
+account 200  1 494 ms | statistics 200  1 199 ms
+account 200    598 ms | statistics 200    904 ms
+account 200    297 ms | statistics 200    309 ms
+account 200    290 ms | statistics 200    300 ms
+account 200    295 ms | statistics 200    303 ms
+account 200    297 ms | statistics 200    302 ms
 202
 status: COMPLETED
 ```
-- **Рахунки й перекази працюють** (дані з PostgreSQL, rate limiter без Redis пропускає запити — fail-open), але кожен запит
-  через gateway довший приблизно на 2 с: стільки gateway чекає з'єднання з Redis, перш ніж пропустити запит. Перший запит до рахунку може дати 504.
-- **Статистика без Redis на межі недоступності** — це виявлене обмеження: transaction-service на кожну статистику читає з Redis версію
-  кешу рахунку без circuit breaker і чекає таймаут (2 с); разом із затримкою gateway (2 с) це 4–5+ с. Перші запити — 504;
-  далі або ~4,1 с і 200 (коли breaker кешу в сервісі відкрився), або 503, якщо gateway встиг відкрити breaker `transaction-service`
-  (тоді на ~15 с недоступні й виписки). В одному контрольному прогоні було перше, в іншому — друге. Після `docker compose start redis`
-  усе відновлюється автоматично. (Можливе виправлення: той самий circuit breaker для читання версії кешу і коротший таймаут Redis у gateway.)
+- **Усе працює, лише трохи повільніше:** рахунки, статистика й перекази — `200`/`202`, дані з PostgreSQL і MongoDB.
+  Перші 1–2 запити — до 1,5 с (сервіси ще чекають Redis, поки не відкриється circuit breaker кешу), далі стабільно ~300 мс:
+  це 200 мс таймауту Redis у gateway (rate limiter без Redis пропускає запит — fail-open) плюс сам запит.
+- Так було до виправлень (гілка `fraud-service`, той самий сценарій): рахунок — `504` за 5 с, потім `200` за ~2 с;
+  статистика — `504` за 5 с через раз і `200` за ~4,1 с (gateway чекав Redis 2 с, transaction-service читав версію кешу
+  без circuit breaker і теж чекав 2 с). Виправлено: таймаути Redis 200 мс у gateway і 300 мс у сервісах, читання версії кешу
+  статистики — через той самий breaker, що й кеш (`FIXES-REPORT.md`).
+- Після `docker compose start redis` усе відновлюється автоматично (breaker кешу пробує Redis знову за 30 с).
 - Вхід через браузер (сесії в Redis) у цей час не працює.
 
 ---
@@ -547,11 +558,13 @@ curl.exe -s -i -X OPTIONS "$GW/api/v1/transfers" -H "Origin: https://evil.exampl
 $codes = foreach ($i in 1..9) { $last = New-Transfer $T1 $ACC1 $ACC2 1.00; $last.Status }
 $codes -join " "
 $last.Headers["X-RateLimit-Remaining"], $last.Headers["X-RateLimit-Burst-Capacity"], $last.Headers["X-RateLimit-Replenish-Rate"]
+$last.Headers["Retry-After"]; $last.Body | Format-List title, status, detail
 (New-Transfer $T2 $ACC2 $ACC1 1.00).Status          # інший користувач у цей момент
 (Api GET "/api/v1/transfers" $T1).Status            # читання - окремий ліміт
 Start-Sleep 5
 ```
 Очікувано: спершу 5–7 разів `202` (запас 5 + поповнення 2/с за час циклу), далі `429` (у прогонах: `202 ×5, 429 ×4` і `202 ×7, 429 ×2`); заголовки `0`, `5`, `2`;
+`Retry-After` `1` і тіло ProblemDetail: `title : Too Many Requests`, `status : 429`, `detail : Rate limit exceeded for this user. …`;
 client2 → `202`; GET → `200`.
 
 Ліміт gateway і антифрод доповнюють одне одного: gateway обмежує темп запитів (технічний захист), антифрод — кількість переказів
@@ -627,8 +640,7 @@ $r.Status; $r.Headers["X-Request-Id"]
 Start-Sleep 1
 docker compose logs --no-color api-gateway transfer-service | Select-String "manual-check-0001" | ForEach-Object { $_.Line }
 ```
-Очікувано: `202`, `manual-check-0001` (заголовок у відповіді може бути двічі — `manual-check-0001,manual-check-0001`:
-його повертають і gateway, і сервіс); рядок `gateway.access : manual-check-0001 POST /api/v1/transfers -> 202 ACCEPTED … user=1111…`
+Очікувано: `202`, `manual-check-0001` (один раз: значення сервісу gateway прибирає фільтром `DedupeResponseHeader`); рядок `gateway.access : manual-check-0001 POST /api/v1/transfers -> 202 ACCEPTED … user=1111…`
 і рядок transfer-service `[manual-check-0001] u.e.t.t.service.TransferRegistrar : Transfer … accepted: initiator=1111…, <ACC1> -> <ACC2>, 1.0000 UAH`.
 
 ---
@@ -688,7 +700,7 @@ foreach ($m in "api-gateway", "account-service", "transfer-service", "transactio
     Push-Location $m; & $MVN test; Pop-Location
 }
 ```
-Очікувано: `BUILD SUCCESS` у всіх: 18 + 50 + 63 + 40 + 34 = 205 тестів.
+Очікувано: `BUILD SUCCESS` у всіх: 18 + 53 + 67 + 44 + 35 = 217 тестів.
 
 **9.4. Зупинка й прибирання:**
 
