@@ -7,7 +7,8 @@
 Під кожною командою — очікуваний результат і **приклад, отриманий під час контрольного прогону** (id у вас будуть інші).
 
 Склад: Keycloak (8180), API Gateway (8088), account-service, transfer-service, transaction-service, fraud-service (антифрод),
-PostgreSQL ×3, MongoDB, Redis, Kafka — усе в Docker (`docker compose --profile apps`).
+PostgreSQL ×3, MongoDB, Redis, Kafka, Jaeger — усе в Docker (`docker compose --profile apps`); за бажання ще Prometheus і Grafana
+(профіль `observability`, розділ s9).
 
 ---
 
@@ -16,12 +17,12 @@ PostgreSQL ×3, MongoDB, Redis, Kafka — усе в Docker (`docker compose --pr
 1. **Docker Desktop** запущений (`docker version` показує Server).
 2. **JDK 21+** (на цьому комп'ютері: `C:\Program Files\Java\jdk-25`) і **Maven** (вбудований в IntelliJ:
    `D:\IntelliJ IDEA 2025.2.3\plugins\maven-plugin\lib\maven3\bin\mvn.cmd`).
-3. Гілка `fixes` (містить усі попередні етапи). Незакомічені зміни (кореневий `pom.xml`, `.idea`) при перемиканні зберігаються.
+3. Гілка `observability` (містить усі попередні етапи). Незакомічені зміни (кореневий `pom.xml`, `.idea`) при перемиканні зберігаються.
 
 ```ps1
 cd "D:\IntelliJ IDEA 2025.2.3\projects\bank"
-git checkout fixes
-git log --oneline -1          # docs: fixes report, Redis outage before/after (або новіший коміт)
+git checkout observability
+git log --oneline -1          # docs: observability report, manual testing (або новіший коміт)
 ```
 
 4. **Зупинити старі compose-стеки окремих сервісів** — вони займають ті самі порти (5433, 5434, 6379, 9092, 8090, 27017).
@@ -54,7 +55,7 @@ $env:SAGA_MAX_ATTEMPTS = "2"
 
 ## s1. Запуск
 
-**1.1. Збірка jar** (образи Docker копіюють готовий jar; тести тут пропускаємо — див. s9):
+**1.1. Збірка jar** (образи Docker копіюють готовий jar; тести тут пропускаємо — див. s10):
 
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Java\jdk-25"
@@ -66,40 +67,28 @@ Get-ChildItem */target/*.jar | Format-Table Name, Length -AutoSize
 ```
 Очікувано: 5 файлів `account-service-0.1.0.jar`, `transfer-service-0.1.0.jar`, `transaction-service-0.1.0.jar`, `fraud-service-0.1.0.jar`, `api-gateway-0.1.0.jar`.
 
-**1.2. Старт усього стеку:**
+**1.2. Старт усього стеку** (`--wait` чекає, доки healthcheck-и всіх контейнерів стануть `healthy`, ~1,5 хв):
 
 ```powershell
-docker compose --profile apps up -d --build
+docker compose --profile apps up -d --build --wait
 docker compose --profile apps ps --format "table {{.Service}}\t{{.Status}}\t{{.Ports}}"
 ```
-Очікувано: 12 контейнерів `Up` (з них `fraud-db` і `fraud-service` — антифрод); у `account-service`, `transfer-service`,
-`transaction-service`, `fraud-service` у колонці портів лише `8080/tcp`
-(не опубліковані), у `api-gateway` — `0.0.0.0:8088->8088/tcp`, у `keycloak` — `0.0.0.0:8180->8080/tcp`.
+Очікувано: 13 контейнерів `Up`; у `account-service`, `transfer-service`, `transaction-service`, `fraud-service`, `api-gateway` —
+`(healthy)`: healthcheck питає `/actuator/health/readiness` на внутрішньому порту 9090 (застосунок піднявся і його БД доступна),
+а gateway стартує лише після того, як healthy всі сервіси. У сервісів у колонці портів лише `8080/tcp` (не опубліковані),
+у `api-gateway` — `0.0.0.0:8088->8088/tcp`, у `keycloak` — `0.0.0.0:8180->8080/tcp`, у `jaeger` — `0.0.0.0:16686->16686/tcp`.
 
-**1.3. Дочекатися готовності** (сервіси стартують ~30–60 с після контейнерів):
+**1.3. Адреса gateway:**
 
 ```powershell
 $GW = "http://localhost:8088"
-for ($i = 0; $i -lt 60; $i++) {
-    try { $h = Invoke-RestMethod "$GW/actuator/health"; if ($h.status -eq "UP") { break } } catch { }
-    Start-Sleep 2
-}
-$h | Format-List
-# gateway буває готовий раніше за сервіси: чекаємо рядка «Started …Application» у лозі кожного
-foreach ($s in "account-service", "transfer-service", "transaction-service", "fraud-service") {
-    for ($i = 0; $i -lt 90; $i++) {
-        if (docker compose logs --no-color $s | Select-String "Started \w+Application") { break }
-        Start-Sleep 2
-    }
-    "$s started"
-}
 ```
-Очікувано: `status : UP` (у контрольному прогоні — приблизно через 40 с після `up`) і чотири рядки `… started`.
-Без очікування сервісів перші запити можуть отримати `503` від gateway (сервіс ще стартує).
+Окремо чекати не треба: після `--wait` усі сервіси вже готові. (Actuator застосунків тепер на внутрішньому порту 9090,
+тож `$GW/actuator/health` ззовні недоступний — стан видно в `docker compose ps`.)
 
 **1.4. Swagger UI** (необов'язково): відкрити у браузері http://localhost:8088/swagger-ui.html — угорі список
 `accounts v1 / accounts v2 / transfers / history / fraud`. Кнопка **Authorize → keycloak** → логін `client1` / `client1`
-дає змогу викликати API прямо зі сторінки (запити йдуть через gateway).
+дає змогу викликати API прямо зі сторінки (запити йдуть через gateway). Jaeger UI (trace-и всіх запитів): http://localhost:16686.
 Адмінка Keycloak: http://localhost:8180 (`admin` / `admin`, realm **bank**).
 
 ---
@@ -590,24 +579,31 @@ a7c43d5c-d699-4a92-8aa0-e56b1bb6ed42 1.0000 FRAUD_REVIEW:HIGH_FREQUENCY;score=50
 **8.3. Circuit breaker** — зупиняємо transaction-service:
 
 ```powershell
+# стан circuit breaker-ів gateway: actuator на внутрішньому порту 9090, читаємо його зсередини контейнера
+function Breakers {
+    $json = docker compose exec -T api-gateway curl -s http://localhost:9090/actuator/circuitbreakers | Out-String
+    (($json | ConvertFrom-Json).circuitBreakers.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value.state)" }) -join "  "
+}
 docker compose stop transaction-service
 foreach ($i in 1..13) {
     $t = Measure-Command { $r = Api GET "/api/v1/accounts/$ACC1/transactions" $T1 }
     "{0} {1,6:N0} ms  {2}" -f $r.Status, $t.TotalMilliseconds, $r.Body.detail
 }
-((Api GET "/actuator/circuitbreakers" $TAD).Body.circuitBreakers.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value.state)" }) -join "  "
-(Api GET "/actuator/circuitbreakers" $T1).Status            # не ADMIN
+Breakers
+(Api GET "/actuator/circuitbreakers" $T1).Status             # ззовні: службові ендпоінти не опубліковані
+(Api GET "/actuator/circuitbreakers" $TAD).Status
 (Api GET "/api/v1/accounts/$ACC1" $T1).Status                # інший сервіс працює
 ```
 Очікувано (≈40 с): перші 7–9 запитів — `504` за ~5000 мс («did not respond in time») або `503` за ~4000 мс («is unavailable»);
 далі breaker відкривається і відповіді — `503` за 3–5 мс («circuit breaker is open», заголовок `Retry-After: 15`);
-стан `account-service=CLOSED  fraud-service=CLOSED  transaction-service=OPEN  transfer-service=CLOSED`; для client1 актуатор `403`; рахунки `200`.
+стан `account-service=CLOSED  fraud-service=CLOSED  transaction-service=OPEN  transfer-service=CLOSED`; actuator через gateway недоступний:
+client1 → `403`, admin → `404` (ендпоінтів на порту 8088 немає); рахунки `200`.
 
 ```powershell
 docker compose start transaction-service
 for ($i = 0; $i -lt 90; $i++) { if ((Api GET "/api/v1/accounts/$ACC1/transactions" $T1).Status -eq 200) { break }; Start-Sleep 1 }
 "recovered after $i s"
-((Api GET "/actuator/circuitbreakers" $TAD).Body.circuitBreakers.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value.state)" }) -join "  "
+Breakers
 ```
 Очікувано: `recovered after 14 s` (приблизно 15–30 с: старт сервісу + 15 с відкритого стану); стан `transaction-service=HALF_OPEN`,
 після трьох успішних запитів — `CLOSED`.
@@ -641,13 +637,98 @@ Start-Sleep 1
 docker compose logs --no-color api-gateway transfer-service | Select-String "manual-check-0001" | ForEach-Object { $_.Line }
 ```
 Очікувано: `202`, `manual-check-0001` (один раз: значення сервісу gateway прибирає фільтром `DedupeResponseHeader`); рядок `gateway.access : manual-check-0001 POST /api/v1/transfers -> 202 ACCEPTED … user=1111…`
-і рядок transfer-service `[manual-check-0001] u.e.t.t.service.TransferRegistrar : Transfer … accepted: initiator=1111…, <ACC1> -> <ACC2>, 1.0000 UAH`.
+і рядок transfer-service `[<traceId>,<spanId>] [manual-check-0001] u.e.t.t.service.TransferRegistrar : Transfer … accepted: initiator=1111…, <ACC1> -> <ACC2>, 1.0000 UAH`
+(перед X-Request-Id тепер ще traceId і spanId — за ними запит знаходиться в Jaeger, s9).
 
 ---
 
-## s9. Звірка й завершення
+## s9. Спостережуваність
 
-**9.1. Гроші не з'являються і не зникають:**
+Метрики (Micrometer → Prometheus), дашборд Grafana і розподілене трасування (Micrometer Tracing → OTLP → Jaeger).
+Actuator застосунків — на внутрішньому порту 9090 (`/actuator/health/liveness|readiness`, `/actuator/prometheus`): назовні не
+опублікований і не має маршруту в gateway. Jaeger піднімається разом із застосунками, Prometheus і Grafana — профіль `observability`.
+
+**9.1. Prometheus і Grafana:**
+
+```powershell
+docker compose --profile apps --profile observability up -d --wait
+$PROM = "http://localhost:9091"; $GRAFANA = "http://localhost:3001"; $JAEGER = "http://localhost:16686"
+function Prom($Query) {
+    (Invoke-RestMethod "$PROM/api/v1/query?query=$([uri]::EscapeDataString($Query))").data.result | ForEach-Object {
+        $labels = $_.metric.PSObject.Properties | Where-Object { $_.Name -notin "job", "instance", "__name__" } | ForEach-Object { "$($_.Name)=$($_.Value)" }
+        "{0} -> {1}" -f ($labels -join ","), $_.value[1]
+    }
+}
+Start-Sleep 10
+(Invoke-RestMethod "$PROM/api/v1/query?query=up").data.result | ForEach-Object { "$($_.metric.instance) up=$($_.value[1])" }
+```
+Очікувано: 5 рядків `api-gateway:9090 up=1`, `account-service:9090 up=1`, … `fraud-service:9090 up=1`.
+
+**9.2. Один trace на весь переказ:** gateway → transfer-service → (Kafka) fraud-service → transfer-service → account-service → transaction-service.
+traceId беремо з рядка логу (`[traceId,spanId]` у кожному рядку), trace — з API Jaeger:
+
+```powershell
+$r = New-Transfer $T2 $ACC2 $ACC1 1.00; $TRT = $r.Body.id
+Wait-Transfer $TRT $T2 | Format-Table -AutoSize
+$line = docker compose logs --no-color transfer-service | Select-String "Transfer $TRT accepted" | Select-Object -First 1
+$TRACE = [regex]::Match($line.Line, '\[([0-9a-f]{32}),').Groups[1].Value; "traceId=$TRACE"
+Start-Sleep 5
+$tr = (Invoke-RestMethod "$JAEGER/api/traces/$TRACE").data[0]
+"spans=$($tr.spans.Count)  services=" + (($tr.processes.PSObject.Properties | ForEach-Object { $_.Value.serviceName } | Sort-Object -Unique) -join ",")
+foreach ($s in "api-gateway", "account-service", "transfer-service", "transaction-service", "fraud-service") {
+    "{0,-20} рядків логу з traceId: {1}" -f $s, @(docker compose logs --no-color $s | Select-String $TRACE).Count
+}
+"$JAEGER/trace/$TRACE"
+```
+Очікувано: `COMPLETED`; 32 hex-символи traceId; `spans=` близько 45–50, `services=account-service,api-gateway,fraud-service,transaction-service,transfer-service`;
+рядки з цим traceId у логах усіх п'яти сервісів. Посилання в останньому рядку відкриває trace у Jaeger UI: дерево span-ів
+`http post` (gateway) → `http post /api/v1/transfers` → `outbox publish CheckFraud` → `fraud.commands send` → `fraud.commands receive`
+(fraud-service) → … → `transaction.events receive` (transaction-service).
+Як це працює: при записі в outbox зберігається W3C `traceparent` поточного span-а, publisher відновлює з нього trace,
+KafkaTemplate передає його в заголовку повідомлення, а listener одержувача продовжує той самий trace.
+
+**9.3. Метрики:**
+
+```powershell
+Prom 'sum by (to) (bank_transfer_transitions_total)'
+Prom 'sum by (status) (bank_transfer_saga_duration_seconds_count)'
+Prom 'sum by (decision) (bank_fraud_decisions_total)'
+Prom 'sum by (rule) (bank_fraud_rule_hits_total)'
+Prom 'bank_outbox_pending'
+Prom 'sum by (application, result) (bank_cache_requests_total)'
+Prom 'sum by (application, name) (resilience4j_circuitbreaker_state{state="closed"})'
+Prom 'sum by (route) (bank_gateway_rate_limited_total)'
+```
+Очікувано (значення залежать від пройдених кроків; лічильники — від старту сервісу): переходи саги в `COMPLETED`, `REJECTED`,
+`MANUAL_REVIEW`, …; тривалість саги для кінцевих станів; рішення `APPROVE`/`REVIEW`/`REJECT` і правила (`LARGE_AMOUNT`,
+`VERY_LARGE_AMOUNT`, `HIGH_FREQUENCY`, …); `bank_outbox_pending` = `0` для account-, transfer- і fraud-service; кеш з
+`hit`/`miss` (і `error`/`skipped` після кроку 7.3); breaker-и `redis-cache` сервісів і breaker-и gateway — `1` у стані `closed`;
+`transfer-create -> 2…4` (429 з кроку 8.2).
+
+**9.4. Grafana** — відкрити http://localhost:3001 (анонімний перегляд; редагування — `admin` / `admin`) → дашборд **Bank overview**
+(стартова сторінка): перекази за станом, переходи саги, тривалість саги p50/p95, рішення і правила антифроду, outbox, circuit breaker-и,
+частка влучань у кеш, 429, запити й латентність, JVM. Перевірка з консолі:
+
+```powershell
+(Invoke-RestMethod "$GRAFANA/api/search?query=Bank").title
+(Invoke-RestMethod "$GRAFANA/api/dashboards/uid/bank-overview").dashboard.panels.Count
+```
+Очікувано: `Bank`, `Bank overview` (тека і дашборд) і `18` (панелі разом із 3 рядками-заголовками).
+
+**9.5. Actuator лише всередині мережі:**
+
+```powershell
+(Api GET "/actuator/prometheus" $TAD).Status
+docker compose exec -T transfer-service curl -s http://localhost:9090/actuator/health/readiness
+docker compose exec -T transfer-service curl -s http://localhost:9090/actuator/prometheus | Select-String "^bank_outbox_pending"
+```
+Очікувано: `404` через gateway; `{"status":"UP"}` зсередини контейнера; рядок `bank_outbox_pending{application="transfer-service",} 0.0`.
+
+---
+
+## s10. Звірка й завершення
+
+**10.1. Гроші не з'являються і не зникають:**
 
 ```powershell
 Start-Sleep 5
@@ -681,7 +762,7 @@ REJECT|2
 REVIEW|5
 ```
 
-**9.2. Логи без помилок:**
+**10.2. Логи без помилок:**
 
 ```powershell
 foreach ($s in "api-gateway", "account-service", "transfer-service", "transaction-service", "fraud-service") {
@@ -693,24 +774,24 @@ docker compose logs --no-color transfer-service | Select-String " ERROR " -CaseS
 позначає ескалацію на ручну перевірку, це очікувано). `-CaseSensitive` обов'язковий: без нього рахуються INFO-рядки Kafka зі словом «error».
 Попередження (`WARN`) про недоступний Redis/сервіс після кроків 7.3 і 8.3 — нормальні.
 
-**9.3. Автотести** (за бажання; потребують Docker, ~5 хв):
+**10.3. Автотести** (за бажання; потребують Docker, ~5 хв):
 
 ```ps1
 foreach ($m in "api-gateway", "account-service", "transfer-service", "transaction-service", "fraud-service") {
     Push-Location $m; & $MVN test; Pop-Location
 }
 ```
-Очікувано: `BUILD SUCCESS` у всіх: 18 + 53 + 67 + 44 + 35 = 217 тестів.
+Очікувано: `BUILD SUCCESS` у всіх: 18 + 56 + 72 + 45 + 37 = 228 тестів.
 
-**9.4. Зупинка й прибирання:**
+**10.4. Зупинка й прибирання:**
 
 ```powershell
-docker compose --profile apps down -v --rmi local
+docker compose --profile apps --profile observability down -v --rmi local
 ```
 Зупиняє все, видаляє томи (дані БД) і зібрані образи застосунків. Образи з попередніх автоматичних перевірок (якщо лишились):
 
 ```ps1
-docker images --format "{{.Repository}}" | Select-String "^bank-(gw|fraud)-e2e-" | ForEach-Object { docker image rm $_.ToString() }
+docker images --format "{{.Repository}}" | Select-String "^bank-(gw|fraud|obs)-e2e-" | ForEach-Object { docker image rm $_.ToString() }
 ```
 
 Повернути старі стеки сервісів (за потреби): `docker compose -f account-service/docker-compose.yml start` (і так само для двох інших).
