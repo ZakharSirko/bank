@@ -783,7 +783,7 @@ Prom 'sum by (route) (bank_gateway_rate_limited_total)'
 docker compose exec -T transfer-service curl -s http://localhost:9090/actuator/health/readiness
 (docker compose exec -T transfer-service curl -s http://localhost:9090/actuator/prometheus) -match "^bank_outbox_pending"
 ```
-Очікувано: `404` через gateway; `{"status":"UP"}` зсередини контейнера; рядок `bank_outbox_pending{application="transfer-service",} 0.0`.
+Очікувано: `404` через gateway; `{"status":"UP"}` зсередини контейнера; рядок `bank_outbox_pending{application="transfer-service"} 0.0`.
 
 ---
 
