@@ -11,6 +11,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import ua.edu.transfer.gateway.web.RequestIdWebFilter;
 
 import java.io.IOException;
 import java.net.URI;
@@ -32,6 +33,7 @@ import java.util.concurrent.TimeoutException;
  * <p>
  * Фільтри кожного API-маршруту (від зовнішнього до внутрішнього):
  * circuit breaker з fallback -> retry (лише GET) -> rate limit -> token relay -> зняття Cookie.
+ * Сервіси повертають X-Request-Id, який gateway уже поставив у відповідь, тож дублікат прибирається (RETAIN_FIRST).
  */
 @Configuration
 public class RoutesConfig {
@@ -109,10 +111,12 @@ public class RoutesConfig {
                 .tokenRelay()
                 // Сесійна cookie і CSRF-токен gateway сервісам не потрібні: вони працюють лише з JWT
                 .removeRequestHeader("Cookie")
-                .removeRequestHeader("X-XSRF-TOKEN");
+                .removeRequestHeader("X-XSRF-TOKEN")
+                .dedupeResponseHeader(RequestIdWebFilter.HEADER, "RETAIN_FIRST");
     }
 
     private static GatewayFilterSpec docs(GatewayFilterSpec f, String path) {
-        return f.setPath(path).removeRequestHeader("Cookie").removeRequestHeader("Authorization");
+        return f.setPath(path).removeRequestHeader("Cookie").removeRequestHeader("Authorization")
+                .dedupeResponseHeader(RequestIdWebFilter.HEADER, "RETAIN_FIRST");
     }
 }

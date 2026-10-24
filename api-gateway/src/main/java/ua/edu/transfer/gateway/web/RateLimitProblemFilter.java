@@ -1,0 +1,66 @@
+package ua.edu.transfer.gateway.web;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.core.Ordered;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.server.reactive.ServerHttpResponseDecorator;
+import org.springframework.stereotype.Component;
+import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.server.WebFilter;
+import org.springframework.web.server.WebFilterChain;
+import reactor.core.publisher.Mono;
+
+import java.net.URI;
+
+/**
+ * 429 від rate limiter у форматі RFC 7807, як і решта відповідей gateway (401/403, fallback 503/504).
+ * RequestRateLimiter лише ставить статус і завершує відповідь без тіла, тож відповідь загортається:
+ * якщо її завершують зі статусом 429 без тіла, замість порожнього тіла пишеться ProblemDetail і Retry-After.
+ * Заголовки X-RateLimit-* фільтр ставить раніше, вони зберігаються.
+ */
+@Component
+public class RateLimitProblemFilter implements WebFilter, Ordered {
+
+    static final String RETRY_AFTER_SECONDS = "1"; // поповнення відра - щонайменше 1 запит/с
+
+    private final ObjectMapper mapper;
+
+    public RateLimitProblemFilter(ObjectMapper mapper) {
+        this.mapper = mapper;
+    }
+
+    @Override
+    public int getOrder() {
+        return Ordered.HIGHEST_PRECEDENCE + 1; // одразу після RequestIdWebFilter
+    }
+
+    @Override
+    public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
+        ServerHttpResponseDecorator response = new ServerHttpResponseDecorator(exchange.getResponse()) {
+            @Override
+            public Mono<Void> setComplete() {
+                if (!HttpStatus.TOO_MANY_REQUESTS.equals(getStatusCode()) || isCommitted()) {
+                    return super.setComplete();
+                }
+                ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS,
+                        "Rate limit exceeded for this user. Retry after the time given in Retry-After.");
+                pd.setTitle("Too Many Requests");
+                pd.setInstance(URI.create(exchange.getRequest().getPath().value()));
+                byte[] body;
+                try {
+                    body = mapper.writeValueAsBytes(pd);
+                } catch (JsonProcessingException e) {
+                    return super.setComplete();
+                }
+                getHeaders().setContentType(MediaType.APPLICATION_PROBLEM_JSON);
+                getHeaders().set(HttpHeaders.RETRY_AFTER, RETRY_AFTER_SECONDS);
+                return writeWith(Mono.just(bufferFactory().wrap(body)));
+            }
+        };
+        return chain.filter(exchange.mutate().response(response).build());
+    }
+}

@@ -54,6 +54,9 @@ class GatewayRoutingSecurityTest {
         registry.add("gateway.services.fraud", () -> FRAUD.uri().toString());
         registry.add("spring.data.redis.host", redis::getHost);
         registry.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+        // Тест перевіряє логіку лімітів, а не таймаут: перший виклик Lua-скрипта на холодній JVM через проброс
+        // портів Docker Desktop буває довшим за робочі 200 мс, і limiter тоді пропускає запит (fail-open)
+        registry.add("spring.data.redis.timeout", () -> "2s");
     }
 
     @Autowired ApplicationContext context;
@@ -230,7 +233,7 @@ class GatewayRoutingSecurityTest {
     void requestId_isKeptWhenValid_generatedOtherwise_andSentBoth_ways() {
         client.get().uri("/api/v1/accounts").header(HttpHeaders.AUTHORIZATION, CLIENT1)
                 .header("X-Request-Id", "req-12345678").exchange()
-                .expectHeader().valueEquals("X-Request-Id", "req-12345678");
+                .expectHeader().values("X-Request-Id", v -> assertThat(v).containsExactly("req-12345678")); // без дубліката від сервісу
         assertThat(ACCOUNT.last().header("X-Request-Id")).isEqualTo("req-12345678");
 
         client.get().uri("/api/v1/accounts").header(HttpHeaders.AUTHORIZATION, CLIENT1)
@@ -256,7 +259,14 @@ class GatewayRoutingSecurityTest {
                 .contentType(MediaType.APPLICATION_JSON).bodyValue("{}").exchange()
                 .expectStatus().isEqualTo(HttpStatus.TOO_MANY_REQUESTS)
                 .expectHeader().valueEquals("X-RateLimit-Remaining", "0")
-                .expectHeader().valueEquals("X-RateLimit-Burst-Capacity", "3");
+                .expectHeader().valueEquals("X-RateLimit-Burst-Capacity", "3")
+                .expectHeader().valueEquals(HttpHeaders.RETRY_AFTER, "1")
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectHeader().exists("X-Request-Id")
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(429)
+                .jsonPath("$.title").isEqualTo("Too Many Requests")
+                .jsonPath("$.instance").isEqualTo("/api/v1/transfers");
         assertThat(TRANSFER.requests()).hasSize(3);
 
         client.get().uri("/api/v1/transfers").header(HttpHeaders.AUTHORIZATION, user).exchange()
