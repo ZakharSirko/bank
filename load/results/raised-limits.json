@@ -1,0 +1,24 @@
+{
+  "name": "raised-limits",
+  "rate": 30,
+  "readRate": 20,
+  "duration": "60s",
+  "transfers": {
+    "sent": 1801,
+    "accepted": 1801,
+    "acceptedPerSecond": 29.73682644596367,
+    "rateLimited": 0,
+    "share429": 0,
+    "failed": 0,
+    "acceptMs": {
+      "avg": 10.707184781232641,
+      "p95": 18.052396,
+      "max": 63.901721
+    }
+  },
+  "http": {
+    "requestsPerSecond": 49.682460175405154,
+    "p95ms": 16.663089399999993,
+    "failedShare": 0
+  }
+}

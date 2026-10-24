@@ -17,12 +17,12 @@ PostgreSQL ×3, MongoDB, Redis, Kafka, Jaeger — усе в Docker (`docker comp
 1. **Docker Desktop** запущений (`docker version` показує Server).
 2. **JDK 21+** (на цьому комп'ютері: `C:\Program Files\Java\jdk-25`) і **Maven** (вбудований в IntelliJ:
    `D:\IntelliJ IDEA 2025.2.3\plugins\maven-plugin\lib\maven3\bin\mvn.cmd`).
-3. Гілка `deposits-ops` (містить усі попередні етапи). Незакомічені зміни (кореневий `pom.xml`, `.idea`) при перемиканні зберігаються.
+3. Гілка `resilience-tests` (містить усі попередні етапи). Незакомічені зміни (кореневий `pom.xml`, `.idea`) при перемиканні зберігаються.
 
 ```ps1
 cd "D:\IntelliJ IDEA 2025.2.3\projects\bank"
-git checkout deposits-ops
-git log --oneline -1          # docs: deposits and ACTION_REQUIRED resolution (або новіший коміт)
+git checkout resilience-tests
+git log --oneline -1          # docs: resilience, contracts and load report (або новіший коміт)
 ```
 
 4. **Зупинити старі compose-стеки окремих сервісів** — вони займають ті самі порти (5433, 5434, 6379, 9092, 8090, 27017).
@@ -844,7 +844,17 @@ foreach ($m in "api-gateway", "account-service", "transfer-service", "transactio
     Push-Location $m; & $MVN test; Pop-Location
 }
 ```
-Очікувано: `BUILD SUCCESS` у всіх: 18 + 64 + 78 + 45 + 37 = 242 тести.
+Очікувано: `BUILD SUCCESS` у всіх: 18 + 67 + 82 + 47 + 40 = 254 тести (разом із контрактними тестами Kafka-повідомлень
+`KafkaContractTest`, що перевіряють JSON Schema з теки `contracts/kafka`).
+
+Системні тести відмовостійкості (за бажання, ~5 хв; потребують зібраних jar account-, transfer- і fraud-service з кроку 1.1):
+
+```ps1
+Push-Location system-tests; & $MVN test; Pop-Location
+```
+Очікувано: `Tests run: 6, Failures: 0` і в журналі рядки на кшталт `[kafka outage 10s] 12 transfers: {COMPLETED=12}; invariant violations: []`
+(затримки й обриви Kafka, обрив БД рахунків, Redis, падіння account-service між зарахуванням і списанням — `RESILIENCE-REPORT.md`).
+Навантажувальний тест (k6) — `load/README.md`.
 
 **10.4. Зупинка й прибирання:**
 
