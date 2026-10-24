@@ -17,12 +17,12 @@ PostgreSQL ×3, MongoDB, Redis, Kafka, Jaeger — усе в Docker (`docker comp
 1. **Docker Desktop** запущений (`docker version` показує Server).
 2. **JDK 21+** (на цьому комп'ютері: `C:\Program Files\Java\jdk-25`) і **Maven** (вбудований в IntelliJ:
    `D:\IntelliJ IDEA 2025.2.3\plugins\maven-plugin\lib\maven3\bin\mvn.cmd`).
-3. Гілка `observability` (містить усі попередні етапи). Незакомічені зміни (кореневий `pom.xml`, `.idea`) при перемиканні зберігаються.
+3. Гілка `deposits-ops` (містить усі попередні етапи). Незакомічені зміни (кореневий `pom.xml`, `.idea`) при перемиканні зберігаються.
 
 ```ps1
 cd "D:\IntelliJ IDEA 2025.2.3\projects\bank"
-git checkout observability
-git log --oneline -1          # docs: observability report, manual testing (або новіший коміт)
+git checkout deposits-ops
+git log --oneline -1          # docs: deposits and ACTION_REQUIRED resolution (або новіший коміт)
 ```
 
 4. **Зупинити старі compose-стеки окремих сервісів** — вони займають ті самі порти (5433, 5434, 6379, 9092, 8090, 27017).
@@ -196,14 +196,25 @@ $r = Api POST "/api/v1/accounts" $T1 @{ ownerId = $U1; currency = "UAH"; name = 
 Очікувано: `201` ×3, три UUID. `ACC3` — накопичувальний рахунок client1 з великим балансом для перевірок антифроду (4.4–4.9).
 Приклад: `ACC1=8c799240-72f4-437f-999a-8530777356ca  ACC2=98beaa76-027f-443c-b0ed-30e79fb4e2f1  ACC3=8cf97c1e-684a-47ce-b980-45a25f2422ef`.
 
-**3.2. Початковий баланс.** API поповнення немає (баланс змінює лише сага), тож для перевірки задаємо його в БД
-і прибираємо рахунки з кешу Redis (інакше 5 хв показуватиметься закешований нуль):
+**3.2. Початковий баланс — поповнення через API.** Поповнює лише персонал банку (OPERATOR/ADMIN), запит ідемпотентний
+за заголовком `Idempotency-Key` (у межах оператора). Поповнення — проводка `CREDIT` у ledger, подія в історію (категорія `DEPOSIT`)
+і вилучення рахунку з кешу:
 
 ```powershell
-Sql "account-db" "UPDATE accounts SET balance = CASE id WHEN '$ACC1' THEN 1000 WHEN '$ACC3' THEN 200000 ELSE 50 END WHERE id IN ('$ACC1', '$ACC2', '$ACC3')"
-docker compose exec -T redis redis-cli DEL "account-service:v2:accounts::$ACC1" "account-service:v2:accounts::$ACC2" "account-service:v2:accounts::$ACC3"
+function Deposit($Token, $Account, $Amount, $Key = [guid]::NewGuid().ToString()) {
+    Api POST "/api/v1/accounts/$Account/deposits" $Token @{ amount = $Amount; currency = "UAH"; comment = "initial deposit" } @{ "Idempotency-Key" = $Key }
+}
+$DK = "dep-" + [guid]::NewGuid()
+$d = Deposit $TOP $ACC1 1000.00 $DK; $d.Status; $d.Body | Format-List id, accountId, amount, createdBy
+(Deposit $TOP $ACC2 50.00).Status
+(Deposit $TAD $ACC3 200000.00).Status
+$r = Deposit $TOP $ACC1 1000.00 $DK; "$($r.Status) replay=$($r.Headers['Idempotent-Replay']) same=$($r.Body.id -eq $d.Body.id)"   # повтор
+(Deposit $TOP $ACC1 5.00 $DK).Status                                       # той самий ключ, інша сума
+(Deposit $T1 $ACC1 10.00).Status                                           # клієнт
+(Api POST "/api/v1/accounts/$ACC1/deposits" $TOP @{ amount = 10.00; currency = "UAH" }).Status   # без Idempotency-Key
 ```
-Очікувано: `UPDATE 3` і число видалених ключів (`3`, або `0`, якщо рахунки ще не читалися).
+Очікувано: `201` і поповнення з `amount : 1000.0`, `createdBy : 3333…` (оператор); `201`, `201`; повтор — `200 replay=true same=True`
+(баланс не змінився вдруге); `409`; `403`; `400`.
 
 **3.3. Перегляд:**
 
@@ -391,12 +402,14 @@ Start-Sleep 2
 $id = (Api GET "/api/v1/accounts/$ACC1/transactions" $T1).Body.content[0].id
 (Api GET "/api/v1/transactions/$id" $T1).Body | Format-List id, direction, ownerId
 ```
-Очікувано: у `Alice main` один запис `DEBIT` `300.0` (контрагент `Bob main`, категорія `TRANSFER`; 4.2, 4.3, 4.7, 4.9 гроші не рухали);
-у Bob — `CREDIT 300`, `CREDIT 60000` (з `Alice savings`) і `DEBIT 15000` (на `Alice savings`); запис за id містить `ownerId = 1111…`
+Очікувано: у `Alice main` два записи — `DEBIT 300.0` (контрагент `Bob main`, категорія `TRANSFER`; 4.2, 4.3, 4.7, 4.9 гроші не рухали)
+і `CREDIT 1000.0` без контрагента, категорія `DEPOSIT` (поповнення з 3.2); у Bob — `CREDIT 50` (поповнення), `CREDIT 300`,
+`CREDIT 60000` (з `Alice savings`) і `DEBIT 15000` (на `Alice savings`); запис за id містить `ownerId = 1111…`
 (власник рахунку, за ним перевіряється доступ). Приклад:
 ```text
-direction   amount counterparty category bookedAt
-DEBIT     300.0000 Bob main     TRANSFER 2026-10-24T15:35:10.938Z
+direction    amount counterparty category bookedAt
+DEBIT      300.0000 Bob main     TRANSFER 2026-10-24T21:03:02.196Z
+CREDIT    1000.0000              DEPOSIT  2026-10-24T21:02:57.956Z
 ```
 
 **Статистика** (`currency`, `from`, `to` обов'язкові):
@@ -410,15 +423,17 @@ $Q = "currency=UAH&from=$FROM&to=$TO"
 (Api GET "/api/v1/accounts/$ACC1/statistics/top-counterparties?$Q" $T1).Body | Format-Table -AutoSize
 (Api GET "/api/v1/accounts/$ACC1/statistics/summary?$Q" $T1).Body | Format-Table totalDebit, totalCredit, count -AutoSize
 ```
-Очікувано: `daily` — один день з `debit = 300.0`, `credit = 0.0`, `count = 1`; `by-category` — `TRANSFER 300.0 (1)`;
-`top-counterparties` — IBAN і `Bob main`, `300.0`, `1`; `summary` — `totalDebit 300.0`, `totalCredit 0.0`, `count 1`. Приклад:
+Очікувано: `daily` — один день з `debit = 300.0`, `credit = 1000.0`, `count = 2`; `by-category` (витрати) — `TRANSFER 300.0 (1)`;
+`top-counterparties` — IBAN і `Bob main`, `300.0`, `1`; `summary` — `totalDebit 300.0`, `totalCredit 1000.0`, `count 2`. Приклад:
 ```text
-date          debit credit count
-2026-10-24 300.0000 0.0000     1
+date          debit    credit count
+2026-10-24 300.0000 1000.0000     2
 category    total count
 TRANSFER 300.0000     1
 iban                          name        total count
-UA269814039889814317119083411 Bob main 300.0000     1
+UA525341817919308532680068721 Bob main 300.0000     1
+totalDebit totalCredit count
+  300.0000   1000.0000     2
 ```
 
 ---
@@ -640,6 +655,52 @@ docker compose logs --no-color api-gateway transfer-service | Select-String "man
 і рядок transfer-service `[<traceId>,<spanId>] [manual-check-0001] u.e.t.t.service.TransferRegistrar : Transfer … accepted: initiator=1111…, <ACC1> -> <ACC2>, 1.0000 UAH`
 (перед X-Request-Id тепер ще traceId і spanId — за ними запит знаходиться в Jaeger, s9).
 
+**8.6. ACTION_REQUIRED: звірка й ручне розв'язання.** Переказ потрапляє в `ACTION_REQUIRED`, коли результат кроку на боці рахунків
+невідомий (учасник не відповів після повторів) або учасник відмовив у кроці, після якого автоматичний відкат небезпечний.
+Відтворимо найнебезпечніший випадок: account-service «зависає» (`docker compose pause`) саме на зарахуванні отримувачу.
+
+```powershell
+$TRA = $null
+for ($n = 0; $n -lt 5 -and -not $TRA; $n++) {        # ловимо момент, коли переказ чекає на зарахування
+    $id = (New-Transfer $T2 $ACC2 $ACC1 50.00).Body.id
+    for ($i = 0; $i -lt 300; $i++) {
+        $st = (Api GET "/api/v1/transfers/$id" $T2).Body.status
+        if ($st -eq "CREDITING") { docker compose pause account-service | Out-Null; $TRA = $id; break }
+        if ($st -in "COMPLETED", "REJECTED", "FAILED", "MANUAL_REVIEW") { break }
+    }
+}
+Wait-Transfer $TRA $T2 | Format-Table -AutoSize
+docker compose unpause account-service | Out-Null
+Start-Sleep 5
+$s = (Api GET "/api/v1/accounts/transfer-state/$TRA" $TOP).Body
+"$($s.assessment) suggested=$($s.suggestedResolution) reservation=$($s.reservation.status) ledger=$(($s.ledger | ForEach-Object direction) -join ',')"
+```
+Очікувано: `ACTION_REQUIRED`, reason `CREDITING_UNCONFIRMED` (~20 с: 2 спроби по 3 с з паузою); після `unpause` account-service обробляє
+зарахування, що чекало в Kafka, тож на боці рахунків `CREDITED_NOT_DEBITED suggested=COMPLETE reservation=RESERVED ledger=CREDIT`:
+отримувач гроші має, відправник їх ще не віддав (утримано).
+
+Відкат тут небезпечний, і account-service його не допускає; завершення — безпечне:
+
+```powershell
+(Api POST "/api/v1/transfers/$TRA/resolution" $T2 @{ action = "COMPLETE"; comment = "x" }).Status          # клієнт
+(Api POST "/api/v1/transfers/$TRA/resolution" $TOP @{ action = "ROLLBACK"; comment = "try rollback" }).Status
+Wait-Transfer $TRA $T2 | Format-Table -AutoSize
+(Api POST "/api/v1/transfers/$TRA/resolution" $TOP @{ action = "COMPLETE"; comment = "credit confirmed in account-service" }).Status
+Wait-Transfer $TRA $T2 | Format-Table -AutoSize
+(Api GET "/api/v1/transfers/$TRA/history" $T2).Body | Select-Object -Skip 3 | Format-Table from, to, reason -AutoSize
+(Api GET "/api/v1/transfers/$TRA/resolutions" $TOP).Body | Format-Table action, fromReason, comment -AutoSize
+(Api POST "/api/v1/transfers/$TRA/resolution" $TOP @{ action = "COMPLETE"; comment = "again" }).Status     # уже COMPLETED
+```
+Очікувано: `403`; `200`, але відкат не вдається — `ACTION_REQUIRED`, reason `RELEASE_FAILED:CREDIT_ALREADY_BOOKED` (зняття резерву
+повернуло б гроші відправнику, хоча отримувач їх уже має); `200` і `COMPLETED` (зарахування повторно не виконується — воно
+ідемпотентне за переказом, — далі списання з резерву); в історії `ACTION_REQUIRED → COMPENSATING (MANUAL_ROLLBACK) → ACTION_REQUIRED
+(RELEASE_FAILED:…) → CREDITING (MANUAL_COMPLETE) → COMPLETING → COMPLETED`; аудит — два рядки (`ROLLBACK`, `COMPLETE`) з причиною,
+з якої переказ стояв в `ACTION_REQUIRED`, і коментарем оператора; повторне розв'язання — `409`.
+
+Запобіжники account-service, на яких це тримається: зарахування — лише під активний резерв і не двічі за переказ; списання — лише
+після зарахування; зняття резерву — не після зарахування. Тож хоч би яку дію обрав оператор, гроші не з'являться і не зникнуть:
+небезпечна дія повертає переказ в `ACTION_REQUIRED` з причиною.
+
 ---
 
 ## s9. Спостережуваність
@@ -720,7 +781,7 @@ Prom 'sum by (route) (bank_gateway_rate_limited_total)'
 ```powershell
 (Api GET "/actuator/prometheus" $TAD).Status
 docker compose exec -T transfer-service curl -s http://localhost:9090/actuator/health/readiness
-docker compose exec -T transfer-service curl -s http://localhost:9090/actuator/prometheus | Select-String "^bank_outbox_pending"
+(docker compose exec -T transfer-service curl -s http://localhost:9090/actuator/prometheus) -match "^bank_outbox_pending"
 ```
 Очікувано: `404` через gateway; `{"status":"UP"}` зсередини контейнера; рядок `bank_outbox_pending{application="transfer-service",} 0.0`.
 
@@ -734,6 +795,7 @@ docker compose exec -T transfer-service curl -s http://localhost:9090/actuator/p
 Start-Sleep 5
 Sql "account-db" "SELECT sum(balance) FROM accounts WHERE id IN ('$ACC1', '$ACC2', '$ACC3')"
 Sql "account-db" "SELECT direction, count(*), sum(amount) FROM ledger_entries GROUP BY direction ORDER BY 1"
+Sql "account-db" "SELECT count(*), sum(amount) FROM deposits"
 Sql "account-db" "SELECT status, count(*) FROM fund_reservations GROUP BY status ORDER BY 1"
 Sql "account-db" "SELECT count(*) FROM outbox_events WHERE published_at IS NULL"
 Sql "transfer-db" "SELECT count(*) FROM outbox_events WHERE published_at IS NULL"
@@ -741,8 +803,9 @@ Sql "transfer-db" "SELECT status, coalesce(reason, '-'), count(*) FROM transfers
 Sql "fraud-db" "SELECT count(*) FROM outbox_events WHERE published_at IS NULL"
 Sql "fraud-db" "SELECT decision, count(*) FROM fraud_checks GROUP BY 1 ORDER BY 1"
 ```
-Очікувано: сума балансів `201050.0000` (як на початку: 1000 + 50 + 200000); кількість і сума `DEBIT` дорівнюють `CREDIT`
-(приклад: `CREDIT|9|75306.0000`, `DEBIT|9|75306.0000`);
+Очікувано: сума балансів `201050.0000` = сума поповнень (`3|201050.0000`): гроші в системі з'являються лише через поповнення;
+сума `CREDIT` мінус сума `DEBIT` у ledger теж `201050` (кожен переказ — пара CREDIT/DEBIT, поповнення — лише CREDIT;
+приклад: `CREDIT|13|276406.0000`, `DEBIT|10|75356.0000`);
 резерви лише `CONFIRMED` і `RELEASED` (жодного `RESERVED`); неопублікованих outbox-повідомлень `0` у трьох БД;
 статуси переказів — `COMPLETED`, `REJECTED` (INSUFFICIENT_FUNDS, NOT_ACCOUNT_OWNER, `FRAUD_REJECT:…`, коментар оператора з 4.9),
 `FAILED` (BENEFICIARY_NOT_ACTIVE), можливо `MANUAL_REVIEW` (`FRAUD_REVIEW:HIGH_FREQUENCY…` з 8.2); рішення антифроду —
@@ -781,7 +844,7 @@ foreach ($m in "api-gateway", "account-service", "transfer-service", "transactio
     Push-Location $m; & $MVN test; Pop-Location
 }
 ```
-Очікувано: `BUILD SUCCESS` у всіх: 18 + 56 + 72 + 45 + 37 = 228 тестів.
+Очікувано: `BUILD SUCCESS` у всіх: 18 + 64 + 78 + 45 + 37 = 242 тести.
 
 **10.4. Зупинка й прибирання:**
 
