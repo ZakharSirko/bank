@@ -1,0 +1,231 @@
+package ua.edu.transfer.fraud;
+
+import com.jayway.jsonpath.JsonPath;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.testcontainers.containers.KafkaContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.utility.DockerImageName;
+import ua.edu.transfer.fraud.domain.BlockedAccount;
+import ua.edu.transfer.fraud.domain.Decision;
+import ua.edu.transfer.fraud.repository.BlockedAccountRepository;
+import ua.edu.transfer.fraud.repository.FraudCheckRepository;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+/**
+ * Контракт з transfer-service через реальну Kafka: CheckFraud (формат CommandMessage) -> рішення у fraud.events
+ * (формат, який читає ReplyMessage), ідемпотентність, частота, навчання на TransferCompleted, чорний список.
+ * Час зафіксовано вдень за Києвом, щоб нічне правило не впливало на результат.
+ */
+@SpringBootTest(properties = "outbox.publisher.poll-interval-ms=100")
+@Import(FraudKafkaIntegrationTest.FixedClock.class)
+@Testcontainers
+class FraudKafkaIntegrationTest {
+
+    @TestConfiguration
+    static class FixedClock {
+        @Bean
+        @Primary
+        Clock fixedClock() {
+            return Clock.fixed(Instant.parse("2026-10-24T09:00:00Z"), ZoneOffset.UTC);
+        }
+    }
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @Container
+    @ServiceConnection
+    static KafkaContainer kafka = new KafkaContainer(DockerImageName.parse("confluentinc/cp-kafka:7.6.1"));
+
+    @Autowired KafkaTemplate<String, String> kafkaTemplate;
+    @Autowired FraudCheckRepository checks;
+    @Autowired BlockedAccountRepository blocklist;
+    @Autowired JdbcTemplate jdbc;
+
+    @BeforeEach
+    void clean() {
+        jdbc.execute("TRUNCATE fraud_checks, known_recipients, blocked_accounts, processed_messages, outbox_events");
+    }
+
+    /** JSON у форматі CommandMessage transfer-service. */
+    static String command(UUID transfer, UUID initiator, UUID source, UUID destination, String amount) {
+        UUID commandId = UUID.nameUUIDFromBytes((transfer + ":CheckFraud").getBytes(StandardCharsets.UTF_8));
+        return """
+                {"commandId":"%s","commandType":"CheckFraud","transferId":"%s","accountId":"%s",
+                 "sourceAccountId":"%s","destinationAccountId":"%s","amount":{"value":%s,"currency":"UAH"},
+                 "attempt":0,"issuedAt":"2026-10-24T09:00:00Z","initiatorId":"%s"}
+                """.formatted(commandId, transfer, source, source, destination, amount, initiator);
+    }
+
+    void send(UUID transfer, String json) throws Exception {
+        kafkaTemplate.send("fraud.commands", transfer.toString(), json).get();
+    }
+
+    /** Відповіді для переказу з fraud.events (читаємо з початку топіка, плюс секунда на можливі дублікати). */
+    List<ConsumerRecord<String, String>> replies(UUID transfer, int expected) {
+        Map<String, Object> props = Map.of(
+                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
+                ConsumerConfig.GROUP_ID_CONFIG, "test-" + UUID.randomUUID(),
+                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
+                ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
+                ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
+        List<ConsumerRecord<String, String>> found = new ArrayList<>();
+        try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
+            consumer.subscribe(List.of("fraud.events"));
+            long deadline = System.currentTimeMillis() + 30_000;
+            while (found.size() < expected && System.currentTimeMillis() < deadline) {
+                consumer.poll(Duration.ofMillis(500)).forEach(r -> { if (transfer.toString().equals(r.key())) found.add(r); });
+            }
+            consumer.poll(Duration.ofMillis(1_000)).forEach(r -> { if (transfer.toString().equals(r.key())) found.add(r); });
+        }
+        assertThat(found).as("replies for %s", transfer).hasSizeGreaterThanOrEqualTo(expected);
+        return found;
+    }
+
+    ConsumerRecord<String, String> check(UUID initiator, UUID source, UUID destination, String amount) throws Exception {
+        UUID transfer = UUID.randomUUID();
+        send(transfer, command(transfer, initiator, source, destination, amount));
+        return replies(transfer, 1).get(0);
+    }
+
+    @Test
+    void ordinaryTransfer_isApproved_andRecorded() throws Exception {
+        UUID transfer = UUID.randomUUID();
+        send(transfer, command(transfer, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "300.00"));
+
+        ConsumerRecord<String, String> reply = replies(transfer, 1).get(0);
+        assertThat((String) JsonPath.read(reply.value(), "$.eventType")).isEqualTo("FraudApproved");
+        assertThat((String) JsonPath.read(reply.value(), "$.transferId")).isEqualTo(transfer.toString());
+        assertThat((String) JsonPath.read(reply.value(), "$.eventId")).isNotBlank();
+        assertThat((Object) JsonPath.read(reply.value(), "$.reason")).isNull();
+        assertThat(checks.findById(transfer)).get().satisfies(c -> {
+            assertThat(c.getDecision()).isEqualTo(Decision.APPROVE);
+            assertThat(c.getScore()).isZero();
+        });
+    }
+
+    @Test
+    void largeAmountToNewRecipient_goesToReview_withReasonForTransferService() throws Exception {
+        ConsumerRecord<String, String> reply = check(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "60000.00");
+
+        assertThat((String) JsonPath.read(reply.value(), "$.eventType")).isEqualTo("FraudReview");
+        assertThat((String) JsonPath.read(reply.value(), "$.reason")).isEqualTo("FRAUD_REVIEW:LARGE_AMOUNT,NEW_RECIPIENT;score=90");
+        assertThat((Integer) JsonPath.read(reply.value(), "$.score")).isEqualTo(90);
+        assertThat((List<String>) JsonPath.read(reply.value(), "$.rules")).containsExactly("LARGE_AMOUNT", "NEW_RECIPIENT");
+    }
+
+    @Test
+    void veryLargeAmount_isRejected() throws Exception {
+        ConsumerRecord<String, String> reply = check(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "600000.00");
+
+        assertThat((String) JsonPath.read(reply.value(), "$.eventType")).isEqualTo("FraudRejected");
+        assertThat((String) JsonPath.read(reply.value(), "$.reason")).startsWith("FRAUD_REJECT:VERY_LARGE_AMOUNT");
+    }
+
+    @Test
+    void redeliveredCommand_isCheckedAndAnsweredOnce() throws Exception {
+        UUID transfer = UUID.randomUUID();
+        String json = command(transfer, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "100.00");
+        send(transfer, json);
+        send(transfer, json); // повтор оркестратора після таймауту: той самий commandId
+
+        assertThat(replies(transfer, 1)).hasSize(1);
+        assertThat(checks.count()).isEqualTo(1);
+    }
+
+    @Test
+    void eleventhTransferOfInitiatorInWindow_triggersFrequency() throws Exception {
+        UUID initiator = UUID.randomUUID();
+        UUID source = UUID.randomUUID();
+        UUID destination = UUID.randomUUID();
+        for (int i = 0; i < 10; i++) {
+            assertThat((String) JsonPath.read(check(initiator, source, destination, "10.00").value(), "$.eventType"))
+                    .isEqualTo("FraudApproved");
+        }
+        ConsumerRecord<String, String> eleventh = check(initiator, source, destination, "10.00");
+
+        assertThat((String) JsonPath.read(eleventh.value(), "$.eventType")).isEqualTo("FraudReview");
+        assertThat((String) JsonPath.read(eleventh.value(), "$.reason")).isEqualTo("FRAUD_REVIEW:HIGH_FREQUENCY;score=50");
+        // інший ініціатор у той самий момент не постраждав
+        assertThat((String) JsonPath.read(check(UUID.randomUUID(), source, destination, "10.00").value(), "$.eventType"))
+                .isEqualTo("FraudApproved");
+    }
+
+    @Test
+    void rejectedAttempt_doesNotCountTowardsWindowVolume() throws Exception {
+        UUID initiator = UUID.randomUUID();
+        UUID source = UUID.randomUUID();
+        UUID destination = UUID.randomUUID();
+        assertThat((String) JsonPath.read(check(initiator, source, destination, "600000").value(), "$.eventType"))
+                .isEqualTo("FraudRejected");
+
+        // 600 000 не списано: наступні 30 000 (+ 30 000) не перевищують ліміт обсягу 100 000 за вікно
+        ConsumerRecord<String, String> next = check(initiator, source, destination, "30000");
+        assertThat((List<String>) JsonPath.read(next.value(), "$.rules")).doesNotContain("HIGH_VOLUME");
+        assertThat((List<String>) JsonPath.read(check(initiator, source, destination, "30000").value(), "$.rules"))
+                .doesNotContain("HIGH_VOLUME");
+        // а три спроби все одно враховано у вікні частоти
+        assertThat(checks.countRecent(initiator, Instant.parse("2026-10-24T08:50:00Z"), UUID.randomUUID())).isEqualTo(3);
+    }
+
+    @Test
+    void completedTransfer_makesRecipientKnown() throws Exception {
+        UUID initiator = UUID.randomUUID();
+        UUID source = UUID.randomUUID();
+        UUID destination = UUID.randomUUID();
+        // 15 000 новому отримувачу: лише NEW_RECIPIENT (30), без великої суми й без перевищення обсягу за вікно
+        assertThat((String) JsonPath.read(check(initiator, source, destination, "15000").value(), "$.reason")).isNull();
+        assertThat(checks.findAll()).singleElement().satisfies(c -> assertThat(c.getRules()).isEqualTo("NEW_RECIPIENT:30"));
+
+        kafkaTemplate.send("transfer.events", UUID.randomUUID().toString(), """
+                {"eventId":"%s","eventType":"TransferCompleted","transferId":"%s","sourceAccountId":"%s",
+                 "destinationAccountId":"%s","amount":{"value":100,"currency":"UAH"},"status":"COMPLETED",
+                 "occurredAt":"2026-10-24T08:00:00Z","initiatorId":"%s"}
+                """.formatted(UUID.randomUUID(), UUID.randomUUID(), source, destination, initiator)).get();
+        await().atMost(Duration.ofSeconds(20)).until(() -> jdbc.queryForObject(
+                "SELECT count(*) FROM known_recipients WHERE initiator_key = ?", Integer.class, initiator) == 1);
+
+        ConsumerRecord<String, String> again = check(initiator, source, destination, "15000");
+        assertThat((Integer) JsonPath.read(again.value(), "$.score")).isZero(); // отримувач уже відомий
+    }
+
+    @Test
+    void blocklistedDestination_isRejected() throws Exception {
+        UUID mule = UUID.randomUUID();
+        blocklist.save(new BlockedAccount(mule, "money mule", "admin", Instant.now()));
+
+        ConsumerRecord<String, String> reply = check(UUID.randomUUID(), UUID.randomUUID(), mule, "1.00");
+
+        assertThat((String) JsonPath.read(reply.value(), "$.eventType")).isEqualTo("FraudRejected");
+        assertThat((String) JsonPath.read(reply.value(), "$.reason")).isEqualTo("FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100");
+    }
+}

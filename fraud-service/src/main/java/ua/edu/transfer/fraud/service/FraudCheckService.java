@@ -1,0 +1,106 @@
+package ua.edu.transfer.fraud.service;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import ua.edu.transfer.fraud.config.TopicProperties;
+import ua.edu.transfer.fraud.domain.FraudCheck;
+import ua.edu.transfer.fraud.messaging.FraudCommand;
+import ua.edu.transfer.fraud.messaging.FraudReply;
+import ua.edu.transfer.fraud.messaging.ProcessedMessageStore;
+import ua.edu.transfer.fraud.outbox.OutboxService;
+import ua.edu.transfer.fraud.repository.BlockedAccountRepository;
+import ua.edu.transfer.fraud.repository.FraudCheckRepository;
+import ua.edu.transfer.fraud.repository.KnownRecipientStore;
+import ua.edu.transfer.fraud.rules.Assessment;
+import ua.edu.transfer.fraud.rules.CheckContext;
+import ua.edu.transfer.fraud.rules.FraudProperties;
+import ua.edu.transfer.fraud.rules.RiskEngine;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Перевірка переказу. Одна транзакція: відмітка "оброблено", запис перевірки і відповідь у outbox -
+ * або все разом, або нічого. Повторна доставка тієї самої команди відкидається за commandId.
+ */
+@Service
+public class FraudCheckService {
+
+    private static final Logger log = LoggerFactory.getLogger(FraudCheckService.class);
+    static final String CONSUMER = "fraud-check";
+
+    private final FraudCheckRepository checks;
+    private final BlockedAccountRepository blocklist;
+    private final KnownRecipientStore recipients;
+    private final ProcessedMessageStore processed;
+    private final RiskEngine engine;
+    private final OutboxService outbox;
+    private final TopicProperties topics;
+    private final FraudProperties properties;
+    private final Clock clock;
+
+    public FraudCheckService(FraudCheckRepository checks, BlockedAccountRepository blocklist,
+                             KnownRecipientStore recipients, ProcessedMessageStore processed, RiskEngine engine,
+                             OutboxService outbox, TopicProperties topics, FraudProperties properties, Clock clock) {
+        this.checks = checks;
+        this.blocklist = blocklist;
+        this.recipients = recipients;
+        this.processed = processed;
+        this.engine = engine;
+        this.outbox = outbox;
+        this.topics = topics;
+        this.properties = properties;
+        this.clock = clock;
+    }
+
+    /** @return результат перевірки або empty, якщо це дублікат уже обробленої команди */
+    @Transactional
+    public Optional<FraudCheck> check(FraudCommand command) {
+        if (!processed.markProcessed(CONSUMER, command.commandId())) {
+            log.info("Duplicate command {} for transfer {} skipped", command.commandId(), command.transferId());
+            return Optional.empty();
+        }
+        Optional<FraudCheck> earlier = checks.findById(command.transferId());
+        if (earlier.isPresent()) { // інша команда для того самого переказу: рішення вже ухвалене, повторюємо його
+            reply(command, earlier.get());
+            return earlier;
+        }
+
+        Instant now = clock.instant();
+        Instant since = now.minus(properties.rules().velocity().window());
+        UUID initiator = command.initiatorKey();
+        CheckContext context = new CheckContext(command.transferId(), initiator,
+                command.sourceAccountId(), command.destinationAccountId(),
+                command.amount().value(), command.amount().currency(), now,
+                checks.countRecent(initiator, since, command.transferId()),
+                checks.sumRecent(initiator, command.amount().currency(), since, command.transferId()),
+                recipients.isKnown(initiator, command.destinationAccountId()),
+                blocklist.existsById(command.sourceAccountId()),
+                blocklist.existsById(command.destinationAccountId()));
+
+        Assessment assessment = engine.assess(context);
+        FraudCheck check = checks.save(new FraudCheck(command.transferId(), command.commandId(), initiator,
+                command.initiatorId(), command.sourceAccountId(), command.destinationAccountId(),
+                command.amount().value(), command.amount().currency(), assessment.score(), assessment.decision(),
+                assessment.rulesWithWeights(), now));
+        reply(command, check);
+        log.info("Transfer {}: {} score={} rules=[{}]", command.transferId(), assessment.decision(),
+                assessment.score(), assessment.rulesWithWeights());
+        return Optional.of(check);
+    }
+
+    private void reply(FraudCommand command, FraudCheck check) {
+        Assessment assessment = AssessmentView.of(check);
+        UUID eventId = UUID.nameUUIDFromBytes((command.commandId() + ":reply").getBytes(StandardCharsets.UTF_8));
+        FraudReply payload = new FraudReply(eventId, check.getDecision().eventType(), check.getTransferId(),
+                assessment.reason(), check.getDecision().name(), check.getScore(), assessment.codes(), clock.instant());
+        // ключ = transferId, як у контракті fraud.events
+        outbox.enqueue(eventId, topics.fraudEvents(), check.getTransferId().toString(),
+                check.getDecision().eventType(), payload);
+    }
+}
