@@ -6,8 +6,8 @@
 
 Під кожною командою — очікуваний результат і **приклад, отриманий під час контрольного прогону** (id у вас будуть інші).
 
-Склад: Keycloak (8180), API Gateway (8088), account-service, transfer-service (з заглушкою антифроду), transaction-service,
-PostgreSQL ×2, MongoDB, Redis, Kafka — усе в Docker (`docker compose --profile apps`).
+Склад: Keycloak (8180), API Gateway (8088), account-service, transfer-service, transaction-service, fraud-service (антифрод),
+PostgreSQL ×3, MongoDB, Redis, Kafka — усе в Docker (`docker compose --profile apps`).
 
 ---
 
@@ -16,12 +16,12 @@ PostgreSQL ×2, MongoDB, Redis, Kafka — усе в Docker (`docker compose --pr
 1. **Docker Desktop** запущений (`docker version` показує Server).
 2. **JDK 21+** (на цьому комп'ютері: `C:\Program Files\Java\jdk-25`) і **Maven** (вбудований в IntelliJ:
    `D:\IntelliJ IDEA 2025.2.3\plugins\maven-plugin\lib\maven3\bin\mvn.cmd`).
-3. Гілка `api-gateway` (містить усі попередні етапи). Незакомічені зміни (кореневий `pom.xml`, `.idea`) при перемиканні зберігаються.
+3. Гілка `fraud-service` (містить усі попередні етапи). Незакомічені зміни (кореневий `pom.xml`, `.idea`) при перемиканні зберігаються.
 
 ```ps1
 cd "D:\IntelliJ IDEA 2025.2.3\projects\bank"
-git checkout api-gateway
-git log --oneline -1          # da1544a docs: API gateway report and run instructions (або новіший коміт)
+git checkout fraud-service
+git log --oneline -1          # docs: fraud service report, manual testing with real anti-fraud (або новіший коміт)
 ```
 
 4. **Зупинити старі compose-стеки окремих сервісів** — вони займають ті самі порти (5433, 5434, 6379, 9092, 8090, 27017).
@@ -42,6 +42,14 @@ cd "D:\IntelliJ IDEA 2025.2.3\projects\bank"
 $env:MONGO_PORT = "27018"
 ```
 
+6. **Короткі таймаути саги** — щоб у кроці 4.9 (антифрод недоступний) чекати ~20 с, а не ~4,5 хв (за замовчуванням крок саги
+   чекає 10 с і повторюється 5 разів з експоненційною паузою). На решту перевірок не впливає: учасники відповідають за мілісекунди.
+
+```powershell
+$env:SAGA_STEP_TIMEOUT = "3s"
+$env:SAGA_MAX_ATTEMPTS = "2"
+```
+
 ---
 
 ## s1. Запуск
@@ -51,12 +59,12 @@ $env:MONGO_PORT = "27018"
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Java\jdk-25"
 $MVN = "D:\IntelliJ IDEA 2025.2.3\plugins\maven-plugin\lib\maven3\bin\mvn.cmd"
-foreach ($m in "account-service", "transfer-service", "transaction-service", "api-gateway") {
+foreach ($m in "account-service", "transfer-service", "transaction-service", "fraud-service", "api-gateway") {
     Push-Location $m; & $MVN -q -DskipTests package; Pop-Location
 }
 Get-ChildItem */target/*.jar | Format-Table Name, Length -AutoSize
 ```
-Очікувано: 4 файли `account-service-0.1.0.jar`, `transfer-service-0.1.0.jar`, `transaction-service-0.1.0.jar`, `api-gateway-0.1.0.jar`.
+Очікувано: 5 файлів `account-service-0.1.0.jar`, `transfer-service-0.1.0.jar`, `transaction-service-0.1.0.jar`, `fraud-service-0.1.0.jar`, `api-gateway-0.1.0.jar`.
 
 **1.2. Старт усього стеку:**
 
@@ -64,7 +72,8 @@ Get-ChildItem */target/*.jar | Format-Table Name, Length -AutoSize
 docker compose --profile apps up -d --build
 docker compose --profile apps ps --format "table {{.Service}}\t{{.Status}}\t{{.Ports}}"
 ```
-Очікувано: 10 контейнерів `Up`; у `account-service`, `transfer-service`, `transaction-service` у колонці портів лише `8080/tcp`
+Очікувано: 12 контейнерів `Up` (з них `fraud-db` і `fraud-service` — антифрод); у `account-service`, `transfer-service`,
+`transaction-service`, `fraud-service` у колонці портів лише `8080/tcp`
 (не опубліковані), у `api-gateway` — `0.0.0.0:8088->8088/tcp`, у `keycloak` — `0.0.0.0:8180->8080/tcp`.
 
 **1.3. Дочекатися готовності** (сервіси стартують ~30–60 с після контейнерів):
@@ -80,7 +89,7 @@ $h | Format-List
 Очікувано: `status : UP` (у контрольному прогоні — приблизно через 40 с після `up`).
 
 **1.4. Swagger UI** (необов'язково): відкрити у браузері http://localhost:8088/swagger-ui.html — угорі список
-`accounts v1 / accounts v2 / transfers / history`. Кнопка **Authorize → keycloak** → логін `client1` / `client1`
+`accounts v1 / accounts v2 / transfers / history / fraud`. Кнопка **Authorize → keycloak** → логін `client1` / `client1`
 дає змогу викликати API прямо зі сторінки (запити йдуть через gateway).
 Адмінка Keycloak: http://localhost:8180 (`admin` / `admin`, realm **bank**).
 
@@ -183,18 +192,20 @@ roles              : CLIENT
 $U1 = "11111111-1111-1111-1111-111111111111"; $U2 = "22222222-2222-2222-2222-222222222222"
 $r = Api POST "/api/v1/accounts" $T1 @{ ownerId = $U1; currency = "UAH"; name = "Alice main" }; $r.Status; $ACC1 = $r.Body.id
 $r = Api POST "/api/v1/accounts" $T2 @{ ownerId = $U2; currency = "UAH"; name = "Bob main" };   $r.Status; $ACC2 = $r.Body.id
-"ACC1=$ACC1  ACC2=$ACC2"
+$r = Api POST "/api/v1/accounts" $T1 @{ ownerId = $U1; currency = "UAH"; name = "Alice savings" }; $r.Status; $ACC3 = $r.Body.id
+"ACC1=$ACC1  ACC2=$ACC2  ACC3=$ACC3"
 ```
-Очікувано: `201`, `201`, два UUID. Приклад: `ACC1=8c74bd42-0c6b-4e69-b2a5-20fb771232a2  ACC2=52ba833e-5c84-4e8c-b239-4e3c8a2e880c`.
+Очікувано: `201` ×3, три UUID. `ACC3` — накопичувальний рахунок client1 з великим балансом для перевірок антифроду (4.4–4.9).
+Приклад: `ACC1=8c799240-72f4-437f-999a-8530777356ca  ACC2=98beaa76-027f-443c-b0ed-30e79fb4e2f1  ACC3=8cf97c1e-684a-47ce-b980-45a25f2422ef`.
 
 **3.2. Початковий баланс.** API поповнення немає (баланс змінює лише сага), тож для перевірки задаємо його в БД
 і прибираємо рахунки з кешу Redis (інакше 5 хв показуватиметься закешований нуль):
 
 ```powershell
-Sql "account-db" "UPDATE accounts SET balance = CASE WHEN id = '$ACC1' THEN 1000 ELSE 50 END WHERE id IN ('$ACC1', '$ACC2')"
-docker compose exec -T redis redis-cli DEL "account-service:v2:accounts::$ACC1" "account-service:v2:accounts::$ACC2"
+Sql "account-db" "UPDATE accounts SET balance = CASE id WHEN '$ACC1' THEN 1000 WHEN '$ACC3' THEN 200000 ELSE 50 END WHERE id IN ('$ACC1', '$ACC2', '$ACC3')"
+docker compose exec -T redis redis-cli DEL "account-service:v2:accounts::$ACC1" "account-service:v2:accounts::$ACC2" "account-service:v2:accounts::$ACC3"
 ```
-Очікувано: `UPDATE 2` і число видалених ключів (`2`, або `0`, якщо рахунки ще не читалися).
+Очікувано: `UPDATE 3` і число видалених ключів (`3`, або `0`, якщо рахунки ще не читалися).
 
 **3.3. Перегляд:**
 
@@ -205,8 +216,8 @@ Balance $T2 $ACC2 | Format-Table -AutoSize
 (Api GET "/api/v1/accounts" $TOP).Body.totalElements                            # оператор бачить усі
 (Api GET "/api/v2/accounts/$ACC1" $T1).Body.balance | Format-List                # v2: { amount, currency }
 ```
-Очікувано: `Alice main 1000.0000 / reserved 0.0000 / ACTIVE`, `Bob main 50.0000`; список client1 — лише `Alice main`;
-оператор бачить `2` рахунки; v2 повертає `amount : 1000.0000, currency : UAH`. Приклад:
+Очікувано: `Alice main 1000.0000 / reserved 0.0000 / ACTIVE`, `Bob main 50.0000`; список client1 — лише його `Alice main` і
+`Alice savings` (200000.0000); оператор бачить `3` рахунки; v2 повертає `amount : 1000.0000, currency : UAH`. Приклад:
 ```text
 name         balance reserved availableBalance status
 ----         ------- -------- ---------------- ------
@@ -217,7 +228,7 @@ Alice main 1000.0000   0.0000        1000.0000 ACTIVE
 
 ## s4. Перекази
 
-**4.1. Успішний переказ 300.00** (сага: антифрод-заглушка → резерв → зарахування → списання):
+**4.1. Успішний переказ 300.00** (сага: антифрод → резерв → зарахування → списання):
 
 ```powershell
 $r = New-Transfer $T1 $ACC1 $ACC2 300.00; $r.Status; $TR1 = $r.Body.id
@@ -226,7 +237,7 @@ Wait-Transfer $TR1 $T1 | Format-Table -AutoSize
 Balance $T1 $ACC1 | Format-Table -AutoSize
 Balance $T2 $ACC2 | Format-Table -AutoSize
 ```
-Очікувано: `202`; статус `COMPLETED` (за 1–2 с); історія `FRAUD_CHECK → RESERVING → CREDITING → COMPLETING → COMPLETED`;
+Очікувано: `202`; статус `COMPLETED` (за 1–2 с; антифрод схвалив: score 0); історія `FRAUD_CHECK → RESERVING → CREDITING → COMPLETING → COMPLETED`;
 баланси `700.0000` і `350.0000`, `reserved = 0.0000`. Приклад:
 ```text
 id                                   status    reason
@@ -261,20 +272,111 @@ Balance $T1 $ACC1 | Format-Table -AutoSize
 Очікувано: `BLOCKED`; статус `FAILED`, reason `BENEFICIARY_NOT_ACTIVE`; історія `… RESERVING → CREDITING → COMPENSATING → FAILED`;
 баланс client1 `700.0000`, `reserved = 0.0000` (резерв знято); у кінці `ACTIVE`.
 
-**4.4. Ручна перевірка (MANUAL_REVIEW).** Заглушка антифроду (`FraudServiceSimulator`) вирішує за копійками суми:
-`.15` → `FraudReview` (на ручну перевірку), `.16` → `FraudRejected`, решта → схвалено. Отже сума `10.15`:
+**4.4. Велика сума → ручна перевірка (MANUAL_REVIEW).** Антифрод (fraud-service) рахує score — суму ваг правил, що спрацювали:
+score ≥ 50 → `FraudReview` (ручна перевірка), ≥ 100 → `FraudRejected`. Правила й пороги (UAH): велика сума від 50 000 — 60;
+дуже велика від 500 000 — 100; понад 10 переказів або понад 100 000 за 10 хв від одного клієнта — по 50; новий отримувач від 10 000 — 30;
+рахунок у чорному списку — 100; 00:00–06:00 (Київ) від 20 000 — 20 (повний опис — `FRAUD-SERVICE-REPORT.md`).
+Переказ 60 000 з `Alice savings` до Bob (Bob уже відомий отримувач client1 після 4.1):
 
 ```powershell
-$r = New-Transfer $T1 $ACC1 $ACC2 10.15; $TR4 = $r.Body.id
+$r = New-Transfer $T1 $ACC3 $ACC2 60000.00; $TR4 = $r.Body.id
 Wait-Transfer $TR4 $T1 | Format-Table -AutoSize
 (Api POST "/api/v1/transfers/$TR4/review" $T1  @{ decision = "APPROVE" }).Status                       # клієнт не може
 (Api POST "/api/v1/transfers/$TR4/review" $TOP @{ decision = "APPROVE"; comment = "checked" }).Status  # оператор
 Wait-Transfer $TR4 $T1 | Format-Table -AutoSize
-Balance $T1 $ACC1 | Format-Table -AutoSize
+Balance $T1 $ACC3 | Format-Table -AutoSize
 ```
-Очікувано: `MANUAL_REVIEW` (reason `FRAUD_REVIEW`); review від client1 → `403`; від operator → `200`;
-далі `COMPLETED`; баланс `689.8500`.
-(Сума `xx.16` дасть `REJECTED` з reason `SIMULATED_FRAUD`; `decision = "REJECT"` на ручній перевірці — `REJECTED`.)
+Очікувано: `MANUAL_REVIEW`, reason `FRAUD_REVIEW:LARGE_AMOUNT;score=60` (уночі ще `NIGHT_TIME`, score 80); review від client1 → `403`;
+від operator → `200`; далі `COMPLETED`; баланс `Alice savings` `140000.0000`. Приклад:
+```text
+id                                   status        reason
+04496925-8530-4d0e-b559-29788578ed85 MANUAL_REVIEW FRAUD_REVIEW:LARGE_AMOUNT;score=60
+403
+200
+04496925-8530-4d0e-b559-29788578ed85 COMPLETED
+```
+
+**4.5. Дуже велика сума → відмова:**
+
+```powershell
+$r = New-Transfer $T1 $ACC3 $ACC2 600000.00
+Wait-Transfer $r.Body.id $T1 | Format-Table -AutoSize
+```
+Очікувано: `REJECTED`, reason `FRAUD_REJECT:VERY_LARGE_AMOUNT,HIGH_VOLUME;score=150` (`HIGH_VOLUME` — разом із 60 000 з 4.4 за 10 хв
+понад 100 000; якщо з 4.4 минуло більше 10 хв, лише `VERY_LARGE_AMOUNT;score=100`). Гроші не рухались, тож у ліміт обсягу
+наступних переказів відхилена спроба не входить.
+
+**4.6. Новий отримувач:** client2 вперше переказує 15 000 на `Alice savings`:
+
+```powershell
+$r = New-Transfer $T2 $ACC2 $ACC3 15000.00; $TR6 = $r.Body.id
+Wait-Transfer $TR6 $T2 | Format-Table -AutoSize
+$c = (Api GET "/api/v1/fraud/checks/$TR6" $TOP).Body
+"$($c.decision) score=$($c.score) rules=$(($c.rules | ForEach-Object { "$($_.code):$($_.weight)" }) -join ',')"
+```
+Очікувано: `COMPLETED`; `APPROVE score=30 rules=NEW_RECIPIENT:30` — слабкий сигнал сам переказ не зупиняє
+(разом із нічним часом або великою сумою — зупинив би).
+
+**4.7. Чорний список** (керує лише ADMIN; переглядати може й OPERATOR):
+
+```powershell
+(Api POST "/api/v1/fraud/blocklist" $TOP @{ accountId = $ACC2; reason = "test" }).Status                  # оператор не може
+(Api POST "/api/v1/fraud/blocklist" $TAD @{ accountId = $ACC2; reason = "suspected money mule" }).Status
+(Api POST "/api/v1/fraud/blocklist" $TAD @{ accountId = $ACC2; reason = "again" }).Status                  # уже в списку
+(Api GET "/api/v1/fraud/blocklist" $TOP).Body | Format-Table accountId, reason, addedBy -AutoSize
+$r = New-Transfer $T1 $ACC1 $ACC2 10.00
+Wait-Transfer $r.Body.id $T1 | Format-Table -AutoSize
+(Api DELETE "/api/v1/fraud/blocklist/$ACC2" $TAD).Status
+```
+Очікувано: `403`, `201`, `409`; у списку рахунок Bob з причиною `suspected money mule`; переказ — `REJECTED`,
+reason `FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100`; видалення — `204`. Хто й коли змінював список — у журналі аудиту:
+`docker compose logs fraud-service | Select-String "fraud.audit"`.
+
+**4.8. Перевірки антифроду для оператора:**
+
+```powershell
+(Api GET "/api/v1/fraud/checks/$TR4" $TOP).Body | Format-List transferId, decision, score, reason, @{ n = "rules"; e = { ($_.rules | ForEach-Object { "$($_.code):$($_.weight)" }) -join "," } }
+$p = (Api GET "/api/v1/fraud/checks?decision=REJECT&sort=score,desc&size=10" $TOP).Body
+"total=$($p.totalElements)"; $p.content | Format-Table transferId, score, reason -AutoSize
+(Api GET "/api/v1/fraud/checks?accountId=$ACC3" $TOP).Body.totalElements
+(Api GET "/api/v1/fraud/checks" $T1).Status          # клієнт
+(Api GET "/api/v1/fraud/checks").Status              # без токена
+(Api GET "/api/v1/fraud/checks?sort=password" $TOP).Status
+```
+Очікувано: для `TR4` — `REVIEW`, `60`, `FRAUD_REVIEW:LARGE_AMOUNT;score=60`, `LARGE_AMOUNT:60`; відмов `2` (4.5 зі score 150 вище,
+4.7 зі score 100); перевірок за участі `Alice savings` — `3` (4.4, 4.5, 4.6); клієнт → `403`; без токена → `401`;
+невідоме поле сортування → `400`.
+
+**4.9. Антифрод недоступний → ручна перевірка за таймаутом; після підйому дублікати відкидаються:**
+
+```powershell
+docker compose stop fraud-service
+$sw = [Diagnostics.Stopwatch]::StartNew()
+$r = New-Transfer $T1 $ACC1 $ACC2 5.00; $TR9 = $r.Body.id
+for ($i = 0; $i -lt 90; $i++) { $t = (Api GET "/api/v1/transfers/$TR9" $T1).Body; if ($t.status -ne "FRAUD_CHECK") { break }; Start-Sleep 1 }
+"$($t.status) $($t.reason) за $([int]$sw.Elapsed.TotalSeconds) с"
+docker compose start fraud-service
+Start-Sleep 40
+Sql "fraud-db" "SELECT decision, score FROM fraud_checks WHERE transfer_id = '$TR9'"
+docker compose logs --no-color fraud-service | Select-String "Duplicate command.*$TR9" | Measure-Object | Select-Object -ExpandProperty Count
+docker compose logs --no-color transfer-service | Select-String "$TR9.*ignored" | ForEach-Object { ($_.Line -split " : ")[-1] }
+Wait-Transfer $TR9 $T1 | Format-Table -AutoSize
+(Api POST "/api/v1/transfers/$TR9/review" $TOP @{ decision = "REJECT"; comment = "fraud check was unavailable" }).Status
+Wait-Transfer $TR9 $T1 | Format-Table -AutoSize
+```
+Очікувано: `MANUAL_REVIEW FRAUD_UNAVAILABLE за ~22 с` (2 спроби по 3 с з паузою — змінні з s0.6); після старту fraud-service обробляє
+команди, що чекали в Kafka: одна перевірка (`APPROVE|0`), повтор оркестратора має той самий `commandId` → `2` рядки «Duplicate command …
+skipped»; запізніле рішення transfer-service ігнорує: `Message FRAUD_APPROVED ignored for transfer …: not expected in status MANUAL_REVIEW`;
+переказ лишається `MANUAL_REVIEW` (гроші не рухались), рішення за оператором: `REJECT` → `200`, статус `REJECTED` з коментарем
+оператора як reason. Приклад:
+```text
+MANUAL_REVIEW FRAUD_UNAVAILABLE за 22 с
+APPROVE|0
+2
+dfe2b081-120d-44d7-a690-cdedc4892cd2 MANUAL_REVIEW FRAUD_UNAVAILABLE
+200
+dfe2b081-120d-44d7-a690-cdedc4892cd2 REJECTED      fraud check was unavailable
+```
 
 ---
 
@@ -291,11 +393,11 @@ Start-Sleep 2
 $id = (Api GET "/api/v1/accounts/$ACC1/transactions" $T1).Body.content[0].id
 (Api GET "/api/v1/transactions/$id" $T1).Body | Format-List id, direction, ownerId
 ```
-Очікувано: у client1 два записи `DEBIT` (`10.15` і `300.0`, контрагент `Bob main`, категорія `TRANSFER`); у client2 — два `CREDIT`;
-запис за id містить `ownerId = 1111…` (власник рахунку, за ним перевіряється доступ). Приклад:
+Очікувано: у `Alice main` один запис `DEBIT` `300.0` (контрагент `Bob main`, категорія `TRANSFER`; 4.2, 4.3, 4.7, 4.9 гроші не рухали);
+у Bob — `CREDIT 300`, `CREDIT 60000` (з `Alice savings`) і `DEBIT 15000` (на `Alice savings`); запис за id містить `ownerId = 1111…`
+(власник рахунку, за ним перевіряється доступ). Приклад:
 ```text
 direction   amount counterparty category bookedAt
-DEBIT      10.1500 Bob main     TRANSFER 2026-10-24T15:35:18.521Z
 DEBIT     300.0000 Bob main     TRANSFER 2026-10-24T15:35:10.938Z
 ```
 
@@ -310,15 +412,15 @@ $Q = "currency=UAH&from=$FROM&to=$TO"
 (Api GET "/api/v1/accounts/$ACC1/statistics/top-counterparties?$Q" $T1).Body | Format-Table -AutoSize
 (Api GET "/api/v1/accounts/$ACC1/statistics/summary?$Q" $T1).Body | Format-Table totalDebit, totalCredit, count -AutoSize
 ```
-Очікувано: `daily` — один день з `debit = 310.15`, `credit = 0.0`, `count = 2`; `by-category` — `TRANSFER 310.15 (2)`;
-`top-counterparties` — IBAN і `Bob main`, `310.15`, `2`; `summary` — `totalDebit 310.15`, `totalCredit 0.0`, `count 2`. Приклад:
+Очікувано: `daily` — один день з `debit = 300.0`, `credit = 0.0`, `count = 1`; `by-category` — `TRANSFER 300.0 (1)`;
+`top-counterparties` — IBAN і `Bob main`, `300.0`, `1`; `summary` — `totalDebit 300.0`, `totalCredit 0.0`, `count 1`. Приклад:
 ```text
 date          debit credit count
-2026-10-24 310.1500 0.0000     2
+2026-10-24 300.0000 0.0000     1
 category    total count
-TRANSFER 310.1500     2
+TRANSFER 300.0000     1
 iban                          name        total count
-UA269814039889814317119083411 Bob main 310.1500     2
+UA269814039889814317119083411 Bob main 300.0000     1
 ```
 
 ---
@@ -452,6 +554,26 @@ Start-Sleep 5
 Очікувано: спершу 5–7 разів `202` (запас 5 + поповнення 2/с за час циклу), далі `429` (у прогонах: `202 ×5, 429 ×4` і `202 ×7, 429 ×2`); заголовки `0`, `5`, `2`;
 client2 → `202`; GET → `200`.
 
+Ліміт gateway і антифрод доповнюють одне одного: gateway обмежує темп запитів (технічний захист), антифрод — кількість переказів
+клієнта за 10 хв (бізнес-правило `HIGH_FREQUENCY`). Якщо з s4 минуло менше 10 хв, частина щойно прийнятих переказів стала 11-ю і далі —
+вони в `MANUAL_REVIEW`. Перевірка:
+
+```powershell
+Start-Sleep 3
+(Api GET "/api/v1/transfers?status=MANUAL_REVIEW" $T1).Body.content | Format-Table id, @{ n = "amount"; e = { $_.amount.value } }, reason -AutoSize
+(Api GET "/api/v1/fraud/checks?decision=REVIEW&initiatorId=$U1" $TOP).Body.content | Format-Table transferId, score, reason -AutoSize
+```
+Очікувано: або порожньо (минуло понад 10 хв), або перекази з reason `FRAUD_REVIEW:HIGH_FREQUENCY;score=50`; у списку перевірок
+оператора поруч і `LARGE_AMOUNT` з 4.4. Перекази в `MANUAL_REVIEW` гроші не рухали. Приклад (контрольний прогін скриптом, без пауз
+між кроками, тож 8.2 потрапив у те саме 10-хвилинне вікно, що й s4–s7):
+```text
+id                                   amount reason
+2291b319-2757-4c1d-8a4f-86e352f5ef48 1.0000 FRAUD_REVIEW:HIGH_FREQUENCY;score=50
+a7c43d5c-d699-4a92-8aa0-e56b1bb6ed42 1.0000 FRAUD_REVIEW:HIGH_FREQUENCY;score=50
+5804ade4-91bb-41eb-a891-83b2f047986c 1.0000 FRAUD_REVIEW:HIGH_FREQUENCY;score=50
+```
+Так само в `MANUAL_REVIEW` може піти й переказ із 8.5 (на сам крок це не впливає).
+
 **8.3. Circuit breaker** — зупиняємо transaction-service:
 
 ```powershell
@@ -466,7 +588,7 @@ foreach ($i in 1..13) {
 ```
 Очікувано (≈40 с): перші 7–9 запитів — `504` за ~5000 мс («did not respond in time») або `503` за ~4000 мс («is unavailable»);
 далі breaker відкривається і відповіді — `503` за 3–5 мс («circuit breaker is open», заголовок `Retry-After: 15`);
-стан `account-service=CLOSED  transaction-service=OPEN  transfer-service=CLOSED`; для client1 актуатор `403`; рахунки `200`.
+стан `account-service=CLOSED  fraud-service=CLOSED  transaction-service=OPEN  transfer-service=CLOSED`; для client1 актуатор `403`; рахунки `200`.
 
 ```powershell
 docker compose start transaction-service
@@ -517,36 +639,56 @@ docker compose logs --no-color api-gateway transfer-service | Select-String "man
 
 ```powershell
 Start-Sleep 5
-Sql "account-db" "SELECT sum(balance) FROM accounts WHERE id IN ('$ACC1', '$ACC2')"
+Sql "account-db" "SELECT sum(balance) FROM accounts WHERE id IN ('$ACC1', '$ACC2', '$ACC3')"
 Sql "account-db" "SELECT direction, count(*), sum(amount) FROM ledger_entries GROUP BY direction ORDER BY 1"
 Sql "account-db" "SELECT status, count(*) FROM fund_reservations GROUP BY status ORDER BY 1"
 Sql "account-db" "SELECT count(*) FROM outbox_events WHERE published_at IS NULL"
 Sql "transfer-db" "SELECT count(*) FROM outbox_events WHERE published_at IS NULL"
 Sql "transfer-db" "SELECT status, coalesce(reason, '-'), count(*) FROM transfers GROUP BY 1, 2 ORDER BY 1, 2"
+Sql "fraud-db" "SELECT count(*) FROM outbox_events WHERE published_at IS NULL"
+Sql "fraud-db" "SELECT decision, count(*) FROM fraud_checks GROUP BY 1 ORDER BY 1"
 ```
-Очікувано: сума балансів `1050.0000` (як на початку: 1000 + 50); кількість і сума `DEBIT` дорівнюють `CREDIT`
-(приклад: `CREDIT|14|322.1500`, `DEBIT|14|322.1500`);
-резерви лише `CONFIRMED` і `RELEASED` (жодного `RESERVED`); неопублікованих outbox-повідомлень `0` в обох БД;
-статуси переказів — `COMPLETED`, `REJECTED` (INSUFFICIENT_FUNDS, NOT_ACCOUNT_OWNER), `FAILED` (BENEFICIARY_NOT_ACTIVE).
+Очікувано: сума балансів `201050.0000` (як на початку: 1000 + 50 + 200000); кількість і сума `DEBIT` дорівнюють `CREDIT`
+(приклад: `CREDIT|9|75306.0000`, `DEBIT|9|75306.0000`);
+резерви лише `CONFIRMED` і `RELEASED` (жодного `RESERVED`); неопублікованих outbox-повідомлень `0` у трьох БД;
+статуси переказів — `COMPLETED`, `REJECTED` (INSUFFICIENT_FUNDS, NOT_ACCOUNT_OWNER, `FRAUD_REJECT:…`, коментар оператора з 4.9),
+`FAILED` (BENEFICIARY_NOT_ACTIVE), можливо `MANUAL_REVIEW` (`FRAUD_REVIEW:HIGH_FREQUENCY…` з 8.2); рішення антифроду —
+переважно `APPROVE`, `REJECT` 2 (4.5, 4.7), `REVIEW` 1 (4.4) плюс перекази з 8.2/8.5, якщо спрацювала частота. Приклад:
+```text
+COMPLETED|-|9
+FAILED|BENEFICIARY_NOT_ACTIVE|1
+MANUAL_REVIEW|FRAUD_REVIEW:HIGH_FREQUENCY;score=50|4
+REJECTED|FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100|1
+REJECTED|FRAUD_REJECT:VERY_LARGE_AMOUNT,HIGH_VOLUME;score=150|1
+REJECTED|INSUFFICIENT_FUNDS|1
+REJECTED|NOT_ACCOUNT_OWNER|1
+REJECTED|fraud check was unavailable|1
+0
+APPROVE|12
+REJECT|2
+REVIEW|5
+```
 
 **9.2. Логи без помилок:**
 
 ```powershell
-foreach ($s in "api-gateway", "account-service", "transfer-service", "transaction-service") {
+foreach ($s in "api-gateway", "account-service", "transfer-service", "transaction-service", "fraud-service") {
     "{0,-20} ERROR: {1}" -f $s, @(docker compose logs --no-color $s | Select-String " ERROR " -CaseSensitive).Count
 }
+docker compose logs --no-color transfer-service | Select-String " ERROR " -CaseSensitive | ForEach-Object { ($_.Line -split " : ")[-1] }
 ```
-Очікувано: `0` для всіх (`-CaseSensitive` обов'язковий: без нього рахуються INFO-рядки Kafka зі словом «error»).
+Очікувано: `0` для всіх, крім transfer-service — там `1`: `Transfer … stuck in FRAUD_CHECK after 2 attempts` з кроку 4.9 (так оркестратор
+позначає ескалацію на ручну перевірку, це очікувано). `-CaseSensitive` обов'язковий: без нього рахуються INFO-рядки Kafka зі словом «error».
 Попередження (`WARN`) про недоступний Redis/сервіс після кроків 7.3 і 8.3 — нормальні.
 
 **9.3. Автотести** (за бажання; потребують Docker, ~5 хв):
 
 ```ps1
-foreach ($m in "api-gateway", "account-service", "transfer-service", "transaction-service") {
+foreach ($m in "api-gateway", "account-service", "transfer-service", "transaction-service", "fraud-service") {
     Push-Location $m; & $MVN test; Pop-Location
 }
 ```
-Очікувано: `BUILD SUCCESS` у всіх: 18 + 50 + 63 + 40 = 171 тест.
+Очікувано: `BUILD SUCCESS` у всіх: 18 + 50 + 63 + 40 + 34 = 205 тестів.
 
 **9.4. Зупинка й прибирання:**
 
@@ -556,7 +698,7 @@ docker compose --profile apps down -v --rmi local
 Зупиняє все, видаляє томи (дані БД) і зібрані образи застосунків. Образи з попередніх автоматичних перевірок (якщо лишились):
 
 ```ps1
-docker images --format "{{.Repository}}" | Select-String "^bank-gw-e2e-" | ForEach-Object { docker image rm $_.ToString() }
+docker images --format "{{.Repository}}" | Select-String "^bank-(gw|fraud)-e2e-" | ForEach-Object { docker image rm $_.ToString() }
 ```
 
 Повернути старі стеки сервісів (за потреби): `docker compose -f account-service/docker-compose.yml start` (і так само для двох інших).
