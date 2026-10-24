@@ -249,6 +249,17 @@ class GatewayRoutingSecurityTest {
     // ---------- rate limiting ----------
 
     @Test
+    void sagaVersionEndpoints_v2AndV3_reachTransferServiceWithTheSamePath() {
+        for (String path : new String[]{"/api/v2/transfers", "/api/v3/transfers"}) {
+            TRANSFER.reset();
+            client.post().uri(path).header(HttpHeaders.AUTHORIZATION, bearer(UUID.randomUUID().toString(), "CLIENT"))
+                    .contentType(MediaType.APPLICATION_JSON).bodyValue("{}").exchange()
+                    .expectStatus().isOk();
+            expectRoutedTo(TRANSFER, "POST", path);
+        }
+    }
+
+    @Test
     void transferCreation_isRateLimitedPerUser_withSeparateBucketFromReads() {
         double limitedBefore = meters.counter("bank.gateway.rate.limited", "route", "transfer-create").count();
         String user = bearer(UUID.randomUUID().toString(), "CLIENT");

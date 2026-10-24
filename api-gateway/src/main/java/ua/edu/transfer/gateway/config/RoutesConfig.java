@@ -23,7 +23,8 @@ import java.util.concurrent.TimeoutException;
  * account-service зберігається, а клієнт змінює лише хост.
  * <pre>
  *   /api/v1/transactions/**, /api/v1/accounts/{id}/transactions, /api/v1/accounts/{id}/statistics/** -> transaction-service
- *   POST /api/v1/transfers                                          -> transfer-service (суворіший ліміт)
+ *   POST /api/v1|v2|v3/transfers                                    -> transfer-service (суворіший ліміт; v1 оркестрація,
+ *                                                                      v2 хореографія, v3 ризик-адаптивна сага)
  *   /api/v1/transfers/**                                            -> transfer-service
  *   /api/v1/accounts/**, /api/v2/accounts/**                         -> account-service
  *   /api/v1/fraud/**                                                -> fraud-service (перевірки, чорний список)
@@ -61,11 +62,11 @@ public class RoutesConfig {
                         .filters(f -> api(f, TRANSACTION, apiRateLimiter, apiKeyResolver))
                         .uri(transaction))
                 .route("transfer-create", r -> r.order(2)
-                        .method(HttpMethod.POST).and().path("/api/v1/transfers")
+                        .method(HttpMethod.POST).and().path("/api/v1/transfers", "/api/v2/transfers", "/api/v3/transfers")
                         .filters(f -> api(f, TRANSFER, transferCreateRateLimiter, transferCreateKeyResolver))
                         .uri(transfer))
                 .route("transfers", r -> r.order(3)
-                        .path("/api/v1/transfers", "/api/v1/transfers/**")
+                        .path("/api/v1/transfers", "/api/v1/transfers/**", "/api/v2/transfers", "/api/v3/transfers")
                         .filters(f -> api(f, TRANSFER, apiRateLimiter, apiKeyResolver))
                         .uri(transfer))
                 .route("accounts", r -> r.order(4)
