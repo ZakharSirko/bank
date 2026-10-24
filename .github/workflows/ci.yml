@@ -1,0 +1,101 @@
+# CI: збирає й тестує кожен модуль окремо (матриця), потім системні тести відмовостійкості.
+# Кореневого агрегатора немає свідомо: модулі - незалежні Maven-проєкти (свій pom і parent spring-boot-starter-parent),
+# а матриця дає паралельні job-и і окремий звіт на кожен модуль.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  module:
+    name: ${{ matrix.module }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [api-gateway, account-service, transfer-service, transaction-service, fraud-service]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: ${{ matrix.module }}/pom.xml
+      # Testcontainers (Postgres, Kafka, Mongo, Redis) працює з Docker, що вже є на ubuntu-latest
+      - name: Build and test
+        working-directory: ${{ matrix.module }}
+        run: mvn -B -ntp verify
+      - name: Test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-${{ matrix.module }}
+          path: ${{ matrix.module }}/target/surefire-reports/
+          if-no-files-found: ignore
+      - name: Jar
+        if: matrix.module == 'account-service' || matrix.module == 'transfer-service' || matrix.module == 'fraud-service'
+        uses: actions/upload-artifact@v4
+        with:
+          name: jar-${{ matrix.module }}
+          path: ${{ matrix.module }}/target/${{ matrix.module }}-0.1.0.jar
+          retention-days: 1
+
+  system-tests:
+    name: system-tests (resilience)
+    needs: module
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: system-tests/pom.xml
+      # jar-и сервісів, уже перевірені в job-і module: системні тести збирають з них образи
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: jar-*
+          path: jars
+      - name: Place jars
+        run: |
+          for m in account-service transfer-service fraud-service; do
+            mkdir -p "$m/target" && cp "jars/jar-$m/$m-0.1.0.jar" "$m/target/"
+          done
+      - name: Resilience tests (Toxiproxy)
+        working-directory: system-tests
+        run: mvn -B -ntp test
+      - name: Test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-system-tests
+          path: system-tests/target/surefire-reports/
+          if-no-files-found: ignore
+
+  config:
+    name: compose and dashboards
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker compose config
+        run: docker compose --profile apps --profile observability --profile tools config --quiet
+      - name: JSON files are valid
+        run: |
+          for f in observability/grafana/dashboards/*.json contracts/kafka/*.json infra/keycloak/*.json; do
+            python3 -m json.tool "$f" > /dev/null || { echo "invalid JSON: $f"; exit 1; }
+          done
