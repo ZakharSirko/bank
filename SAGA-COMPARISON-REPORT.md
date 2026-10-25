@@ -534,6 +534,8 @@ GW=http://localhost:8088 PROJECT=bank python saga-comparison/spans.py   # result
 cd system-tests && mvn test                     # збої для v1, v2, v3 (~20 хв) -> target/resilience-results.csv
 ```
 
+Драйвер дописує в `results/*.csv`, тож новий прогін варто робити в чисту теку (перейменувати наявну `results`); перерваний
+прогін продовжується з першої сесії без маркера в `results/done/` (маркери в репозиторій не входять).
 Короткий пілот для перевірки конвеєра: `PILOT=1 python saga-comparison/run_experiments.py 1` (тека `results-pilot`).
 Ручна перевірка трьох версій — `MANUAL-TESTING.md`, розділ s10.
 
