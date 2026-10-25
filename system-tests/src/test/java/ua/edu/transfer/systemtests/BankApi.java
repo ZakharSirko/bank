@@ -26,9 +26,11 @@ final class BankApi {
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final ObjectMapper mapper = new ObjectMapper();
     final String operator;
+    private final String version;
 
-    BankApi(BankStack stack) {
+    BankApi(BankStack stack, String version) {
         this.stack = stack;
+        this.version = version;
         this.operator = stack.tokens.token(UUID.fromString("33333333-3333-3333-3333-333333333333"), "OPERATOR");
     }
 
@@ -49,7 +51,7 @@ final class BankApi {
     }
 
     UUID transfer(UUID initiator, UUID source, UUID destination, String amount) throws Exception {
-        JsonNode body = call("POST", stack.url(stack.transfer) + "/api/v1/transfers", client(initiator),
+        JsonNode body = call("POST", stack.url(stack.transfer) + "/api/" + version + "/transfers", client(initiator),
                 Map.of("sourceAccountId", source.toString(), "destinationAccountId", destination.toString(),
                         "amount", Map.of("value", new BigDecimal(amount), "currency", "UAH")),
                 UUID.randomUUID().toString(), 202);

@@ -6,7 +6,6 @@ import eu.rekawek.toxiproxy.model.Toxic;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.Testcontainers;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.KafkaContainer;
 import org.testcontainers.containers.Network;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.containers.ToxiproxyContainer;
@@ -31,7 +30,7 @@ import java.util.Map;
  * Kafka, база account-service і Redis доступні сервісам лише через Toxiproxy, тож тест може додати затримку
  * або «обірвати кабель» посеред саги:
  * <pre>
- *   сервіси --toxiproxy:19093--> Kafka (advertised listener = toxiproxy:19093, тож увесь трафік іде через проксі)
+ *   сервіси --toxiproxy:19093--> Kafka (advertised listener PROXIED = toxiproxy:19093, тож увесь трафік іде через проксі)
  *   account-service --toxiproxy:15432--> Postgres (account_db);  transfer/fraud --> Postgres напряму
  *   account-service --toxiproxy:6380--> Redis (кеш)
  * </pre>
@@ -42,7 +41,7 @@ final class BankStack implements AutoCloseable {
     final Network network = Network.newNetwork();
     final Tokens tokens;
     final PostgreSQLContainer<?> postgres;
-    final KafkaContainer kafka;
+    final GenericContainer<?> kafka;
     final GenericContainer<?> redis;
     final ToxiproxyContainer toxiproxy;
     final GenericContainer<?> account;
@@ -58,8 +57,25 @@ final class BankStack implements AutoCloseable {
 
         postgres = new PostgreSQLContainer<>("postgres:16-alpine").withNetwork(network).withNetworkAliases("postgres")
                 .withCopyFileToContainer(MountableFile.forClasspathResource("init-dbs.sql"), "/docker-entrypoint-initdb.d/init-dbs.sql");
-        kafka = new KafkaContainer(DockerImageName.parse("confluentinc/cp-kafka:7.6.1")).withNetwork(network)
-                .withNetworkAliases("kafka").withListener(() -> "toxiproxy:19093");
+        // Kafka (KRaft) налаштована явно: слухач PROXIED рекламує toxiproxy:19093, тож після bootstrap клієнти теж ідуть
+        // через проксі. KafkaContainer.withListener() для цього не годиться: він додає хост слухача («toxiproxy») як
+        // мережевий псевдонім самій Kafka, і частина з'єднань ішла в обхід проксі (обрив Kafka їх не зупиняв).
+        kafka = new GenericContainer<>(DockerImageName.parse("apache/kafka:4.3.1")).withNetwork(network)
+                .withNetworkAliases("kafka")
+                .withEnv(Map.ofEntries(
+                        Map.entry("KAFKA_NODE_ID", "1"),
+                        Map.entry("KAFKA_PROCESS_ROLES", "broker,controller"),
+                        Map.entry("KAFKA_LISTENERS", "INTERNAL://:29092,PROXIED://:19093,CONTROLLER://:9093"),
+                        Map.entry("KAFKA_ADVERTISED_LISTENERS", "INTERNAL://kafka:29092,PROXIED://toxiproxy:19093"),
+                        Map.entry("KAFKA_LISTENER_SECURITY_PROTOCOL_MAP", "INTERNAL:PLAINTEXT,PROXIED:PLAINTEXT,CONTROLLER:PLAINTEXT"),
+                        Map.entry("KAFKA_INTER_BROKER_LISTENER_NAME", "INTERNAL"),
+                        Map.entry("KAFKA_CONTROLLER_LISTENER_NAMES", "CONTROLLER"),
+                        Map.entry("KAFKA_CONTROLLER_QUORUM_VOTERS", "1@kafka:9093"),
+                        Map.entry("KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR", "1"),
+                        Map.entry("KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR", "1"),
+                        Map.entry("KAFKA_TRANSACTION_STATE_LOG_MIN_ISR", "1"),
+                        Map.entry("KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS", "0")))
+                .waitingFor(Wait.forLogMessage(".*Kafka Server started.*", 1).withStartupTimeout(Duration.ofMinutes(2)));
         redis = new GenericContainer<>("redis:7-alpine").withNetwork(network).withNetworkAliases("redis").withExposedPorts(6379);
         toxiproxy = new ToxiproxyContainer(DockerImageName.parse("ghcr.io/shopify/toxiproxy:2.5.0"))
                 .withNetwork(network).withNetworkAliases("toxiproxy");

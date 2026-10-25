@@ -26,19 +26,28 @@ import static org.assertj.core.api.Assertions.assertThat;
  * не знищити гроші. Кожен сценарій має власних клієнтів і рахунки; система одна на весь клас (~2 хв на старт).
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
-class SagaResilienceTest {
+@org.junit.jupiter.api.TestInstance(org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS)
+abstract class SagaResilienceTest {
 
-    static BankStack stack;
-    static BankApi api;
+    /** Версія саги (ендпоінт /api/{version}/transfers) і стан «отримувачу зараховано, списання ще ні» для сценарію падіння. */
+    abstract String version();
+
+    /** v1, v2: COMPLETING (між зарахуванням і списанням); v3: SETTLING (атомарний розрахунок - проміжного стану немає). */
+    String midSettlementStatus() {
+        return "COMPLETING";
+    }
+
+    BankStack stack;
+    BankApi api;
 
     @BeforeAll
-    static void start() throws Exception {
+    void start() throws Exception {
         stack = new BankStack();
-        api = new BankApi(stack);
+        api = new BankApi(stack, version());
     }
 
     @AfterAll
-    static void stop() {
+    void stop() {
         if (stack != null) {
             stack.close();
         }
@@ -85,10 +94,14 @@ class SagaResilienceTest {
     }
 
     Map<UUID, String> settleAndCheck(String scenario, List<UUID> ids, Duration timeout) throws Exception {
+        long started = System.nanoTime();               // після зняття збою: скільки ще до завершення всіх переказів
         Map<UUID, String> statuses = api.awaitSettled(ids, timeout);
+        double settleSeconds = (System.nanoTime() - started) / 1e9;
         List<String> violations = MoneyInvariant.violations(stack, statuses);
-        System.out.printf("[%s] %d transfers: %s; invariant violations: %s%n", scenario, ids.size(),
-                MoneyInvariant.countByStatus(statuses.values()), violations);
+        System.out.printf("[%s %s] %d transfers: %s; settled in %.1f s; invariant violations: %s%n", version(), scenario,
+                ids.size(), MoneyInvariant.countByStatus(statuses.values()), settleSeconds, violations);
+        ResilienceResults.record(version(), scenario, ids.size(), MoneyInvariant.countByStatus(statuses.values()),
+                settleSeconds, violations.size());
         assertThat(violations).as(scenario + ": money invariant").isEmpty();
         assertThat(statuses.values()).as(scenario + ": every transfer settled").allMatch(BankApi.SETTLED::contains);
         return statuses;
@@ -119,11 +132,27 @@ class SagaResilienceTest {
     @Order(3)
     void kafkaOutage_midSaga_transfersCompleteAfterReconnect() throws Exception {
         Pair p = pair();
+        long t0 = System.nanoTime();
         List<UUID> ids = transfers(p, 12);
         Thread.sleep(300);                         // частина переказів уже посеред саги
-        stack.kafkaProxy.disable();                // «кабель до Kafka перерізано» для всіх сервісів
+        long t1 = System.nanoTime();
+        // «кабель до Kafka перерізано» для всіх сервісів: дані в наявних з'єднаннях не проходять (timeout-toxic з 0 -
+        // з'єднання висить без RST, як при мережевому розриві), нові з'єднання не приймаються (disable)
+        stack.kafkaProxy.toxics().timeout("kafka-blackhole-down", ToxicDirection.DOWNSTREAM, 0);
+        stack.kafkaProxy.toxics().timeout("kafka-blackhole-up", ToxicDirection.UPSTREAM, 0);
+        stack.kafkaProxy.disable();
         Thread.sleep(10_000);
-        stack.kafkaProxy.enable();
+        long settledDuringOutage = ids.stream().filter(id -> {
+            try {
+                return BankApi.SETTLED.contains(api.status(id));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }).count();
+        // контроль, що збій справжній: під час обриву жоден переказ не може дійти до кінця
+        System.out.printf("[%s kafka outage] outage started %.1f s after the first POST; settled before recovery: %d/%d%n",
+                version(), (t1 - t0) / 1e9, settledDuringOutage, ids.size());
+        stack.heal();
 
         Map<UUID, String> statuses = settleAndCheck("kafka outage 10s", ids, Duration.ofMinutes(4));
         assertThat(statuses.values()).containsOnly("COMPLETED");
@@ -164,7 +193,7 @@ class SagaResilienceTest {
             UUID id = api.transfer(p.alice(), p.aliceAccount(), p.bobAccount(), "77.00");
             for (int i = 0; i < 500; i++) {
                 String status = api.status(id);
-                if (status.equals("COMPLETING")) {    // отримувачу зараховано, списання з відправника ще ні
+                if (status.equals(midSettlementStatus())) { // посеред розрахунку
                     stack.crashAndRestartAccountService(Duration.ofSeconds(3));
                     crashed = id;
                     break;
@@ -177,7 +206,7 @@ class SagaResilienceTest {
         }
         assertThat(crashed).as("caught a transfer between credit and debit").isNotNull();
 
-        Map<UUID, String> statuses = settleAndCheck("account-service crash in COMPLETING", List.of(crashed), Duration.ofMinutes(4));
+        Map<UUID, String> statuses = settleAndCheck("account-service crash in " + midSettlementStatus(), List.of(crashed), Duration.ofMinutes(4));
         assertThat(statuses.get(crashed)).isEqualTo("COMPLETED");
     }
 }
