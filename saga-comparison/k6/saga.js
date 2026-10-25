@@ -1,7 +1,9 @@
 // Навантаження для порівняння версій саги (запускає saga-comparison/run_experiments.py у мережі compose).
-// Змінні: VERSION (v1|v2|v3), RATE (переказів/с), DURATION, NAME, FUNDS_FAIL (частка переказів з порожнього рахунку).
+// Змінні: VERSION (v1|v2|v3), RATE (переказів/с), DURATION, NAME, FUNDS_FAIL (частка переказів з порожнього рахунку),
+// MODE (uniform|mixed), NEW_SHARE, NEW_AMOUNT (лише mixed).
 // Рахунки (створені драйвером) - /data/accounts.json: { sources: [...], empty: "...", destinations: [...] }.
 // Частку відмов антифроду задає драйвер через чорний список отримувачів (призначення обирається рівномірно).
+import exec from 'k6/execution';
 import http from 'k6/http';
 import { Counter, Rate, Trend } from 'k6/metrics';
 
@@ -12,6 +14,11 @@ const RATE = Number(__ENV.RATE || 10);
 const DURATION = __ENV.DURATION || '60s';
 const NAME = __ENV.NAME || 'run';
 const FUNDS_FAIL = Number(__ENV.FUNDS_FAIL || 0);
+// MODE=mixed: у кожному десятку ітерацій NEW_SHARE·10 «великих» переказів (NEW_AMOUNT) - кожен новому отримувачу з fresh
+// (рахунок, що ще не отримував успішних переказів: кошик лишається new); решта - як uniform (1.00 відомим отримувачам)
+const MODE = __ENV.MODE || 'uniform';
+const NEW_PER_10 = Math.round(Number(__ENV.NEW_SHARE || 0) * 10);
+const NEW_AMOUNT = Number(__ENV.NEW_AMOUNT || 15000);
 const accounts = JSON.parse(open('/data/accounts.json'));
 
 const accepted = new Counter('transfers_accepted');
@@ -45,9 +52,15 @@ export function setup() {
 export default function (data) {
   const source = Math.random() < FUNDS_FAIL ? accounts.empty
     : accounts.sources[Math.floor(Math.random() * accounts.sources.length)];
-  const destination = accounts.destinations[Math.floor(Math.random() * accounts.destinations.length)];
+  let destination = accounts.destinations[Math.floor(Math.random() * accounts.destinations.length)];
+  let amount = 1.00;
+  const i = exec.scenario.iterationInTest;
+  if (MODE === 'mixed' && i % 10 < NEW_PER_10) {
+    destination = accounts.fresh[(Math.floor(i / 10) * NEW_PER_10 + i % 10) % accounts.fresh.length];
+    amount = NEW_AMOUNT;
+  }
   const res = http.post(`${GW}/api/${VERSION}/transfers`,
-    JSON.stringify({ sourceAccountId: source, destinationAccountId: destination, amount: { value: 1.00, currency: 'UAH' } }),
+    JSON.stringify({ sourceAccountId: source, destinationAccountId: destination, amount: { value: amount, currency: 'UAH' } }),
     { headers: { Authorization: `Bearer ${data.token}`, 'Content-Type': 'application/json', 'Idempotency-Key': uuid() },
       tags: { name: 'POST transfers' } });
   const ok = res.status === 202;

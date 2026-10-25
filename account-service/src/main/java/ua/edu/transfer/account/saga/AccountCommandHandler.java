@@ -2,6 +2,7 @@ package ua.edu.transfer.account.saga;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.edu.transfer.account.config.TopicProperties;
@@ -17,6 +18,7 @@ import ua.edu.transfer.account.service.LedgerBooking;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -49,10 +51,14 @@ public class AccountCommandHandler {
     private final OutboxService outbox;
     private final TopicProperties topics;
     private final LedgerBooking booking;
+    /** Штучна затримка відповіді на резерв (app.saga.reserve-extra-latency, змінна ACCOUNT_RESERVE_EXTRA_LATENCY_MS). */
+    private final Duration reserveExtraLatency;
 
     public AccountCommandHandler(AccountRepository accounts, FundReservationRepository reservations,
                                  LedgerEntryRepository ledger, ProcessedMessageStore processed,
-                                 OutboxService outbox, TopicProperties topics, LedgerBooking booking) {
+                                 OutboxService outbox, TopicProperties topics, LedgerBooking booking,
+                                 @Value("${app.saga.reserve-extra-latency:0ms}")
+                                 Duration reserveExtraLatency) {
         this.accounts = accounts;
         this.reservations = reservations;
         this.ledger = ledger;
@@ -60,6 +66,7 @@ public class AccountCommandHandler {
         this.outbox = outbox;
         this.topics = topics;
         this.booking = booking;
+        this.reserveExtraLatency = reserveExtraLatency;
     }
 
     /** Куди відповідати: оркестратору (account.replies) або подією хореографії (transfer.choreography). */
@@ -303,19 +310,22 @@ public class AccountCommandHandler {
 
     private CommandResult reply(AccountCommand c, SagaReplyType type, String reason) {
         UUID eventId = deterministicId(c.commandId() + ":reply");
+        // штучна затримка лише відповіді на резерв: модель повільного виклику холду в core banking (експерименти RASS)
+        Duration delay = type == SagaReplyType.FUNDS_RESERVED || type == SagaReplyType.RESERVE_FAILED
+                ? reserveExtraLatency : Duration.ZERO;
         if (channel.get() == Channel.CHOREOGRAPHY) {
             // v2: результат кроку - подія для наступного учасника (і для проєкції статусу в transfer-service)
             ChoreographyEvent event = new ChoreographyEvent(eventId, type.wireName(), c.transferId(),
                     c.sourceAccountId(), c.destinationAccountId(),
                     new ChoreographyEvent.Money(c.amount().value(), c.amount().currency()), c.initiatorId(),
                     reason, Instant.now());
-            outbox.enqueue(eventId, "Transfer", c.transferId().toString(), type.wireName(), topics.choreography(), event);
+            outbox.enqueue(eventId, "Transfer", c.transferId().toString(), type.wireName(), topics.choreography(), event, delay);
             return CommandResult.replied(type, reason);
         }
         SagaReply payload = new SagaReply(eventId, type.wireName(), c.transferId(), c.accountId(), reason, Instant.now());
         // ключ = transferId, як у контракті account.replies
         outbox.enqueue(eventId, "Transfer", c.transferId().toString(), type.wireName(),
-                topics.accountReplies(), payload);
+                topics.accountReplies(), payload, delay);
         return CommandResult.replied(type, reason);
     }
 

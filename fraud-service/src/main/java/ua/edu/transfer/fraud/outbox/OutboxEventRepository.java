@@ -19,7 +19,7 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long> 
 
     @Query(value = """
             SELECT * FROM outbox_events
-            WHERE published_at IS NULL
+            WHERE published_at IS NULL AND (not_before IS NULL OR not_before <= now())
             ORDER BY id
             LIMIT :limit
             FOR UPDATE SKIP LOCKED

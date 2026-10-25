@@ -17,16 +17,85 @@ RES = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "results")
 CH = os.path.join(RES, "charts")
 os.makedirs(CH, exist_ok=True)
 
-ORDER = ["v1", "v2", "v3-adaptive", "v3-speculative", "v3-conservative"]
+ORDER = ["v1", "v2", "v3-adaptive", "v3-adaptive-thompson", "v3-adaptive-epsilon", "v3-speculative", "v3-conservative"]
 LABEL = {"v1": "v1 оркестрація", "v2": "v2 хореографія", "v3-adaptive": "v3 RASS (адаптивна)",
+         "v3-adaptive-thompson": "v3 RASS, Thompson", "v3-adaptive-epsilon": "v3 RASS, ε-greedy",
          "v3-speculative": "v3 завжди спекулятивна", "v3-conservative": "v3 завжди консервативна"}
-COLOR = {"v1": "#1f77b4", "v2": "#ff7f0e", "v3-adaptive": "#2ca02c", "v3-speculative": "#9467bd", "v3-conservative": "#8c564b"}
+COLOR = {"v1": "#1f77b4", "v2": "#ff7f0e", "v3-adaptive": "#2ca02c", "v3-adaptive-thompson": "#2ca02c",
+         "v3-adaptive-epsilon": "#bcbd22", "v3-speculative": "#9467bd", "v3-conservative": "#8c564b"}
+ADAPTIVE = ["v3-adaptive", "v3-adaptive-thompson", "v3-adaptive-epsilon"]
 # J = λ·тривалість + κ·частка компенсацій; κ ≈ C_comp RASS (зняття резерву + марне утримання + повідомлення), мс
 KAPPA_MS = 1500.0
 LAMBDA = 0.2  # λ RASS (saga.v3.lambda): вага затримки відносно вартості компенсації
 
 runs = pd.read_csv(os.path.join(RES, "runs.csv"))
 policies = [p for p in ORDER if p in set(runs["policy"])]
+adaptive = [p for p in ADAPTIVE if p in policies]
+
+
+def window(run):
+    """Перекази одного прогону (сирі дані сесії у вікні t0..t1) з тривалістю до кінцевого стану і ознакою компенсації."""
+    path = os.path.join(RES, "raw", f"transfers_{run['policy']}_r{run['rep']}.csv")
+    if not os.path.exists(path):
+        path += ".gz"  # у репозиторії сирі дані стиснуті (gzip -9)
+    if not os.path.exists(path):
+        return None
+    raw = pd.read_csv(path, parse_dates=["created_at", "completed_at"], date_format="ISO8601")
+    t0, t1 = pd.Timestamp(run["t0"]), pd.Timestamp(run["t1"])
+    if t0.tzinfo is None:
+        t0, t1 = t0.tz_localize("UTC"), t1.tz_localize("UTC")
+    d = raw[(raw["created_at"] >= t0) & (raw["created_at"] < t1)].copy()
+    d["lat_ms"] = (d["completed_at"] - d["created_at"]).dt.total_seconds() * 1000
+    d["comp"] = ((d["saga_mode"] == "SPECULATIVE") & d["fraud_outcome"].isin(["REJECTED", "REVIEW"])
+                 & (d["funds_outcome"] == "RESERVED")) | (d["status"] == "FAILED")
+    d["sec"] = (d["created_at"] - t0).dt.total_seconds()
+    return d
+
+
+def cost_rows(group_key, groups, run):
+    out = []
+    for key, g in groups:
+        lat = g["lat_ms"].mean()
+        out.append({"policy": run["policy"], "rep": run["rep"], group_key: key, "transfers": len(g),
+                    "mean_latency_ms": lat, "comp_rate": g["comp"].mean(),
+                    "spec_share": (g["saga_mode"] == "SPECULATIVE").mean(),
+                    "reject_share": (g["status"] == "REJECTED").mean(),
+                    "J_ms": LAMBDA * lat + KAPPA_MS * g["comp"].mean()})
+    return out
+
+
+def regret_table(s_j, key, keys, weights):
+    """J фіксованих і адаптивних політик за групами (фази / кошики), відставання від кращої фіксованої і від оракула,
+    який обирає кращу фіксовану окремо в кожній групі (weights - частки груп)."""
+    def j(p, k):
+        v = s_j[(s_j["policy"] == p) & (s_j[key] == k)]["J_ms_mean"]
+        return float(v.iloc[0]) if not v.empty else np.nan
+    rows = []
+    for k in keys:
+        js, jc = j("v3-speculative", k), j("v3-conservative", k)
+        best = min((v for v in (js, jc) if not np.isnan(v)), default=np.nan)
+        row = {key: k, "J_speculative": js, "J_conservative": jc, "J_best_fixed": best}
+        for i, a in enumerate(adaptive):
+            ja = j(a, k)
+            if i == 0:  # основна адаптивна - під старими назвами стовпців (compare.py)
+                row.update({"J_adaptive": ja, "regret_ms": ja - best,
+                            "regret_pct": 100 * (ja - best) / best if best else np.nan})
+            row[f"J_{a}"] = ja
+            row[f"regret_pct_{a}"] = 100 * (ja - best) / best if best else np.nan
+        rows.append(row)
+    groups = [r for r in rows if r[key] != "всього"]
+    tot = next((r for r in rows if r[key] == "всього"), None)
+    if tot and groups and not any(np.isnan(r["J_best_fixed"]) for r in groups) and weights is not None:
+        oracle = sum(r["J_best_fixed"] * weights.get(r[key], 0) for r in groups) / sum(weights.get(r[key], 0) for r in groups)
+        row = {key: "оракул за групами", "J_best_fixed": oracle}
+        for i, a in enumerate(adaptive):
+            ja = tot.get(f"J_{a}", np.nan)
+            if i == 0:
+                row.update({"J_adaptive": ja, "regret_ms": ja - oracle, "regret_pct": 100 * (ja - oracle) / oracle})
+            row[f"J_{a}"] = ja
+            row[f"regret_pct_{a}"] = 100 * (ja - oracle) / oracle
+        rows.append(row)
+    return pd.DataFrame(rows)
 
 
 def mean_sd(df, keys, cols):
@@ -152,48 +221,20 @@ if os.path.exists(ts_path):
     drift_runs = runs[runs["experiment"] == "drift"]
     jrows = []
     for _, run in drift_runs.iterrows():
-        path = os.path.join(RES, "raw", f"transfers_{run['policy']}_r{run['rep']}.csv")
-        if not os.path.exists(path):
-            path += ".gz"  # у репозиторії сирі дані стиснуті (gzip -9)
-        if not os.path.exists(path):
+        d = window(run)
+        if d is None:
             continue
-        raw = pd.read_csv(path, parse_dates=["created_at", "completed_at"], date_format="ISO8601")
-        t0, t1 = pd.Timestamp(run["t0"]), pd.Timestamp(run["t1"])
-        if t0.tzinfo is None:
-            t0, t1 = t0.tz_localize("UTC"), t1.tz_localize("UTC")
-        d = raw[(raw["created_at"] >= t0) & (raw["created_at"] < t1)].copy()
-        d["lat_ms"] = (d["completed_at"] - d["created_at"]).dt.total_seconds() * 1000
-        d["comp"] = ((d["saga_mode"] == "SPECULATIVE") & d["fraud_outcome"].isin(["REJECTED", "REVIEW"])
-                     & (d["funds_outcome"] == "RESERVED")) | (d["status"] == "FAILED")
-        sec = (d["created_at"] - t0).dt.total_seconds()
-        d["phase"] = np.select([sec < phase_len, sec < 2 * phase_len], ["1: 2 %", "2: 30 %"], "3: 2 %")
-        for phase, g in list(d.groupby("phase")) + [("всього", d)]:
-            lat = g["lat_ms"].mean()
-            jrows.append({"policy": run["policy"], "rep": run["rep"], "phase": phase, "transfers": len(g),
-                          "mean_latency_ms": lat, "comp_rate": g["comp"].mean(),
-                          "J_ms": LAMBDA * lat + KAPPA_MS * g["comp"].mean()})
+        d["phase"] = np.select([d["sec"] < phase_len, d["sec"] < 2 * phase_len], ["1: 2 %", "2: 30 %"], "3: 2 %")
+        jrows += cost_rows("phase", list(d.groupby("phase")) + [("всього", d)], run)
     if jrows:
         jd = pd.DataFrame(jrows)
         s_j = mean_sd(jd, ["policy", "phase"], ["mean_latency_ms", "comp_rate", "J_ms"])
         s_j.to_csv(os.path.join(RES, "summary_drift_cost.csv"), index=False, float_format="%.4f")
-        rows = []
-        for phase in sorted(jd["phase"].unique()):
-            def j(p):
-                v = s_j[(s_j["policy"] == p) & (s_j["phase"] == phase)]["J_ms_mean"]
-                return float(v.iloc[0]) if not v.empty else np.nan
-            js, jc, ja = j("v3-speculative"), j("v3-conservative"), j("v3-adaptive")
-            best = min((v for v in (js, jc) if not np.isnan(v)), default=np.nan)
-            rows.append({"phase": phase, "J_speculative": js, "J_conservative": jc, "J_adaptive": ja, "J_best_fixed": best,
-                         "regret_ms": ja - best, "regret_pct": 100 * (ja - best) / best if best else np.nan})
-        # оракул «за фазами» - найкраща фіксована політика окремо в кожній фазі (нижня межа для будь-якої з двох дій)
-        ph = [r for r in rows if r["phase"] != "всього"]
-        tot = next((r for r in rows if r["phase"] == "всього"), None)
-        if tot and ph and not any(np.isnan(r["J_best_fixed"]) for r in ph):
-            n = jd[(jd["policy"] == "v3-adaptive") & (jd["phase"] != "всього")].groupby("phase")["transfers"].mean()
-            oracle = sum(r["J_best_fixed"] * n.get(r["phase"], 0) for r in ph) / n.sum()
-            rows.append({"phase": "оракул за фазами", "J_best_fixed": oracle, "J_adaptive": tot["J_adaptive"],
-                         "regret_ms": tot["J_adaptive"] - oracle, "regret_pct": 100 * (tot["J_adaptive"] - oracle) / oracle})
-        pd.DataFrame(rows).to_csv(os.path.join(RES, "summary_drift_regret.csv"), index=False, float_format="%.2f")
+        ref = adaptive[0] if adaptive else "v3-conservative"
+        w = jd[(jd["policy"] == ref) & (jd["phase"] != "всього")].groupby("phase")["transfers"].mean()
+        rt = regret_table(s_j, "phase", sorted(jd["phase"].unique()), w)
+        rt["phase"] = rt["phase"].replace({"оракул за групами": "оракул за фазами"})
+        rt.to_csv(os.path.join(RES, "summary_drift_regret.csv"), index=False, float_format="%.2f")
 
         # чутливість до вартості компенсації: J за весь прогін для інших κ (важить лише відношення κ/λ)
         tot = jd[jd["phase"] == "всього"].groupby("policy")[["mean_latency_ms", "comp_rate"]].mean()
@@ -202,18 +243,20 @@ if os.path.exists(ts_path):
             j = LAMBDA * tot["mean_latency_ms"] + kappa * tot["comp_rate"]
             row = {"kappa_ms": kappa, **{f"J_{p}": round(j[p], 1) for p in tot.index}}
             fixed = [j[p] for p in ("v3-speculative", "v3-conservative") if p in j]
-            if "v3-adaptive" in j and fixed:
-                row["adaptive_vs_best_fixed_pct"] = round(100 * (j["v3-adaptive"] - min(fixed)) / min(fixed), 2)
+            for i, a in enumerate(adaptive):
+                if a in j and fixed:
+                    col = "adaptive_vs_best_fixed_pct" if i == 0 else f"{a}_vs_best_fixed_pct"
+                    row[col] = round(100 * (j[a] - min(fixed)) / min(fixed), 2)
             sens.append(row)
         pd.DataFrame(sens).to_csv(os.path.join(RES, "summary_drift_sensitivity.csv"), index=False)
 
     # запізнення адаптації: скільки секунд після зміни частки відмов частка спекуляцій перетинає 0.5
     lag_rows = []
-    for (p, rep), g in ts[ts["policy"] == "v3-adaptive"].groupby(["policy", "rep"]):
+    for (p, rep), g in ts[ts["policy"].isin(adaptive)].groupby(["policy", "rep"]):
         g = g.sort_values("t_s")
         down = g[(g["t_s"] >= phase_len) & (g["speculative_share"] < 0.5)]["t_s"]
         up = g[(g["t_s"] >= 2 * phase_len) & (g["speculative_share"] >= 0.5)]["t_s"]
-        lag_rows.append({"rep": rep, "to_conservative_s": (down.min() - phase_len + 10) if not down.empty else np.nan,
+        lag_rows.append({"policy": p, "rep": rep, "to_conservative_s": (down.min() - phase_len + 10) if not down.empty else np.nan,
                          "back_to_speculative_s": (up.min() - 2 * phase_len + 10) if not up.empty else np.nan})
     if lag_rows:
         pd.DataFrame(lag_rows).to_csv(os.path.join(RES, "summary_drift_lag.csv"), index=False)
@@ -225,8 +268,8 @@ if os.path.exists(ts_path):
         d = mean_ts[mean_ts["policy"] == p].sort_values("t_s")
         if p.startswith("v3"):
             axes[0].plot(d["t_s"], d["spec"], marker=".", label=LABEL[p], color=COLOR[p])
-        if p == "v3-adaptive":
-            axes[1].plot(d["t_s"], d["risk"], marker=".", label="p̂ (оцінка RASS)", color=COLOR[p])
+        if p in adaptive:
+            axes[1].plot(d["t_s"], d["risk"], marker=".", label=f"p̂ ({LABEL[p]})", color=COLOR[p])
         axes[2].plot(d["t_s"], d["p95"], marker=".", label=LABEL[p], color=COLOR[p])
         axes[3].plot(d["t_s"], d["comp"], marker=".", label=LABEL[p], color=COLOR[p])
     true_rate = [0.02 if t < phase_len or t >= 2 * phase_len else 0.30 for t in sorted(mean_ts["t_s"].unique())]
@@ -244,6 +287,27 @@ if os.path.exists(ts_path):
     fig.tight_layout()
     fig.savefig(os.path.join(CH, "drift.png"), dpi=150)
     plt.close(fig)
+
+# ---------------------------------------------------------------- змішані кошики (неоднорідність ризику, твердження 1)
+mixed_runs = runs[runs["experiment"] == "mixed"]
+mrows = []
+for _, run in mixed_runs.iterrows():
+    d = window(run)
+    if d is None:
+        continue
+    d["risk_bucket"] = d["risk_bucket"].fillna("—")  # v1, v2: кошиків немає
+    mrows += cost_rows("bucket", list(d.groupby("risk_bucket")) + [("всього", d)], run)
+if mrows:
+    md = pd.DataFrame(mrows)
+    s_m = mean_sd(md, ["policy", "bucket"], ["transfers", "spec_share", "reject_share", "mean_latency_ms", "comp_rate", "J_ms"])
+    s_m.to_csv(os.path.join(RES, "summary_mixed.csv"), index=False, float_format="%.4f")
+    ref = adaptive[0] if adaptive else "v3-conservative"
+    v3 = md[(md["policy"] == ref) & (md["bucket"] != "всього") & (md["bucket"] != "—")]
+    w = v3.groupby("bucket")["transfers"].mean()
+    w = w[w >= 20]  # кошики розігріву (одиниці переказів) у оракул не входять
+    rt = regret_table(s_m, "bucket", list(w.index) + ["всього"], w)
+    rt["bucket"] = rt["bucket"].replace({"оракул за групами": "оракул за кошиками"})
+    rt.to_csv(os.path.join(RES, "summary_mixed_regret.csv"), index=False, float_format="%.2f")
 
 print("written to", RES)
 for f in sorted(os.listdir(RES)):

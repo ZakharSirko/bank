@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ua.edu.transfer.account.domain.Account;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -49,12 +50,24 @@ public class OutboxService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void enqueue(UUID eventId, String aggregateType, String aggregateId, String eventType,
                         String topic, Object payload) {
+        enqueue(eventId, aggregateType, aggregateId, eventType, topic, payload, Duration.ZERO);
+    }
+
+    /** @param delay подію можна публікувати не раніше ніж через delay після коміту (штучна затримка; 0 - одразу) */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void enqueue(UUID eventId, String aggregateType, String aggregateId, String eventType,
+                        String topic, Object payload, Duration delay) {
         try {
+            Instant now = Instant.now();
             OutboxEvent event = new OutboxEvent(eventId, aggregateType, aggregateId, eventType,
-                    topic, mapper.writeValueAsString(payload), Instant.now());
+                    topic, mapper.writeValueAsString(payload), now);
             event.setTraceparent(tracing.currentTraceparent());
+            if (!delay.isZero()) {
+                event.setNotBefore(now.plus(delay));
+            }
             repository.save(event);
-            events.publishEvent(OutboxEnqueued.INSTANCE); // publisher прокинеться після коміту
+            // publisher прокинеться після коміту (або тоді, коли подія стане доступною)
+            events.publishEvent(delay.isZero() ? OutboxEnqueued.INSTANCE : new OutboxEnqueued(delay));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Cannot serialize " + eventType, e);
         }

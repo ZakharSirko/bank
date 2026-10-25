@@ -38,13 +38,25 @@ U1, U2 = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222
 POLICIES = [  # назва, ендпоінт, змінні transfer-service
     ("v1", "v1", {}),
     ("v2", "v2", {}),
-    ("v3-adaptive", "v3", {"SAGA_V3_MODE": "ADAPTIVE"}),
+    # v3-adaptive - ε-greedy, як в основній серії (results, results-opt); -thompson / -epsilon - серія з Thompson sampling
+    ("v3-adaptive", "v3", {"SAGA_V3_MODE": "ADAPTIVE", "SAGA_V3_EXPLORATION": "EPSILON"}),
+    ("v3-adaptive-thompson", "v3", {"SAGA_V3_MODE": "ADAPTIVE", "SAGA_V3_EXPLORATION": "THOMPSON"}),
+    ("v3-adaptive-epsilon", "v3", {"SAGA_V3_MODE": "ADAPTIVE", "SAGA_V3_EXPLORATION": "EPSILON"}),
     ("v3-speculative", "v3", {"SAGA_V3_MODE": "ALWAYS_SPECULATIVE"}),
     ("v3-conservative", "v3", {"SAGA_V3_MODE": "ALWAYS_CONSERVATIVE"}),
 ]
 SWEEP_RATES = [int(r) for r in os.environ["SWEEP_RATES"].split(",")] if os.environ.get("SWEEP_RATES")     else ([5, 30] if PILOT else [5, 10, 20, 30, 50])
-# POLICIES=v1,v3-adaptive - лише ці політики (за замовчуванням усі п'ять)
-ONLY = set(os.environ["POLICIES"].split(",")) if os.environ.get("POLICIES") else None
+# POLICIES=v1,v3-adaptive - лише ці політики (за замовчуванням - п'ять основної серії)
+ONLY = set(os.environ["POLICIES"].split(",")) if os.environ.get("POLICIES") else \
+    {"v1", "v2", "v3-adaptive", "v3-speculative", "v3-conservative"}
+# EXPERIMENTS=drift,load,failmix,mixed - які експерименти сесії виконувати (mixed - кошики з різним ризиком)
+EXPERIMENTS = os.environ.get("EXPERIMENTS", "drift,load,failmix").split(",")
+# mixed: частка «великих» переказів новим отримувачам (кошик 10k-50k|new), їх сума і частка відмов серед цих отримувачів
+MIXED_S = int(os.environ.get("MIXED_S", 90))
+MIXED_RATE = 20
+MIXED_NEW_SHARE = 0.3
+MIXED_NEW_AMOUNT = 15000
+MIXED_NEW_REJECT = 0.4
 DESTINATIONS = 50
 SOURCES = 10
 BASE_ENV = {
@@ -53,7 +65,7 @@ BASE_ENV = {
     # вимірюємо сагу, а не ліміти: rate limiting gateway і правило частоти антифроду зняті
     "RATE_LIMIT_TRANSFER_RPS": "100000", "RATE_LIMIT_TRANSFER_BURST": "100000",
     "RATE_LIMIT_API_RPS": "100000", "RATE_LIMIT_API_BURST": "100000",
-    "FRAUD_VELOCITY_MAX_COUNT": "1000000000",
+    "FRAUD_VELOCITY_MAX_COUNT": "1000000000", "FRAUD_VELOCITY_MAX_AMOUNT_UAH": "1000000000000",
 }
 WAITING = "('FRAUD_CHECK','RESERVING','CREDITING','COMPLETING','COMPENSATING','SCREENING','SETTLING')"
 
@@ -163,11 +175,12 @@ def append_csv(name, row):
         w.writerow(row)
 
 
-def run_k6(version, rate, duration, name, funds_fail=0.0):
+def run_k6(version, rate, duration, name, funds_fail=0.0, mode="uniform"):
     cmd = ["docker", "run", "--rm", "--network", f"{PROJECT}_default",
            "-v", f"{os.path.join(HERE, 'k6')}:/scripts", "-v", f"{WORK}:/data", "-v", f"{os.path.join(RES, 'k6')}:/out",
            "grafana/k6:0.54.0", "run", "-q", "-e", f"VERSION={version}", "-e", f"RATE={rate}", "-e", f"DURATION={duration}",
-           "-e", f"NAME={name}", "-e", f"FUNDS_FAIL={funds_fail}", "/scripts/saga.js"]
+           "-e", f"NAME={name}", "-e", f"FUNDS_FAIL={funds_fail}", "-e", f"MODE={mode}",
+           "-e", f"NEW_SHARE={MIXED_NEW_SHARE}", "-e", f"NEW_AMOUNT={MIXED_NEW_AMOUNT}", "/scripts/saga.js"]
     return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
 
 
@@ -295,11 +308,14 @@ def session(policy, version, policy_env, rep):
     empty = http("POST", "/api/v1/accounts", c1, {"ownerId": U1, "currency": "UAH", "name": "empty"})[1]["id"]
     dests = [http("POST", "/api/v1/accounts", c2, {"ownerId": U2, "currency": "UAH", "name": f"dst{i}"})[1]["id"] for i in range(DESTINATIONS)]
     for s in sources:
-        assert http("POST", f"/api/v1/accounts/{s}/deposits", op, {"amount": 1000000, "currency": "UAH"},
+        assert http("POST", f"/api/v1/accounts/{s}/deposits", op, {"amount": 5000000, "currency": "UAH"},
                     {"Idempotency-Key": str(uuid.uuid4())})[0] == 201
+    # mixed: кожен «великий» переказ - новому отримувачу (рахунок ще не отримував успішних переказів), тож кошик лишається new
+    fresh = [http("POST", "/api/v1/accounts", c2, {"ownerId": U2, "currency": "UAH", "name": f"new{i}"})[1]["id"]
+             for i in range(int(MIXED_RATE * MIXED_S * MIXED_NEW_SHARE * 1.2) if "mixed" in EXPERIMENTS else 0)]
     os.makedirs(WORK, exist_ok=True)
     with open(os.path.join(WORK, "accounts.json"), "w", encoding="utf-8") as f:
-        json.dump({"sources": sources, "empty": empty, "destinations": dests}, f)
+        json.dump({"sources": sources, "empty": empty, "destinations": dests, "fresh": fresh}, f)
 
     # розігрів: по одному переказу кожному отримувачу (отримувачі стають «відомими», JVM прогріті)
     tw0 = db_now(e)
@@ -320,6 +336,19 @@ def session(policy, version, policy_env, rep):
                 http("DELETE", f"/api/v1/fraud/blocklist/{a}", adm)
 
     # ---- дрейф ризику: 2 % -> 30 % -> 2 % відмов антифроду (чорний список отримувачів), 20 переказів/с, 180 с
+    if "drift" in EXPERIMENTS:
+        drift_phase(e, policy, rep, version, dests, block, sampler)
+    if "load" in EXPERIMENTS:
+        load_sweep(e, policy, rep, version, sampler)
+    if "failmix" in EXPERIMENTS:
+        failmix(e, policy, rep, version, dests, block, sampler)
+    if "mixed" in EXPERIMENTS:
+        mixed(e, policy, rep, version, dests, fresh, block, sampler)
+    sampler.stop_flag = True
+    finish_session(e, policy, rep)
+
+
+def drift_phase(e, policy, rep, version, dests, block, sampler):
     block(dests[:1], True)
     name = f"{policy}_r{rep}_drift"
     sampler.phase = "drift"
@@ -339,6 +368,8 @@ def session(policy, version, policy_env, rep):
     block(dests[:1], False)
     time.sleep(5)
 
+
+def load_sweep(e, policy, rep, version, sampler):
     # ---- розгортка навантаження без відмов
     for rate in SWEEP_RATES:
         name = f"{policy}_r{rep}_load{rate}"
@@ -353,6 +384,8 @@ def session(policy, version, policy_env, rep):
         collect(e, policy, rep, "load", rate, t0, t1, tdrain, name, sampler, phase)
         time.sleep(5)
 
+
+def failmix(e, policy, rep, version, dests, block, sampler):
     # ---- частка відмов: 20 % антифрод (10 з 50 отримувачів у чорному списку) + 10 % брак коштів, 20 переказів/с
     block(dests[:10], True)
     name = f"{policy}_r{rep}_failmix"
@@ -365,8 +398,28 @@ def session(policy, version, policy_env, rep):
     sampler.phase = None
     collect(e, policy, rep, "failmix", 20, t0, t1, tdrain, name, sampler, "failmix")
     block(dests[:10], False)
-    sampler.stop_flag = True
+    time.sleep(5)
 
+
+def mixed(e, policy, rep, version, dests, fresh, block, sampler):
+    # ---- кошики з різним ризиком одночасно: 70 % - 1.00 UAH відомим отримувачам (2 % відмов, кошик lt1k|known),
+    # 30 % - 15 000 UAH новим отримувачам (40 % з них у чорному списку, кошик 10k-50k|new)
+    block(dests[:1], True)
+    # відмовні отримувачі чергуються з рештою (i mod 5 < 2): частка відмов у кошику стала протягом усього прогону
+    block([a for i, a in enumerate(fresh) if i % 5 < round(5 * MIXED_NEW_REJECT)], True)
+    name = f"{policy}_r{rep}_mixed"
+    sampler.phase = "mixed"
+    t0 = db_now(e)
+    run_k6(version, MIXED_RATE, f"{MIXED_S}s", name, mode="mixed").communicate()
+    t1 = db_now(e)
+    drain(e, t0, t1)
+    tdrain = db_now(e)
+    sampler.phase = None
+    collect(e, policy, rep, "mixed", MIXED_RATE, t0, t1, tdrain, name, sampler, "mixed")
+    block(dests[:1], False)
+
+
+def finish_session(e, policy, rep):
     copy_csv(e, "transfer-db", "SELECT id, saga_version, saga_mode, status, reason, created_at, completed_at, risk_bucket, "
              "risk_estimate, decision_reason, fraud_outcome, funds_outcome FROM transfers ORDER BY created_at",
              os.path.join(RES, "raw", f"transfers_{policy}_r{rep}.csv"))
@@ -385,8 +438,8 @@ def main():
     for d in ("k6", "raw", "done"):
         os.makedirs(os.path.join(RES, d), exist_ok=True)
     for rep in range(1, reps + 1):
-        for policy, version, penv in (POLICIES[1:3] if PILOT and not ONLY else POLICIES):
-            if ONLY and policy not in ONLY:
+        for policy, version, penv in POLICIES:
+            if policy not in ONLY:
                 continue
             marker = os.path.join(RES, "done", f"{policy}_r{rep}")
             if os.path.exists(marker):

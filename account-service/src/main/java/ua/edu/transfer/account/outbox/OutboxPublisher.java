@@ -26,6 +26,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -62,6 +63,12 @@ public class OutboxPublisher {
         return t;
     });
     private final AtomicBoolean scheduled = new AtomicBoolean();
+    /** Відкладені пробудження: події зі штучною затримкою стають доступними лише через delay. */
+    private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "outbox-publisher-timer");
+        t.setDaemon(true);
+        return t;
+    });
 
     public OutboxPublisher(OutboxEventRepository repository, KafkaTemplate<String, String> kafka, OutboxTracing tracing,
                            PlatformTransactionManager transactionManager,
@@ -90,7 +97,15 @@ public class OutboxPublisher {
 
     @TransactionalEventListener
     public void onEnqueued(OutboxEnqueued event) {
-        wakeUp();
+        if (event.delay().isZero()) {
+            wakeUp();
+        } else {
+            try {
+                timer.schedule(this::wakeUp, event.delay().toMillis(), TimeUnit.MILLISECONDS);
+            } catch (RejectedExecutionException e) {
+                // зупинка застосунку
+            }
+        }
     }
 
     @Scheduled(fixedDelayString = "${outbox.publisher.poll-interval-ms:500}")
@@ -171,6 +186,7 @@ public class OutboxPublisher {
 
     @PreDestroy
     void stop() throws InterruptedException {
+        timer.shutdownNow();
         worker.shutdown();
         worker.awaitTermination(ackTimeout.toMillis(), TimeUnit.MILLISECONDS);
     }

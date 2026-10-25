@@ -37,6 +37,10 @@ public class OutboxEvent {
     @Column(name = "traceparent", length = 55)
     private String traceparent;
 
+    /** Не публікувати раніше (штучна затримка рішення антифроду); null - одразу. */
+    @Column(name = "not_before", updatable = false)
+    private Instant notBefore;
+
     protected OutboxEvent() {
     }
 
@@ -54,6 +58,10 @@ public class OutboxEvent {
     public void setTraceparent(String traceparent) { this.traceparent = traceparent; }
 
     public String getTraceparent() { return traceparent; }
+
+    public void setNotBefore(Instant notBefore) { this.notBefore = notBefore; }
+
+    public Instant getNotBefore() { return notBefore; }
 
     public void markPublished(Instant at) { this.publishedAt = at; }
 
