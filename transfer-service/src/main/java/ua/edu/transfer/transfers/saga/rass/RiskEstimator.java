@@ -63,11 +63,17 @@ public class RiskEstimator {
     }
 
     public double estimate(String bucket) {
+        double[] ab = posterior(bucket);
+        return ab[0] / (ab[0] + ab[1]);
+    }
+
+    /** Апостеріорні параметри {α, β} кошика (апріорні, якщо спостережень ще не було); оновлює gauge p̂. */
+    public double[] posterior(String bucket) {
         List<double[]> rows = jdbc.query("SELECT alpha, beta FROM saga_risk_stats WHERE bucket = ?",
                 (rs, i) -> new double[]{rs.getDouble(1), rs.getDouble(2)}, bucket);
-        double p = rows.isEmpty() ? prior() : rows.get(0)[0] / (rows.get(0)[0] + rows.get(0)[1]);
-        lastEstimate.put(bucket, p);
-        return p;
+        double[] ab = rows.isEmpty() ? new double[]{props.priorAlpha(), props.priorBeta()} : rows.get(0);
+        lastEstimate.put(bucket, ab[0] / (ab[0] + ab[1]));
+        return ab;
     }
 
     /** @param failure true - x = 1 (відмова/перевірка антифроду або брак коштів), false - x = 0 (успіх) */

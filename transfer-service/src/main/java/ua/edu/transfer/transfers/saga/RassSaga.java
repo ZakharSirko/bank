@@ -17,6 +17,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.DoubleSupplier;
+import java.util.function.Supplier;
+import java.util.random.RandomGenerator;
 
 import static ua.edu.transfer.transfers.saga.RassTransitions.*;
 
@@ -40,6 +42,7 @@ public class RassSaga {
     private final RiskEstimator risk;
     private final CostModel costs;
     private DoubleSupplier random = () -> ThreadLocalRandom.current().nextDouble();
+    private Supplier<RandomGenerator> rng = ThreadLocalRandom::current;
 
     public RassSaga(SagaRecorder recorder, SagaMessenger messenger, SagaMetrics metrics, SagaBacklog backlog,
                     RassProperties props, RiskEstimator risk, CostModel costs) {
@@ -57,13 +60,23 @@ public class RassSaga {
         this.random = random;
     }
 
+    /** Для тестів: генератор із зерном (Thompson sampling). */
+    void rng(RandomGenerator rng) {
+        this.rng = () -> rng;
+    }
+
     /** Рішення про режим для нового переказу (до збереження): режим, p̂, кошик і причина. */
     public Choice choose(BigDecimal amount, ua.edu.transfer.transfers.domain.CurrencyCode currency, boolean knownRecipient) {
         String bucket = risk.bucket(amount, currency, knownRecipient);
-        double p = risk.estimate(bucket);
-        ModePolicy.Decision d = ModePolicy.decide(props.mode(), p, costs.compensationCostMs(), costs.latencyGainMs(),
-                props.lambda(), props.epsilon(), random);
-        metrics.decision(d.mode(), d.reason().startsWith("RULE") ? "rule" : d.reason().toLowerCase());
+        double[] ab = risk.posterior(bucket);
+        double p = ab[0] / (ab[0] + ab[1]);
+        ModePolicy.Decision d = props.exploration() == RassProperties.Exploration.THOMPSON
+                ? ModePolicy.decideThompson(props.mode(), ab[0], ab[1], costs.compensationCostMs(), costs.latencyGainMs(),
+                        props.lambda(), rng.get())
+                : ModePolicy.decide(props.mode(), p, costs.compensationCostMs(), costs.latencyGainMs(),
+                        props.lambda(), props.epsilon(), random);
+        metrics.decision(d.mode(), d.reason().startsWith("RULE") ? "rule"
+                : d.reason().startsWith("THOMPSON") ? "thompson" : d.reason().toLowerCase());
         return new Choice(d.mode(), p, bucket, d.reason());
     }
 
@@ -93,6 +106,11 @@ public class RassSaga {
         }
         if (isFraudDecision(type) && t.getFraudOutcome() == null) {
             costs.observeFraudLatency(Duration.between(t.getCreatedAt(), Instant.now()));
+        }
+        if (type == SagaMessageType.FUNDS_RESERVED && t.getFundsOutcome() == null) {
+            // спекулятивно резерв стартує разом із переказом, послідовно - після рішення антифроду (вхід у RESERVING)
+            Instant started = before == TransferStatus.SCREENING ? t.getCreatedAt() : t.getUpdatedAt();
+            costs.observeReserveLatency(Duration.between(started, Instant.now()));
         }
         if (type == SagaMessageType.FUNDS_RELEASED) {
             costs.observeReleaseLatency(Duration.between(t.getUpdatedAt(), Instant.now()));

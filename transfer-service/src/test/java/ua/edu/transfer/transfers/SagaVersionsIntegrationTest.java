@@ -44,13 +44,15 @@ import static ua.edu.transfer.transfers.saga.SagaMessageType.*;
 
 /**
  * v2 (хореографія) і v3 (RASS) на реальному PostgreSQL. Kafka вимкнена: відповіді/події учасників подаємо напряму,
- * надіслане читаємо з outbox. ε = 0 - режим v3 визначається лише моделлю (детерміновано).
+ * надіслане читаємо з outbox. ε-greedy з ε = 0 - режим v3 визначається лише моделлю (детерміновано; Thompson sampling
+ * перевіряється в RassModelTest із генератором із зерном).
  */
 @SpringBootTest(properties = {
         "outbox.publisher.enabled=false",
         "transfer.saga.scanner.enabled=false",
         "spring.kafka.listener.auto-startup=false",
         "spring.kafka.admin.auto-create=false",
+        "saga.v3.exploration=EPSILON",
         "saga.v3.epsilon=0"})
 @AutoConfigureMockMvc
 @Testcontainers
