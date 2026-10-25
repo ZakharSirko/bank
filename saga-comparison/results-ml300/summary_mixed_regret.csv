@@ -1,0 +1,5 @@
+bucket,J_speculative,J_conservative,J_best_fixed,J_adaptive,regret_ms,regret_pct,J_v3-adaptive-thompson,regret_pct_v3-adaptive-thompson,J_v3-adaptive-epsilon,regret_pct_v3-adaptive-epsilon
+10k-50k|new,673.42,103.87,103.87,132.02,28.15,27.10,132.02,27.10,127.60,22.84
+lt1k|known,95.38,129.38,95.38,106.14,10.76,11.28,106.14,11.28,101.52,6.43
+всього,269.47,121.71,121.71,113.94,-7.77,-6.39,113.94,-6.39,109.37,-10.14
+оракул за кошиками,,,97.94,113.94,16.00,16.34,113.94,16.34,109.37,11.67

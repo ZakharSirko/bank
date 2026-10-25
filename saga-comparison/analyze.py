@@ -206,7 +206,8 @@ if not fm.empty:
 ts_path = os.path.join(RES, "drift_timeseries.csv")
 if os.path.exists(ts_path):
     ts = pd.read_csv(ts_path)
-    phase_len = 60 if ts["t_s"].max() >= 150 else 20  # повний прогін 3×60 с, пілот 3×20 с
+    # тривалість фази дрейфу: DRIFT_PHASE_S, як у драйвері; інакше - за тривалістю ряду (основна серія 3×60 с, пілот 3×20 с)
+    phase_len = int(os.environ["DRIFT_PHASE_S"]) if os.environ.get("DRIFT_PHASE_S") else (60 if ts["t_s"].max() >= 150 else 20)
     ts["phase"] = np.select([ts["t_s"] < phase_len, ts["t_s"] < 2 * phase_len], ["1: 2 %", "2: 30 %"], "3: 2 %")
     ts["comp"] = ts["compensations_per_1000"] * ts["transfers"] / 1000
     by = ts.groupby(["policy", "rep", "phase"]).agg(transfers=("transfers", "sum"), comp=("comp", "sum"),
