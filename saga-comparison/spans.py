@@ -1,0 +1,94 @@
+"""Span-и Jaeger на один переказ для кожної версії саги (якісна метрика: скільки роботи бачить трасування).
+
+Потрібен запущений стек з профілем apps (Jaeger входить у нього). Змінні: GW (http://localhost:8088), KC_BASE
+(http://localhost:8180), JAEGER (http://localhost:16686), PROJECT (проєкт compose для читання логів), N (переказів на версію).
+Правило частоти антифроду має бути зняте (FRAUD_VELOCITY_MAX_COUNT=1000000000): інакше після 10 переказів client1 за 10 хв
+наступні йдуть на ручну перевірку і trace обривається.
+python saga-comparison/spans.py  ->  results/spans.csv (по рядку на переказ; VERSIONS=v3 OUT=… - окремі версії) і зведення в консолі
+"""
+import csv
+import json
+import os
+import re
+import statistics
+import subprocess
+import time
+import urllib.parse
+import urllib.request
+import uuid
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GW = os.environ.get("GW", "http://localhost:8088")
+KC = os.environ.get("KC_BASE", "http://localhost:8180") + "/realms/bank/protocol/openid-connect/token"
+JAEGER = os.environ.get("JAEGER", "http://localhost:16686")
+PROJECT = os.environ.get("PROJECT", "bank")
+N = int(os.environ.get("N", "5"))
+VERSIONS = os.environ.get("VERSIONS", "v1,v2,v3").split(",")
+OUT = os.environ.get("OUT", "spans.csv")
+U1, U2 = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+TERMINAL = {"COMPLETED", "REJECTED", "FAILED", "ACTION_REQUIRED", "MANUAL_REVIEW"}
+
+
+def token(user):
+    form = urllib.parse.urlencode({"grant_type": "password", "client_id": "bank-cli", "client_secret": "bank-cli-dev-secret",
+                                   "username": user, "password": user}).encode()
+    return json.load(urllib.request.urlopen(urllib.request.Request(KC, data=form)))["access_token"]
+
+
+def http(method, path, tok, body=None, headers=None):
+    req = urllib.request.Request(GW + path, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json", **(headers or {})})
+    with urllib.request.urlopen(req) as r:
+        raw = r.read().decode()
+        return json.loads(raw) if raw else None
+
+
+def trace_id(transfer):
+    logs = subprocess.run(["docker", "compose", "-p", PROJECT, "logs", "--no-color", "transfer-service"], cwd=ROOT,
+                          capture_output=True, text=True, encoding="utf-8").stdout
+    for line in logs.splitlines():
+        if f"Transfer {transfer} accepted" in line:
+            m = re.search(r"\[([0-9a-f]{32}),", line)
+            if m:
+                return m.group(1)
+    return None
+
+
+def main():
+    c1, op = token("client1"), token("operator")
+    src = http("POST", "/api/v1/accounts", c1, {"ownerId": U1, "currency": "UAH", "name": "spans-src"})["id"]
+    dst = http("POST", "/api/v1/accounts", token("client2"), {"ownerId": U2, "currency": "UAH", "name": "spans-dst"})["id"]
+    http("POST", f"/api/v1/accounts/{src}/deposits", op, {"amount": 10000, "currency": "UAH"}, {"Idempotency-Key": str(uuid.uuid4())})
+    rows = []
+    for version in VERSIONS:
+        for i in range(N):
+            t = http("POST", f"/api/{version}/transfers", c1, {"sourceAccountId": src, "destinationAccountId": dst,
+                                                               "amount": {"value": 1.00, "currency": "UAH"}},
+                     {"Idempotency-Key": str(uuid.uuid4())})
+            for _ in range(60):
+                t = http("GET", f"/api/v1/transfers/{t['id']}", c1)
+                if t["status"] in TERMINAL:
+                    break
+                time.sleep(0.5)
+            time.sleep(6)  # хвіст trace: transaction-service, події стану, експорт span-ів батчами
+            tid = trace_id(t["id"])
+            data = json.load(urllib.request.urlopen(f"{JAEGER}/api/traces/{tid}"))["data"][0] if tid else {"spans": [], "processes": {}}
+            services = sorted({p["serviceName"] for p in data["processes"].values()})
+            kafka = sum(1 for s in data["spans"] if s["operationName"].endswith((" send", " receive")))
+            row = {"version": version, "transfer": t["id"], "status": t["status"], "mode": t.get("sagaMode"), "trace": tid,
+                   "spans": len(data["spans"]), "kafka_spans": kafka, "services": len(services)}
+            rows.append(row)
+            print(row, flush=True)
+    os.makedirs(os.path.join(ROOT, "saga-comparison", "results"), exist_ok=True)
+    with open(os.path.join(ROOT, "saga-comparison", "results", OUT), "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    for version in VERSIONS:
+        s = [r["spans"] for r in rows if r["version"] == version]
+        k = [r["kafka_spans"] for r in rows if r["version"] == version]
+        print(f"{version}: spans median {statistics.median(s)} (min {min(s)}, max {max(s)}), Kafka send/receive median {statistics.median(k)}")
+
+
+if __name__ == "__main__":
+    main()

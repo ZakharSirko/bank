@@ -1,0 +1,9 @@
+version,path,messages,kafka_messages,sequential_rounds
+v1,happy,CheckFraud>FraudApproved; ReserveFunds>FundsReserved; CreditBeneficiary>Credited; ConfirmDebit>Debited,8,4
+v1,fraud reject,CheckFraud>FraudRejected,2,1
+v1,credit failed,...>CreditFailed; ReleaseFunds>FundsReleased,8,4
+v2,happy,TransferRequested; FraudApproved; FundsReserved; Credited; Debited,5,5
+v2,fraud reject,TransferRequested; FraudRejected,2,2
+v3,happy,"CheckFraud||ReserveFunds > FraudApproved, FundsReserved; SettleTransfer>Settled",6,3
+v3,fraud reject (speculative),"CheckFraud||ReserveFunds > FraudRejected, FundsReserved; ReleaseFunds>FundsReleased",6,3
+v3,fraud reject (conservative),CheckFraud>FraudRejected,2,1

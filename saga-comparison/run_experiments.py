@@ -1,0 +1,400 @@
+"""Драйвер експериментів порівняння версій саги (v1 оркестрація, v2 хореографія, v3 RASS + абляція).
+
+Для кожної політики і повторення - чистий стек compose (проєкт bank-exp, зсунуті порти), однакові рахунки і розігрів,
+далі в одній сесії: дрейф ризику (2 % -> 30 % -> 2 %), розгортка навантаження, сценарій із часткою відмов.
+Джерело істини - бази сервісів (час створення/завершення переказу, історія, outbox), плюс k6 (прийняття) і docker stats.
+
+Запуск (з кореня репозиторію; jar-и сервісів мають бути зібрані):  python saga-comparison/run_experiments.py [reps]
+Результати: saga-comparison/results/*.csv, results/k6/*.json, results/raw/*.csv. Перерваний прогін продовжується
+з наступної незавершеної сесії (results/done/).
+"""
+import csv
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.join(ROOT, "saga-comparison")
+# PILOT=1: короткий прогін для перевірки конвеєра (інша тека, коротші фази, перші дві політики)
+PILOT = os.environ.get("PILOT") == "1"
+RES = os.path.join(HERE, "results-pilot" if PILOT else "results")
+DRIFT_PHASE_S = 20 if PILOT else 60      # дрейф: три фази по DRIFT_PHASE_S
+LOAD_S = 15 if PILOT else 60
+WORK = os.path.join(HERE, "work")
+PROJECT = "bank-exp"
+GW = "http://localhost:8088"
+KC = "http://localhost:18180/realms/bank/protocol/openid-connect/token"
+U1, U2 = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+
+POLICIES = [  # назва, ендпоінт, змінні transfer-service
+    ("v1", "v1", {}),
+    ("v2", "v2", {}),
+    ("v3-adaptive", "v3", {"SAGA_V3_MODE": "ADAPTIVE"}),
+    ("v3-speculative", "v3", {"SAGA_V3_MODE": "ALWAYS_SPECULATIVE"}),
+    ("v3-conservative", "v3", {"SAGA_V3_MODE": "ALWAYS_CONSERVATIVE"}),
+]
+SWEEP_RATES = [5, 30] if PILOT else [5, 10, 20, 30, 50]
+DESTINATIONS = 50
+SOURCES = 10
+BASE_ENV = {
+    "ACCOUNT_DB_PORT": "15433", "TRANSFER_DB_PORT": "15434", "FRAUD_DB_PORT": "15435", "MONGO_PORT": "27018",
+    "REDIS_PORT": "16379", "KAFKA_PORT": "19092", "KEYCLOAK_PORT": "18180", "JAEGER_UI_PORT": "26686",
+    # вимірюємо сагу, а не ліміти: rate limiting gateway і правило частоти антифроду зняті
+    "RATE_LIMIT_TRANSFER_RPS": "100000", "RATE_LIMIT_TRANSFER_BURST": "100000",
+    "RATE_LIMIT_API_RPS": "100000", "RATE_LIMIT_API_BURST": "100000",
+    "FRAUD_VELOCITY_MAX_COUNT": "1000000000",
+}
+WAITING = "('FRAUD_CHECK','RESERVING','CREDITING','COMPLETING','COMPENSATING','SCREENING','SETTLING')"
+
+
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+def env(policy_env):
+    e = dict(os.environ)
+    e.update(BASE_ENV)
+    e.update(policy_env)
+    return e
+
+
+def dc(e, *args, check=False):
+    r = subprocess.run(["docker", "compose", "-p", PROJECT, *args], cwd=ROOT, capture_output=True, text=True,
+                       encoding="utf-8", env=e)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"docker compose {' '.join(args)}: {r.stderr[-2000:]}")
+    return r
+
+
+def sql(e, db, query):
+    r = dc(e, "exec", "-T", db, "psql", "-U", "postgres", "-d", db.replace("-db", "_db"), "-tA", "-F", "|", "-c", query)
+    if r.returncode != 0:
+        raise RuntimeError(f"{db}: {r.stderr[-1000:]}")
+    return r.stdout.strip()
+
+
+def copy_csv(e, db, query, path):
+    r = dc(e, "exec", "-T", db, "psql", "-U", "postgres", "-d", db.replace("-db", "_db"), "-c",
+           f"COPY ({query}) TO STDOUT WITH CSV HEADER")
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(r.stdout)
+
+
+def http(method, path, token=None, body=None, headers=None, base=GW):
+    h = dict(headers or {})
+    if token:
+        h["Authorization"] = "Bearer " + token
+    data = json.dumps(body).encode() if body is not None else None
+    if data:
+        h["Content-Type"] = "application/json"
+    req = urllib.request.Request(base + path, data=data, method=method, headers=h)
+    try:
+        r = urllib.request.urlopen(req, timeout=30)
+        raw, status = r.read().decode(), r.status
+    except urllib.error.HTTPError as ex:
+        raw, status = ex.read().decode(), ex.code
+    try:
+        return status, json.loads(raw) if raw else None
+    except ValueError:
+        return status, raw
+
+
+def token(user):
+    form = urllib.parse.urlencode({"grant_type": "password", "client_id": "bank-cli", "client_secret": "bank-cli-dev-secret",
+                                   "username": user, "password": user}).encode()
+    return json.load(urllib.request.urlopen(KC, form))["access_token"]
+
+
+class StatsSampler(threading.Thread):
+    """docker stats кожні ~3 с; кожен зразок позначений поточною фазою."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.phase = None
+        self.samples = []
+        self.stop_flag = False
+
+    def run(self):
+        while not self.stop_flag:
+            phase = self.phase
+            r = subprocess.run(["docker", "stats", "--no-stream", "--format", "{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}"],
+                               capture_output=True, text=True, encoding="utf-8")
+            if phase:
+                for line in r.stdout.splitlines():
+                    name, cpu, mem = (line.split("|") + ["", "", ""])[:3]
+                    if not name.startswith(PROJECT + "-"):
+                        continue
+                    try:
+                        cpu_v = float(cpu.strip("%"))
+                        used = mem.split("/")[0].strip()
+                        mb = float(used[:-3]) * (1024 if used.endswith("GiB") else 1) if used.endswith(("MiB", "GiB")) else 0.0
+                    except ValueError:
+                        continue
+                    self.samples.append((phase, name[len(PROJECT) + 1:].rsplit("-", 1)[0], cpu_v, mb))
+            time.sleep(1)
+
+    def summary(self, phase):
+        rows = {}
+        for p, container, cpu, mb in self.samples:
+            if p == phase:
+                rows.setdefault(container, []).append((cpu, mb))
+        return {c: (sum(x[0] for x in v) / len(v), max(x[0] for x in v), sum(x[1] for x in v) / len(v), max(x[1] for x in v))
+                for c, v in rows.items()}
+
+
+def append_csv(name, row):
+    path = os.path.join(RES, name)
+    new = not os.path.exists(path)
+    with open(path, "a", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(row.keys()))
+        if new:
+            w.writeheader()
+        w.writerow(row)
+
+
+def run_k6(version, rate, duration, name, funds_fail=0.0):
+    cmd = ["docker", "run", "--rm", "--network", f"{PROJECT}_default",
+           "-v", f"{os.path.join(HERE, 'k6')}:/scripts", "-v", f"{WORK}:/data", "-v", f"{os.path.join(RES, 'k6')}:/out",
+           "grafana/k6:0.54.0", "run", "-q", "-e", f"VERSION={version}", "-e", f"RATE={rate}", "-e", f"DURATION={duration}",
+           "-e", f"NAME={name}", "-e", f"FUNDS_FAIL={funds_fail}", "/scripts/saga.js"]
+    return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+
+
+def k6_result(name):
+    with open(os.path.join(RES, "k6", f"{name}.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def db_now(e):
+    return sql(e, "transfer-db", "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
+
+
+def drain(e, t0, t1, limit=240):
+    for _ in range(limit):
+        n = int(sql(e, "transfer-db", f"SELECT count(*) FROM transfers WHERE created_at >= '{t0}' AND created_at < '{t1}' AND status IN {WAITING}"))
+        if n == 0:
+            return 0
+        time.sleep(1)
+    return n
+
+
+def collect(e, policy, rep, experiment, rate, t0, t1, tdrain, k6name, sampler, phase):
+    w = f"created_at >= '{t0}' AND created_at < '{t1}'"
+    row = sql(e, "transfer-db", f"""
+        SELECT count(*),
+          count(*) FILTER (WHERE status='COMPLETED'), count(*) FILTER (WHERE status='REJECTED'),
+          count(*) FILTER (WHERE status='FAILED'), count(*) FILTER (WHERE status='MANUAL_REVIEW'),
+          count(*) FILTER (WHERE status='ACTION_REQUIRED'), count(*) FILTER (WHERE status IN {WAITING}),
+          percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM completed_at - created_at)) FILTER (WHERE status='COMPLETED'),
+          percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM completed_at - created_at)) FILTER (WHERE status='COMPLETED'),
+          percentile_cont(0.99) WITHIN GROUP (ORDER BY extract(epoch FROM completed_at - created_at)) FILTER (WHERE status='COMPLETED'),
+          avg(extract(epoch FROM completed_at - created_at)) FILTER (WHERE status='COMPLETED'),
+          avg(extract(epoch FROM completed_at - created_at)) FILTER (WHERE completed_at IS NOT NULL),
+          extract(epoch FROM max(completed_at) FILTER (WHERE status='COMPLETED') - min(created_at)),
+          count(*) FILTER (WHERE saga_mode='SPECULATIVE'), avg(risk_estimate)
+        FROM transfers WHERE {w}""").split("|")
+    n = int(row[0] or 0)
+    num = lambda x: float(x) if x not in ("", None) else None
+    comp = int(sql(e, "transfer-db", f"SELECT count(*) FROM transfer_history h JOIN transfers t ON t.id = h.transfer_id WHERE t.{w} AND h.to_status='COMPENSATING'") or 0)
+    wasted = int(sql(e, "transfer-db", f"SELECT count(*) FROM transfer_history h JOIN transfers t ON t.id = h.transfer_id WHERE t.{w} AND h.to_status='COMPENSATING' AND t.saga_mode='SPECULATIVE' AND t.fraud_outcome IN ('REJECTED','REVIEW')") or 0)
+    saga_topics = ("account.commands", "account.replies", "fraud.commands", "fraud.events", "transfer.choreography")
+    msgs = {}
+    for db in ("transfer-db", "account-db", "fraud-db"):
+        out = sql(e, db, f"SELECT topic, count(*) FROM outbox_events WHERE created_at >= '{t0}' AND created_at < '{tdrain}' GROUP BY topic")
+        for line in filter(None, out.splitlines()):
+            topic, c = line.split("|")
+            msgs[topic] = msgs.get(topic, 0) + int(c)
+    saga_msgs = sum(v for k, v in msgs.items() if k in saga_topics)
+    writes = 0
+    for db, tables in (("transfer-db", [("transfers", "created_at"), ("transfer_history", "occurred_at"), ("outbox_events", "created_at"), ("processed_messages", "processed_at")]),
+                       ("account-db", [("ledger_entries", "booked_at"), ("fund_reservations", "created_at"), ("outbox_events", "created_at"), ("processed_messages", "processed_at")]),
+                       ("fraud-db", [("fraud_checks", "checked_at"), ("outbox_events", "created_at"), ("processed_messages", "processed_at")])):
+        q = " + ".join(f"(SELECT count(*) FROM {t} WHERE {c} >= '{t0}' AND {c} < '{tdrain}')" for t, c in tables)
+        writes += int(sql(e, db, f"SELECT {q}"))
+    k = k6_result(k6name) if k6name else {}
+    res = sampler.summary(phase)
+    cpu_total = sum(v[0] for v in res.values())
+    mem_total = sum(v[2] for v in res.values())
+    out = {
+        "policy": policy, "rep": rep, "experiment": experiment, "rate": rate,
+        "transfers": n, "completed": int(row[1] or 0), "rejected": int(row[2] or 0), "failed": int(row[3] or 0),
+        "manual_review": int(row[4] or 0), "action_required": int(row[5] or 0), "unsettled": int(row[6] or 0),
+        "e2e_p50_ms": round(num(row[7]) * 1000, 1) if num(row[7]) is not None else None,
+        "e2e_p95_ms": round(num(row[8]) * 1000, 1) if num(row[8]) is not None else None,
+        "e2e_p99_ms": round(num(row[9]) * 1000, 1) if num(row[9]) is not None else None,
+        "e2e_avg_ms": round(num(row[10]) * 1000, 1) if num(row[10]) is not None else None,
+        "e2e_all_terminal_avg_ms": round(num(row[11]) * 1000, 1) if num(row[11]) is not None else None,
+        "throughput_completed_per_s": round(int(row[1] or 0) / num(row[12]), 2) if num(row[12]) else None,
+        "speculative_share": round(int(row[13] or 0) / n, 4) if n else None,
+        "avg_risk_estimate": round(num(row[14]), 5) if num(row[14]) is not None else None,
+        "compensations": comp, "compensations_per_1000": round(comp * 1000 / n, 2) if n else None,
+        "wasted_reservations": wasted,
+        "saga_messages_per_transfer": round(saga_msgs / n, 3) if n else None,
+        "all_messages_per_transfer": round(sum(msgs.values()) / n, 3) if n else None,
+        "db_rows_per_transfer": round(writes / n, 3) if n else None,
+        "accept_p50_ms": k.get("acceptMs", {}).get("p50"), "accept_p95_ms": k.get("acceptMs", {}).get("p95"),
+        "accept_p99_ms": k.get("acceptMs", {}).get("p99"), "http_error_share": k.get("failedShare"),
+        "k6_sent": k.get("sent"), "k6_dropped": k.get("droppedIterations"),
+        "cpu_total_pct": round(cpu_total, 1), "mem_total_mb": round(mem_total, 1),
+        "cpu_transfer_pct": round(res.get("transfer-service", (0,))[0], 1),
+        "cpu_account_pct": round(res.get("account-service", (0,))[0], 1),
+        "cpu_kafka_pct": round(res.get("kafka", (0,))[0], 1),
+        "t0": t0, "t1": t1,
+    }
+    append_csv("runs.csv", out)
+    for container, (cpu_avg, cpu_max, mem_avg, mem_max) in sorted(res.items()):
+        append_csv("resources.csv", {"policy": policy, "rep": rep, "experiment": experiment, "rate": rate, "container": container,
+                                     "cpu_avg_pct": round(cpu_avg, 2), "cpu_max_pct": round(cpu_max, 2),
+                                     "mem_avg_mb": round(mem_avg, 1), "mem_max_mb": round(mem_max, 1)})
+    msg_row = {"policy": policy, "rep": rep, "experiment": experiment, "rate": rate, "transfers": n}
+    msg_row.update({t: msgs.get(t, 0) for t in saga_topics + ("transfer.events", "transaction.events", "account.events")})
+    append_csv("messages.csv", msg_row)
+    log(f"  {policy} r{rep} {experiment} @{rate}/s: n={n} done={out['completed']} rej={out['rejected']} "
+        f"e2e p50/p95={out['e2e_p50_ms']}/{out['e2e_p95_ms']} ms comp={comp} spec={out['speculative_share']} msgs/tr={out['saga_messages_per_transfer']}")
+    return out
+
+
+def drift_timeseries(e, policy, rep, t0, t1):
+    out = sql(e, "transfer-db", f"""
+        SELECT floor(extract(epoch FROM t.created_at - '{t0}'::timestamptz) / 10) * 10 AS b, count(*),
+          avg((t.saga_mode = 'SPECULATIVE')::int), avg(t.risk_estimate),
+          percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM t.completed_at - t.created_at)) FILTER (WHERE t.status='COMPLETED'),
+          sum((SELECT count(*) FROM transfer_history h WHERE h.transfer_id = t.id AND h.to_status = 'COMPENSATING')),
+          avg((t.status = 'REJECTED')::int)
+        FROM transfers t WHERE t.created_at >= '{t0}' AND t.created_at < '{t1}' GROUP BY 1 ORDER BY 1""")
+    for line in filter(None, out.splitlines()):
+        b, n, spec, p, p95, comp, rej = (line.split("|") + [""] * 7)[:7]
+        n = int(n)
+        append_csv("drift_timeseries.csv", {
+            "policy": policy, "rep": rep, "t_s": int(float(b)), "transfers": n,
+            "speculative_share": round(float(spec), 4) if spec else None,
+            "risk_estimate": round(float(p), 5) if p else None,
+            "e2e_p95_ms": round(float(p95) * 1000, 1) if p95 else None,
+            "compensations_per_1000": round(int(comp or 0) * 1000 / n, 2) if n else None,
+            "reject_share": round(float(rej), 4) if rej else None})
+
+
+def session(policy, version, policy_env, rep):
+    e = env(policy_env)
+    log(f"=== {policy} rep {rep}: start (results: {RES})")
+    dc(e, "--profile", "apps", "down", "-v")
+    dc(e, "--profile", "apps", "up", "-d", "--build", "--wait", "--wait-timeout", "400", check=True)
+    c1, c2, op, adm = token("client1"), token("client2"), token("operator"), token("admin")
+    sources = [http("POST", "/api/v1/accounts", c1, {"ownerId": U1, "currency": "UAH", "name": f"src{i}"})[1]["id"] for i in range(SOURCES)]
+    empty = http("POST", "/api/v1/accounts", c1, {"ownerId": U1, "currency": "UAH", "name": "empty"})[1]["id"]
+    dests = [http("POST", "/api/v1/accounts", c2, {"ownerId": U2, "currency": "UAH", "name": f"dst{i}"})[1]["id"] for i in range(DESTINATIONS)]
+    for s in sources:
+        assert http("POST", f"/api/v1/accounts/{s}/deposits", op, {"amount": 1000000, "currency": "UAH"},
+                    {"Idempotency-Key": str(uuid.uuid4())})[0] == 201
+    os.makedirs(WORK, exist_ok=True)
+    with open(os.path.join(WORK, "accounts.json"), "w", encoding="utf-8") as f:
+        json.dump({"sources": sources, "empty": empty, "destinations": dests}, f)
+
+    # розігрів: по одному переказу кожному отримувачу (отримувачі стають «відомими», JVM прогріті)
+    tw0 = db_now(e)
+    for i, d in enumerate(dests):
+        http("POST", f"/api/{version}/transfers", c1, {"sourceAccountId": sources[i % SOURCES], "destinationAccountId": d,
+             "amount": {"value": 1.00, "currency": "UAH"}}, {"Idempotency-Key": str(uuid.uuid4())})
+    drain(e, tw0, db_now(e))
+    time.sleep(3)
+
+    sampler = StatsSampler()
+    sampler.start()
+
+    def block(accounts, on):
+        for a in accounts:
+            if on:
+                http("POST", "/api/v1/fraud/blocklist", adm, {"accountId": a, "reason": "experiment"})
+            else:
+                http("DELETE", f"/api/v1/fraud/blocklist/{a}", adm)
+
+    # ---- дрейф ризику: 2 % -> 30 % -> 2 % відмов антифроду (чорний список отримувачів), 20 переказів/с, 180 с
+    block(dests[:1], True)
+    name = f"{policy}_r{rep}_drift"
+    sampler.phase = "drift"
+    t0 = db_now(e)
+    p = run_k6(version, 20, f"{3 * DRIFT_PHASE_S}s", name)
+    time.sleep(DRIFT_PHASE_S)
+    block(dests[1:15], True)
+    time.sleep(DRIFT_PHASE_S)
+    block(dests[1:15], False)
+    p.communicate()
+    t1 = db_now(e)
+    drain(e, t0, t1)
+    tdrain = db_now(e)
+    sampler.phase = None
+    collect(e, policy, rep, "drift", 20, t0, t1, tdrain, name, sampler, "drift")
+    drift_timeseries(e, policy, rep, t0, t1)
+    block(dests[:1], False)
+    time.sleep(5)
+
+    # ---- розгортка навантаження без відмов
+    for rate in SWEEP_RATES:
+        name = f"{policy}_r{rep}_load{rate}"
+        phase = f"load{rate}"
+        sampler.phase = phase
+        t0 = db_now(e)
+        run_k6(version, rate, f"{LOAD_S}s", name).communicate()
+        t1 = db_now(e)
+        drain(e, t0, t1)
+        tdrain = db_now(e)
+        sampler.phase = None
+        collect(e, policy, rep, "load", rate, t0, t1, tdrain, name, sampler, phase)
+        time.sleep(5)
+
+    # ---- частка відмов: 20 % антифрод (10 з 50 отримувачів у чорному списку) + 10 % брак коштів, 20 переказів/с
+    block(dests[:10], True)
+    name = f"{policy}_r{rep}_failmix"
+    sampler.phase = "failmix"
+    t0 = db_now(e)
+    run_k6(version, 20, f"{LOAD_S}s", name, funds_fail=0.1).communicate()
+    t1 = db_now(e)
+    drain(e, t0, t1)
+    tdrain = db_now(e)
+    sampler.phase = None
+    collect(e, policy, rep, "failmix", 20, t0, t1, tdrain, name, sampler, "failmix")
+    block(dests[:10], False)
+    sampler.stop_flag = True
+
+    copy_csv(e, "transfer-db", "SELECT id, saga_version, saga_mode, status, reason, created_at, completed_at, risk_bucket, "
+             "risk_estimate, decision_reason, fraud_outcome, funds_outcome FROM transfers ORDER BY created_at",
+             os.path.join(RES, "raw", f"transfers_{policy}_r{rep}.csv"))
+    errors = {s: sum(1 for l in dc(e, "logs", "--no-color", s).stdout.splitlines() if " ERROR " in l)
+              for s in ["api-gateway", "account-service", "transfer-service", "transaction-service", "fraud-service"]}
+    money = sql(e, "account-db", "SELECT (SELECT sum(balance) FROM accounts) - (SELECT sum(amount) FROM deposits), "
+                                 "(SELECT count(*) FROM fund_reservations WHERE status='RESERVED')")
+    append_csv("sessions.csv", {"policy": policy, "rep": rep, "money_balance_minus_deposits": money.split("|")[0],
+                                "reservations_left": money.split("|")[1], "errors": json.dumps(errors)})
+    log(f"=== {policy} rep {rep}: done; money diff={money}; errors={errors}")
+    dc(e, "--profile", "apps", "down", "-v")
+
+
+def main():
+    reps = int(sys.argv[1]) if len(sys.argv) > 1 else 3
+    for d in ("k6", "raw", "done"):
+        os.makedirs(os.path.join(RES, d), exist_ok=True)
+    for rep in range(1, reps + 1):
+        for policy, version, penv in (POLICIES[1:3] if PILOT else POLICIES):
+            marker = os.path.join(RES, "done", f"{policy}_r{rep}")
+            if os.path.exists(marker):
+                continue
+            session(policy, version, penv, rep)
+            open(marker, "w").close()
+    dc(env({}), "--profile", "apps", "down", "-v", "--rmi", "local")
+    # --rmi local лишає образи, зібрані compose під іменем проєкту (bank-exp-<сервіс>:latest) - прибираємо явно
+    images = subprocess.run(["docker", "images", "--format", "{{.Repository}}", "--filter", f"reference={PROJECT}-*"],
+                            capture_output=True, text=True).stdout.split()
+    if images:
+        subprocess.run(["docker", "image", "rm", *images], capture_output=True)
+    log("all sessions done")
+
+
+if __name__ == "__main__":
+    main()

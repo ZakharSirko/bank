@@ -1,0 +1,19 @@
+{
+  "name": "v3-conservative_r3_load30",
+  "version": "v3",
+  "rate": 30,
+  "duration": "60s",
+  "fundsFail": 0,
+  "sent": 1801,
+  "accepted": 1801,
+  "acceptedPerSecond": 29.992403357212677,
+  "failedShare": 0,
+  "acceptMs": {
+    "avg": 10.9202696685175,
+    "p50": 10.120505,
+    "p95": 15.762811,
+    "p99": 21.533938,
+    "max": 45.434136
+  },
+  "droppedIterations": 0
+}

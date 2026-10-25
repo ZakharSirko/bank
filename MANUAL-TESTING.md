@@ -55,7 +55,7 @@ $env:SAGA_MAX_ATTEMPTS = "2"
 
 ## s1. Запуск
 
-**1.1. Збірка jar** (образи Docker копіюють готовий jar; тести тут пропускаємо — див. s10):
+**1.1. Збірка jar** (образи Docker копіюють готовий jar; тести тут пропускаємо — див. s11):
 
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Java\jdk-25"
@@ -787,9 +787,164 @@ docker compose exec -T transfer-service curl -s http://localhost:9090/actuator/h
 
 ---
 
-## s10. Звірка й завершення
+## s10. Три версії саги
 
-**10.1. Гроші не з'являються і не зникають:**
+Переказ можна створити трьома версіями саги — тіло, заголовки, ідемпотентність і права однакові, читання й історія спільні
+(`/api/v1/transfers/{id}`, поле `sagaVersion`):
+
+| Ендпоінт | Версія | Як рухається сага |
+|---|---|---|
+| `POST /api/v1/transfers` | v1, оркестрація | transfer-service послідовно надсилає команди: антифрод → резерв → зарахування → списання; повтори й компенсації за таймаутом |
+| `POST /api/v2/transfers` | v2, хореографія | центрального координатора немає: учасники реагують на події один одного в топіку `transfer.choreography`; статус переказу — проєкція цих подій, є лише watchdog |
+| `POST /api/v3/transfers` | v3, RASS | для кожного переказу обирається режим: `SPECULATIVE` (антифрод ∥ резерв, далі атомарний розрахунок `SettleTransfer`) або `CONSERVATIVE` (послідовно) — за онлайн-оцінкою ризику відмови p̂ і виміряними витратами |
+
+Порівняльні вимірювання (навантаження, відмови, дрейф ризику, збої) — `SAGA-COMPARISON-REPORT.md`.
+
+**10.1. Один переказ трьома версіями** (client2, Bob → Alice по 10.00):
+
+```powershell
+function New-TransferV($V, $Token, $From, $To, $Amount) {
+    Api POST "/api/$V/transfers" $Token @{ sourceAccountId = $From; destinationAccountId = $To;
+        amount = @{ value = $Amount; currency = "UAH" } } @{ "Idempotency-Key" = [guid]::NewGuid().ToString() }
+}
+function Show-Saga($Id, $Token) {
+    Wait-Transfer $Id $Token | Out-Null
+    $t = (Api GET "/api/v1/transfers/$Id" $Token).Body
+    $h = ((Api GET "/api/v1/transfers/$Id/history" $Token).Body | ForEach-Object { $_.to }) -join " -> "
+    $ms = [int]([datetime]$t.completedAt - [datetime]$t.createdAt).TotalMilliseconds
+    "{0} {1,-9} mode={2,-12} {3,5} мс  {4}" -f $t.sagaVersion, $t.status, $t.sagaMode, $ms, $h
+}
+$TRV = @{}
+foreach ($v in "v1", "v2", "v3") { $r = New-TransferV $v $T2 $ACC2 $ACC1 10.00; "$v -> $($r.Status)"; $TRV[$v] = $r.Body.id }
+foreach ($v in "v1", "v2", "v3") { Show-Saga $TRV[$v] $T2 }
+Sql "transfer-db" "SELECT saga_version, saga_mode, risk_bucket, risk_estimate, decision_reason FROM transfers WHERE id = '$($TRV.v3)'"
+```
+Очікувано: тричі `202`; усі `COMPLETED` з однаковим результатом для балансів, але різним шляхом:
+v1 `FRAUD_CHECK -> RESERVING -> CREDITING -> COMPLETING -> COMPLETED` (як у 4.1); v2 — ті самі стани, але це проєкція подій учасників;
+v3 `SCREENING -> SETTLING -> COMPLETED`, `mode=SPECULATIVE`: антифрод і резерв ідуть паралельно, зарахування і списання — одна
+локальна транзакція account-service. У БД для v3: кошик ризику `lt1k|known` (сума до 1 000, відомий отримувач),
+`risk_estimate` ≈ `0.1` (апріорна оцінка Beta(1, 9)) і причина рішення `RULE pC=…<…`: очікувана вартість марної спекуляції
+p̂·C_comp менша за зважений виграш у затримці λ·ΔL. Приклад:
+```text
+v1 -> 202
+v2 -> 202
+v3 -> 202
+v1 COMPLETED mode=              2048 мс  FRAUD_CHECK -> RESERVING -> CREDITING -> COMPLETING -> COMPLETED
+v2 COMPLETED mode=              1974 мс  FRAUD_CHECK -> RESERVING -> CREDITING -> COMPLETING -> COMPLETED
+v3 COMPLETED mode=speculative    874 мс  SCREENING -> SETTLING -> COMPLETED
+PARALLEL|SPECULATIVE|lt1k|known|0.10000|RULE pC=152<160
+```
+
+**10.2. v3 вчиться на відмовах.** Bob у чорному списку антифроду; client1 двічі переказує йому v3:
+
+```powershell
+(Api POST "/api/v1/fraud/blocklist" $TAD @{ accountId = $ACC2; reason = "saga v3 demo" }).Status
+$a = (New-TransferV "v3" $T1 $ACC1 $ACC2 10.00).Body.id; Show-Saga $a $T1
+$b = (New-TransferV "v3" $T1 $ACC1 $ACC2 10.00).Body.id; Show-Saga $b $T1
+(Api DELETE "/api/v1/fraud/blocklist/$ACC2" $TAD).Status
+Sql "transfer-db" "SELECT saga_mode, risk_estimate, decision_reason, reason FROM transfers WHERE id IN ('$a', '$b') ORDER BY created_at"
+Sql "transfer-db" "SELECT bucket, round(alpha::numeric, 3), round(beta::numeric, 3), observations FROM saga_risk_stats ORDER BY 1"
+Balance $T1 $ACC1 | Format-Table -AutoSize
+```
+Очікувано: `201`; перший переказ — `REJECTED`, `mode=SPECULATIVE`, `SCREENING -> COMPENSATING -> REJECTED`: резерв уже зроблено,
+поки антифрод відмовив, тож його знято (марна спекуляція, компенсація); оцінка кошика зростає (α + 1), p̂ перевищує поріг
+p* = λ·ΔL / C_comp ≈ 0.1, і другий такий самий переказ іде `mode=CONSERVATIVE`, `FRAUD_CHECK -> REJECTED` — без резерву й без
+компенсації; `204`. У `saga_risk_stats` для `lt1k|known` 3 спостереження. Баланс Alice не змінився, `reserved = 0.0000`.
+(З імовірністю ε = 5 % режим обирається випадково — дослідження; тоді `decision_reason = EXPLORATION`, і другий переказ
+може піти спекулятивно.) У прикладі видно поріг: p̂·C_comp = 135 < λ·ΔL = 153 для першого, 238 ≥ 146 для другого. Приклад:
+```text
+201
+v3 REJECTED  mode=speculative    849 мс  SCREENING -> COMPENSATING -> REJECTED
+v3 REJECTED  mode=conservative   694 мс  FRAUD_CHECK -> REJECTED
+204
+SPECULATIVE|0.09091|RULE pC=135<153|FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100
+CONSERVATIVE|0.16681|RULE pC=238>=146|FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100
+lt1k|known|2.990|9.980|3
+
+name        balance reserved availableBalance status
+----        ------- -------- ---------------- ------
+Alice main 731.0000   0.0000         731.0000 ACTIVE
+```
+
+**10.3. Метрики за версіями** (Prometheus з s9; мітки `saga_version`, `saga_mode`):
+
+```powershell
+Start-Sleep 15
+Prom 'sum by (saga_version, saga_mode, status) (bank_transfer_saga_duration_seconds_count)'
+Prom 'sum by (saga_version, saga_mode) (bank_transfer_saga_duration_seconds_sum) / sum by (saga_version, saga_mode) (bank_transfer_saga_duration_seconds_count)'
+Prom 'sum by (saga_version, saga_mode) (bank_transfer_compensations_total)'
+Prom 'sum by (saga_version) (bank_transfer_wasted_reservations_total)'
+Prom 'sum by (saga_version, type) (bank_saga_messages_total)'
+Prom 'sum by (saga_mode, reason) (bank_rass_decisions_total)'
+Prom 'bank_rass_risk_estimate'
+Prom 'bank_rass_latency_gain_milliseconds'; Prom 'bank_rass_compensation_cost_milliseconds'
+```
+Очікувано: кінцеві стани з розбивкою за версією й режимом (v1/v2 — `saga_mode=none`); середня тривалість саги, с;
+компенсації v3 `speculative` — `1` (10.2) і `bank_transfer_wasted_reservations_total{saga_version="v3"}` — `1`; повідомлення,
+які надіслав transfer-service: v1 — команди `CheckFraud`, `ReserveFunds`, `CreditBeneficiary`, `ConfirmDebit`; v2 — лише
+`TransferRequested` (далі учасники самі); v3 — `CheckFraud`, `ReserveFunds`, `SettleTransfer`, `ReleaseFunds`; рішення RASS
+`rule`; p̂ за кошиками (`lt1k|known` вище за решту, що лишились на апріорних 0.1); ΔL і C_comp — ковзні середні виміряних затримок, мс. Приклад:
+```text
+saga_mode=none,saga_version=v1,status=COMPLETED -> 3
+saga_mode=none,saga_version=v2,status=COMPLETED -> 1
+saga_mode=speculative,saga_version=v3,status=COMPLETED -> 1
+saga_mode=speculative,saga_version=v3,status=REJECTED -> 1
+saga_mode=conservative,saga_version=v3,status=REJECTED -> 1
+saga_mode=none,saga_version=v1 -> 1.9716003196666667
+saga_mode=none,saga_version=v2 -> 1.973882215
+saga_mode=speculative,saga_version=v3 -> 0.8616226655000001
+saga_mode=conservative,saga_version=v3 -> 0.693532497
+saga_mode=speculative,saga_version=v3 -> 1
+saga_version=v3 -> 1
+saga_version=v1,type=CheckFraud -> 3
+saga_version=v1,type=ConfirmDebit -> 3
+saga_version=v1,type=CreditBeneficiary -> 3
+saga_version=v1,type=ReserveFunds -> 3
+saga_version=v2,type=TransferRequested -> 1
+saga_version=v3,type=CheckFraud -> 3
+saga_version=v3,type=ReserveFunds -> 2
+saga_version=v3,type=SettleTransfer -> 1
+saga_version=v3,type=ReleaseFunds -> 1
+reason=rule,saga_mode=speculative -> 2
+reason=rule,saga_mode=conservative -> 1
+application=transfer-service,bucket=10k-50k|known -> 0.1
+…
+application=transfer-service,bucket=lt1k|known -> 0.2305302195048612
+application=transfer-service,bucket=lt1k|new -> 0.1
+application=transfer-service -> 726.84
+application=transfer-service -> 1420.3400000000001
+```
+
+**10.4. Без координатора: зупинка антифроду в v2.** У v1 оркестратор повторює команду й за таймаутом віддає переказ на ручну
+перевірку (4.9). У v2 повторювати нікому — є лише watchdog (`SAGA_CHOREOGRAPHY_STALL_TIMEOUT`, типово 60 с):
+
+```powershell
+docker compose stop fraud-service
+$sw = [Diagnostics.Stopwatch]::StartNew()
+$c = (New-TransferV "v2" $T2 $ACC2 $ACC1 5.00).Body.id
+for ($i = 0; $i -lt 120; $i++) { $t = (Api GET "/api/v1/transfers/$c" $T2).Body; if ($t.status -ne "FRAUD_CHECK") { break }; Start-Sleep 1 }
+"$($t.status) $($t.reason) за $([int]$sw.Elapsed.TotalSeconds) с"
+docker compose start fraud-service
+for ($i = 0; $i -lt 90; $i++) { if ((Api GET "/api/v1/transfers/$c" $T2).Body.status -eq "COMPLETED") { break }; Start-Sleep 1 }
+Show-Saga $c $T2
+docker compose logs --no-color transfer-service | Select-String "$c.*no events" | ForEach-Object { ($_.Line -split " : ")[-1] }
+```
+Очікувано: `ACTION_REQUIRED STALLED_IN_FRAUD_CHECK за ~60–70 с` — лише позначка для оператора, жодної дії; подія
+`TransferRequested` тим часом чекає в Kafka. Після старту fraud-service обробляє її, учасники продовжують ланцюжок, і проєкція
+доводить переказ від стану, де він застряг: `COMPLETED` (тривалість у `Show-Saga` — до першого кінцевого стану, тобто до
+`ACTION_REQUIRED`, ~60 000 мс), в історії `… FRAUD_CHECK -> ACTION_REQUIRED -> RESERVING -> CREDITING ->
+COMPLETING -> COMPLETED`; у лозі — попередження watchdog. Приклад:
+```text
+ACTION_REQUIRED STALLED_IN_FRAUD_CHECK за 61 с
+v2 COMPLETED mode=             60181 мс  FRAUD_CHECK -> ACTION_REQUIRED -> RESERVING -> CREDITING -> COMPLETING -> COMPLETED
+Transfer 89069ae0-ea01-496b-94a4-6251ae29b520 [v2] has had no events in FRAUD_CHECK for PT1M
+```
+
+---
+
+## s11. Звірка й завершення
+
+**11.1. Гроші не з'являються і не зникають:**
 
 ```powershell
 Start-Sleep 5
@@ -805,27 +960,27 @@ Sql "fraud-db" "SELECT decision, count(*) FROM fraud_checks GROUP BY 1 ORDER BY 
 ```
 Очікувано: сума балансів `201050.0000` = сума поповнень (`3|201050.0000`): гроші в системі з'являються лише через поповнення;
 сума `CREDIT` мінус сума `DEBIT` у ledger теж `201050` (кожен переказ — пара CREDIT/DEBIT, поповнення — лише CREDIT;
-приклад: `CREDIT|13|276406.0000`, `DEBIT|10|75356.0000`);
-резерви лише `CONFIRMED` і `RELEASED` (жодного `RESERVED`); неопублікованих outbox-повідомлень `0` у трьох БД;
+приклад: `CREDIT|17|276441.0000`, `DEBIT|14|75391.0000`);
+резерви лише `CONFIRMED` і `RELEASED` (жодного `RESERVED`; `RELEASED` — і марний спекулятивний резерв v3 з 10.2); неопублікованих outbox-повідомлень `0` у трьох БД;
 статуси переказів — `COMPLETED`, `REJECTED` (INSUFFICIENT_FUNDS, NOT_ACCOUNT_OWNER, `FRAUD_REJECT:…`, коментар оператора з 4.9),
 `FAILED` (BENEFICIARY_NOT_ACTIVE), можливо `MANUAL_REVIEW` (`FRAUD_REVIEW:HIGH_FREQUENCY…` з 8.2); рішення антифроду —
-переважно `APPROVE`, `REJECT` 2 (4.5, 4.7), `REVIEW` 1 (4.4) плюс перекази з 8.2/8.5, якщо спрацювала частота. Приклад:
+переважно `APPROVE`, `REJECT` 4 (4.5, 4.7 і два перекази v3 з 10.2), `REVIEW` 1 (4.4) плюс перекази з 8.2/8.5, якщо спрацювала частота. Приклад:
 ```text
-COMPLETED|-|9
+COMPLETED|-|13
 FAILED|BENEFICIARY_NOT_ACTIVE|1
 MANUAL_REVIEW|FRAUD_REVIEW:HIGH_FREQUENCY;score=50|4
-REJECTED|FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100|1
+REJECTED|FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100|3
 REJECTED|FRAUD_REJECT:VERY_LARGE_AMOUNT,HIGH_VOLUME;score=150|1
 REJECTED|INSUFFICIENT_FUNDS|1
 REJECTED|NOT_ACCOUNT_OWNER|1
 REJECTED|fraud check was unavailable|1
 0
-APPROVE|12
-REJECT|2
+APPROVE|16
+REJECT|4
 REVIEW|5
 ```
 
-**10.2. Логи без помилок:**
+**11.2. Логи без помилок:**
 
 ```powershell
 foreach ($s in "api-gateway", "account-service", "transfer-service", "transaction-service", "fraud-service") {
@@ -835,28 +990,31 @@ docker compose logs --no-color transfer-service | Select-String " ERROR " -CaseS
 ```
 Очікувано: `0` для всіх, крім transfer-service — там `1`: `Transfer … stuck in FRAUD_CHECK after 2 attempts` з кроку 4.9 (так оркестратор
 позначає ескалацію на ручну перевірку, це очікувано). `-CaseSensitive` обов'язковий: без нього рахуються INFO-рядки Kafka зі словом «error».
-Попередження (`WARN`) про недоступний Redis/сервіс після кроків 7.3 і 8.3 — нормальні.
+Попередження (`WARN`) про недоступний Redis/сервіс після кроків 7.3 і 8.3 і попередження watchdog v2 з 10.4 — нормальні;
+розділ s10 рядків `ERROR` не додає.
 
-**10.3. Автотести** (за бажання; потребують Docker, ~5 хв):
+**11.3. Автотести** (за бажання; потребують Docker, ~5 хв):
 
 ```ps1
 foreach ($m in "api-gateway", "account-service", "transfer-service", "transaction-service", "fraud-service") {
     Push-Location $m; & $MVN test; Pop-Location
 }
 ```
-Очікувано: `BUILD SUCCESS` у всіх: 18 + 67 + 82 + 47 + 40 = 254 тести (разом із контрактними тестами Kafka-повідомлень
+Очікувано: `BUILD SUCCESS` у всіх: 19 + 72 + 108 + 47 + 42 = 288 тестів (разом із контрактними тестами Kafka-повідомлень
 `KafkaContractTest`, що перевіряють JSON Schema з теки `contracts/kafka`).
 
-Системні тести відмовостійкості (за бажання, ~5 хв; потребують зібраних jar account-, transfer- і fraud-service з кроку 1.1):
+Системні тести відмовостійкості (за бажання, ~20 хв: ті самі 6 сценаріїв для кожної з трьох версій саги; потребують зібраних jar account-, transfer- і fraud-service з кроку 1.1):
 
 ```ps1
 Push-Location system-tests; & $MVN test; Pop-Location
 ```
-Очікувано: `Tests run: 6, Failures: 0` і в журналі рядки на кшталт `[kafka outage 10s] 12 transfers: {COMPLETED=12}; invariant violations: []`
-(затримки й обриви Kafka, обрив БД рахунків, Redis, падіння account-service між зарахуванням і списанням — `RESILIENCE-REPORT.md`).
+Очікувано: `Tests run: 18, Failures: 0` і в журналі рядки на кшталт `[v1 kafka outage] … settled before recovery: 0/12` (обрив справжній)
+і `[v1 kafka outage 10s] 12 transfers: {COMPLETED=12}; settled in 4.2 s; invariant violations: []`
+(затримки й обриви Kafka, обрив БД рахунків, Redis, падіння account-service між зарахуванням і списанням — `RESILIENCE-REPORT.md`; підсумки за версіями — у
+`system-tests/target/resilience-results.csv` і `SAGA-COMPARISON-REPORT.md`, розд. 5.5).
 Навантажувальний тест (k6) — `load/README.md`.
 
-**10.4. Зупинка й прибирання:**
+**11.4. Зупинка й прибирання:**
 
 ```powershell
 docker compose --profile apps --profile observability down -v --rmi local
