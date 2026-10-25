@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -107,6 +108,22 @@ abstract class SagaResilienceTest {
         return statuses;
     }
 
+    /** Скільки переказів уже дійшли до кінцевого стану (контроль, що збій справжній і влучив посеред саги). */
+    long settledCount(List<UUID> ids) throws Exception {
+        long n = 0;
+        for (UUID id : ids) {
+            if (BankApi.SETTLED.contains(api.status(id))) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** Затримка 1 с на все, що Kafka віддає клієнтам: сага стає повільною, і збій точно влучає посеред неї. */
+    void slowKafka() throws Exception {
+        stack.kafkaProxy.toxics().latency("kafka-slow-down", ToxicDirection.DOWNSTREAM, 1000);
+    }
+
     @Test
     @Order(1)
     void baseline_allTransfersComplete() throws Exception {
@@ -132,9 +149,10 @@ abstract class SagaResilienceTest {
     @Order(3)
     void kafkaOutage_midSaga_transfersCompleteAfterReconnect() throws Exception {
         Pair p = pair();
+        slowKafka();                               // кожен крок саги довший за 300 мс: обрив гарантовано посеред саги
         long t0 = System.nanoTime();
         List<UUID> ids = transfers(p, 12);
-        Thread.sleep(300);                         // частина переказів уже посеред саги
+        Thread.sleep(300);
         long t1 = System.nanoTime();
         // «кабель до Kafka перерізано» для всіх сервісів: дані в наявних з'єднаннях не проходять (timeout-toxic з 0 -
         // з'єднання висить без RST, як при мережевому розриві), нові з'єднання не приймаються (disable)
@@ -142,13 +160,7 @@ abstract class SagaResilienceTest {
         stack.kafkaProxy.toxics().timeout("kafka-blackhole-up", ToxicDirection.UPSTREAM, 0);
         stack.kafkaProxy.disable();
         Thread.sleep(10_000);
-        long settledDuringOutage = ids.stream().filter(id -> {
-            try {
-                return BankApi.SETTLED.contains(api.status(id));
-            } catch (Exception e) {
-                throw new IllegalStateException(e);
-            }
-        }).count();
+        long settledDuringOutage = settledCount(ids);
         // контроль, що збій справжній: під час обриву жоден переказ не може дійти до кінця
         System.out.printf("[%s kafka outage] outage started %.1f s after the first POST; settled before recovery: %d/%d%n",
                 version(), (t1 - t0) / 1e9, settledDuringOutage, ids.size());
@@ -162,11 +174,13 @@ abstract class SagaResilienceTest {
     @Order(4)
     void accountDatabaseOutage_midSaga_noMoneyLost() throws Exception {
         Pair p = pair();
+        slowKafka();                               // кожен крок саги довший за 300 мс: обрив гарантовано посеред саги
         List<UUID> ids = transfers(p, 12);
         Thread.sleep(300);
         stack.accountDbProxy.disable();            // account-service втрачає БД посеред резерву/зарахування/списання
         Thread.sleep(8_000);
-        stack.accountDbProxy.enable();
+        System.out.printf("[%s account-db outage] settled before recovery: %d/%d%n", version(), settledCount(ids), ids.size());
+        stack.heal();
 
         Map<UUID, String> statuses = settleAndCheck("account-db outage 8s", ids, Duration.ofMinutes(4));
         // повтори Kafka-обробника і саги мають довести перекази до кінця; ACTION_REQUIRED допустимий лише як звірка
@@ -188,13 +202,18 @@ abstract class SagaResilienceTest {
     @Order(6) // останній: після рестарту контейнера змінюється його host-порт
     void accountServiceCrash_betweenCreditAndDebit_transferStillCompletes() throws Exception {
         Pair p = pair();
+        // БД account-service відповідає із затримкою: обробка наступного кроку (ConfirmDebit / SettleTransfer, у v2 - реакція
+        // на власну подію Credited) триває секунди, тож kill гарантовано влучає посеред неї, незалежно від швидкості доставки
+        stack.accountDbProxy.toxics().latency("account-db-slow", ToxicDirection.DOWNSTREAM, 300);
         UUID crashed = null;
         for (int attempt = 0; attempt < 10 && crashed == null; attempt++) {
             UUID id = api.transfer(p.alice(), p.aliceAccount(), p.bobAccount(), "77.00");
-            for (int i = 0; i < 500; i++) {
+            Instant deadline = Instant.now().plusSeconds(60);
+            while (Instant.now().isBefore(deadline)) {
                 String status = api.status(id);
                 if (status.equals(midSettlementStatus())) { // посеред розрахунку
-                    stack.crashAndRestartAccountService(Duration.ofSeconds(3));
+                    // затримку БД знімаємо одразу після kill: рестарт і відновлення йдуть з нормальною швидкістю
+                    stack.crashAndRestartAccountService(Duration.ofSeconds(3), stack::heal);
                     crashed = id;
                     break;
                 }
@@ -205,6 +224,8 @@ abstract class SagaResilienceTest {
             }
         }
         assertThat(crashed).as("caught a transfer between credit and debit").isNotNull();
+        // контроль: після рестарту переказ ще посеред розрахунку (наступний крок не завершився до kill)
+        System.out.printf("[%s account-service crash] status after restart: %s%n", version(), api.status(crashed));
 
         Map<UUID, String> statuses = settleAndCheck("account-service crash in " + midSettlementStatus(), List.of(crashed), Duration.ofMinutes(4));
         assertThat(statuses.get(crashed)).isEqualTo("COMPLETED");

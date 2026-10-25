@@ -123,6 +123,8 @@ final class BankStack implements AutoCloseable {
                         .build());
         return new GenericContainer<>(image).withNetwork(network).withNetworkAliases(module)
                 .withExposedPorts(8080).withEnv(common).withEnv(own)
+                // статичне членство в групах Kafka: після kill + start той самий учасник одразу повертає свої партиції
+                .withEnv("KAFKA_GROUP_INSTANCE_ID", module)
                 .waitingFor(Wait.forHttp("/actuator/health/readiness").forPort(8080)
                         .withStartupTimeout(Duration.ofMinutes(3)));
     }
@@ -148,8 +150,18 @@ final class BankStack implements AutoCloseable {
 
     /** «Падіння» account-service: kill (без коректного завершення) і новий старт того самого контейнера. */
     void crashAndRestartAccountService(Duration downtime) throws Exception {
+        crashAndRestartAccountService(downtime, () -> { });
+    }
+
+    interface AfterKill {
+        void run() throws Exception;
+    }
+
+    /** @param afterKill що зробити одразу після kill, до старту (напр. зняти toxics, що сповільнювали сервіс) */
+    void crashAndRestartAccountService(Duration downtime, AfterKill afterKill) throws Exception {
         var docker = DockerClientFactory.instance().client();
         docker.killContainerCmd(account.getContainerId()).exec();
+        afterKill.run();
         Thread.sleep(downtime.toMillis());
         docker.startContainerCmd(account.getContainerId()).exec();
         // після рестарту Docker може дати інший host-порт, тож готовність перевіряємо зсередини контейнера
