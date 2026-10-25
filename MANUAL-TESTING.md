@@ -246,7 +246,7 @@ Wait-Transfer $TR1 $T1 | Format-Table -AutoSize
 Balance $T1 $ACC1 | Format-Table -AutoSize
 Balance $T2 $ACC2 | Format-Table -AutoSize
 ```
-Очікувано: `202`; статус `COMPLETED` (за 1–2 с; антифрод схвалив: score 0); історія `FRAUD_CHECK → RESERVING → CREDITING → COMPLETING → COMPLETED`;
+Очікувано: `202`; статус `COMPLETED` (менш ніж за секунду; антифрод схвалив: score 0); історія `FRAUD_CHECK → RESERVING → CREDITING → COMPLETING → COMPLETED`;
 баланси `700.0000` і `350.0000`, `reserved = 0.0000`. Приклад:
 ```text
 id                                   status    reason
@@ -657,26 +657,27 @@ docker compose logs --no-color api-gateway transfer-service | Select-String "man
 
 **8.6. ACTION_REQUIRED: звірка й ручне розв'язання.** Переказ потрапляє в `ACTION_REQUIRED`, коли результат кроку на боці рахунків
 невідомий (учасник не відповів після повторів) або учасник відмовив у кроці, після якого автоматичний відкат небезпечний.
-Відтворимо найнебезпечніший випадок: account-service «зависає» (`docker compose pause`) саме на зарахуванні отримувачу.
+Відтворимо найнебезпечніший випадок: account-service «зависає» саме на зарахуванні отримувачу. Сага проходить стан `CREDITING`
+за десятки мілісекунд, тож момент не ловимо, а створюємо: інша транзакція тримає рядок рахунку отримувача (Alice) заблокованим
+30 с (`SELECT … FOR UPDATE`, як довга транзакція іншого процесу), і зарахування чекає на цей замок.
 
 ```powershell
-$TRA = $null
-for ($n = 0; $n -lt 5 -and -not $TRA; $n++) {        # ловимо момент, коли переказ чекає на зарахування
-    $id = (New-Transfer $T2 $ACC2 $ACC1 50.00).Body.id
-    for ($i = 0; $i -lt 300; $i++) {
-        $st = (Api GET "/api/v1/transfers/$id" $T2).Body.status
-        if ($st -eq "CREDITING") { docker compose pause account-service | Out-Null; $TRA = $id; break }
-        if ($st -in "COMPLETED", "REJECTED", "FAILED", "MANUAL_REVIEW") { break }
-    }
+$lock = Start-Job -ArgumentList (Get-Location).Path, $ACC1 -ScriptBlock {
+    param($dir, $acc)
+    Set-Location $dir
+    docker compose exec -T account-db psql -U postgres -d account_db -c "BEGIN; SELECT id FROM accounts WHERE id = '$acc' FOR UPDATE; SELECT pg_sleep(30); COMMIT;"
 }
+Start-Sleep 3
+$TRA = (New-Transfer $T2 $ACC2 $ACC1 50.00).Body.id
 Wait-Transfer $TRA $T2 | Format-Table -AutoSize
-docker compose unpause account-service | Out-Null
+Receive-Job $lock -Wait -AutoRemoveJob | Out-Null      # замок знято: зарахування, що чекало, виконується
 Start-Sleep 5
 $s = (Api GET "/api/v1/accounts/transfer-state/$TRA" $TOP).Body
 "$($s.assessment) suggested=$($s.suggestedResolution) reservation=$($s.reservation.status) ledger=$(($s.ledger | ForEach-Object direction) -join ',')"
 ```
-Очікувано: `ACTION_REQUIRED`, reason `CREDITING_UNCONFIRMED` (~20 с: 2 спроби по 3 с з паузою); після `unpause` account-service обробляє
-зарахування, що чекало в Kafka, тож на боці рахунків `CREDITED_NOT_DEBITED suggested=COMPLETE reservation=RESERVED ledger=CREDIT`:
+Очікувано: `ACTION_REQUIRED`, reason `CREDITING_UNCONFIRMED` (~20 с: 2 спроби по 3 с з паузою; повтор команди стоїть у тій самій
+черзі за замком); коли замок знято, account-service виконує зарахування, що чекало (повтор із тим самим `commandId` —
+дублікат, пропускається), тож на боці рахунків `CREDITED_NOT_DEBITED suggested=COMPLETE reservation=RESERVED ledger=CREDIT`:
 отримувач гроші має, відправник їх ще не віддав (утримано).
 
 Відкат тут небезпечний, і account-service його не допускає; завершення — безпечне:
@@ -829,9 +830,9 @@ p̂·C_comp менша за зважений виграш у затримці λ
 v1 -> 202
 v2 -> 202
 v3 -> 202
-v1 COMPLETED mode=              2048 мс  FRAUD_CHECK -> RESERVING -> CREDITING -> COMPLETING -> COMPLETED
-v2 COMPLETED mode=              1974 мс  FRAUD_CHECK -> RESERVING -> CREDITING -> COMPLETING -> COMPLETED
-v3 COMPLETED mode=speculative    874 мс  SCREENING -> SETTLING -> COMPLETED
+v1 COMPLETED mode=               122 мс  FRAUD_CHECK -> RESERVING -> CREDITING -> COMPLETING -> COMPLETED
+v2 COMPLETED mode=                97 мс  FRAUD_CHECK -> RESERVING -> CREDITING -> COMPLETING -> COMPLETED
+v3 COMPLETED mode=speculative     64 мс  SCREENING -> SETTLING -> COMPLETED
 PARALLEL|SPECULATIVE|lt1k|known|0.10000|RULE pC=152<160
 ```
 
@@ -851,14 +852,14 @@ Balance $T1 $ACC1 | Format-Table -AutoSize
 p* = λ·ΔL / C_comp ≈ 0.1, і другий такий самий переказ іде `mode=CONSERVATIVE`, `FRAUD_CHECK -> REJECTED` — без резерву й без
 компенсації; `204`. У `saga_risk_stats` для `lt1k|known` 3 спостереження. Баланс Alice не змінився, `reserved = 0.0000`.
 (З імовірністю ε = 5 % режим обирається випадково — дослідження; тоді `decision_reason = EXPLORATION`, і другий переказ
-може піти спекулятивно.) У прикладі видно поріг: p̂·C_comp = 135 < λ·ΔL = 153 для першого, 238 ≥ 146 для другого. Приклад:
+може піти спекулятивно.) У прикладі видно поріг: p̂·C_comp = 131 < λ·ΔL = 145 для першого, 218 ≥ 131 для другого. Приклад:
 ```text
 201
-v3 REJECTED  mode=speculative    849 мс  SCREENING -> COMPENSATING -> REJECTED
-v3 REJECTED  mode=conservative   694 мс  FRAUD_CHECK -> REJECTED
+v3 REJECTED  mode=speculative     63 мс  SCREENING -> COMPENSATING -> REJECTED
+v3 REJECTED  mode=conservative    29 мс  FRAUD_CHECK -> REJECTED
 204
-SPECULATIVE|0.09091|RULE pC=135<153|FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100
-CONSERVATIVE|0.16681|RULE pC=238>=146|FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100
+SPECULATIVE|0.09091|RULE pC=131<145|FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100
+CONSERVATIVE|0.16681|RULE pC=218>=131|FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100
 lt1k|known|2.990|9.980|3
 
 name        balance reserved availableBalance status
@@ -883,36 +884,44 @@ Prom 'bank_rass_latency_gain_milliseconds'; Prom 'bank_rass_compensation_cost_mi
 компенсації v3 `speculative` — `1` (10.2) і `bank_transfer_wasted_reservations_total{saga_version="v3"}` — `1`; повідомлення,
 які надіслав transfer-service: v1 — команди `CheckFraud`, `ReserveFunds`, `CreditBeneficiary`, `ConfirmDebit`; v2 — лише
 `TransferRequested` (далі учасники самі); v3 — `CheckFraud`, `ReserveFunds`, `SettleTransfer`, `ReleaseFunds`; рішення RASS
-`rule`; p̂ за кошиками (`lt1k|known` вище за решту, що лишились на апріорних 0.1); ΔL і C_comp — ковзні середні виміряних затримок, мс. Приклад:
+`rule`; p̂ за кошиками (`lt1k|known` вище за решту, що лишились на апріорних 0.1); ΔL і C_comp — ковзні середні виміряних затримок, мс. Приклад (контрольний прогін, де перед s10 виконано 4.1 і 8.6 — звідси v1 `ACTION_REQUIRED`, `ReleaseFunds` і більша
+середня тривалість v1):
 ```text
-saga_mode=none,saga_version=v1,status=COMPLETED -> 3
+saga_mode=none,saga_version=v1,status=COMPLETED -> 4
+saga_mode=none,saga_version=v1,status=ACTION_REQUIRED -> 1
 saga_mode=none,saga_version=v2,status=COMPLETED -> 1
 saga_mode=speculative,saga_version=v3,status=COMPLETED -> 1
 saga_mode=speculative,saga_version=v3,status=REJECTED -> 1
 saga_mode=conservative,saga_version=v3,status=REJECTED -> 1
-saga_mode=none,saga_version=v1 -> 1.9716003196666667
-saga_mode=none,saga_version=v2 -> 1.973882215
-saga_mode=speculative,saga_version=v3 -> 0.8616226655000001
-saga_mode=conservative,saga_version=v3 -> 0.693532497
+saga_mode=none,saga_version=v1 -> 4.902836349399999
+saga_mode=none,saga_version=v2 -> 0.097257357
+saga_mode=speculative,saga_version=v3 -> 0.06388181200000001
+saga_mode=conservative,saga_version=v3 -> 0.028587517
+saga_mode=none,saga_version=v1 -> 1
 saga_mode=speculative,saga_version=v3 -> 1
 saga_version=v3 -> 1
-saga_version=v1,type=CheckFraud -> 3
-saga_version=v1,type=ConfirmDebit -> 3
-saga_version=v1,type=CreditBeneficiary -> 3
-saga_version=v1,type=ReserveFunds -> 3
+saga_version=v1,type=CheckFraud -> 5
+saga_version=v1,type=ConfirmDebit -> 5
+saga_version=v1,type=CreditBeneficiary -> 8
+saga_version=v1,type=ReserveFunds -> 5
+saga_version=v1,type=ReleaseFunds -> 1
 saga_version=v2,type=TransferRequested -> 1
 saga_version=v3,type=CheckFraud -> 3
+saga_version=v3,type=ReleaseFunds -> 1
 saga_version=v3,type=ReserveFunds -> 2
 saga_version=v3,type=SettleTransfer -> 1
-saga_version=v3,type=ReleaseFunds -> 1
 reason=rule,saga_mode=speculative -> 2
 reason=rule,saga_mode=conservative -> 1
 application=transfer-service,bucket=10k-50k|known -> 0.1
-…
+application=transfer-service,bucket=10k-50k|new -> 0.1
+application=transfer-service,bucket=1k-10k|known -> 0.1
+application=transfer-service,bucket=1k-10k|new -> 0.1
+application=transfer-service,bucket=ge50k|known -> 0.1
+application=transfer-service,bucket=ge50k|new -> 0.1
 application=transfer-service,bucket=lt1k|known -> 0.2305302195048612
 application=transfer-service,bucket=lt1k|new -> 0.1
-application=transfer-service -> 726.84
-application=transfer-service -> 1420.3400000000001
+application=transfer-service -> 592.156
+application=transfer-service -> 1244.856
 ```
 
 **10.4. Без координатора: зупинка антифроду в v2.** У v1 оркестратор повторює команду й за таймаутом віддає переказ на ручну
@@ -935,9 +944,9 @@ docker compose logs --no-color transfer-service | Select-String "$c.*no events" 
 `ACTION_REQUIRED`, ~60 000 мс), в історії `… FRAUD_CHECK -> ACTION_REQUIRED -> RESERVING -> CREDITING ->
 COMPLETING -> COMPLETED`; у лозі — попередження watchdog. Приклад:
 ```text
-ACTION_REQUIRED STALLED_IN_FRAUD_CHECK за 61 с
-v2 COMPLETED mode=             60181 мс  FRAUD_CHECK -> ACTION_REQUIRED -> RESERVING -> CREDITING -> COMPLETING -> COMPLETED
-Transfer 89069ae0-ea01-496b-94a4-6251ae29b520 [v2] has had no events in FRAUD_CHECK for PT1M
+ACTION_REQUIRED STALLED_IN_FRAUD_CHECK за 62 с
+v2 COMPLETED mode=             60982 мс  FRAUD_CHECK -> ACTION_REQUIRED -> RESERVING -> CREDITING -> COMPLETING -> COMPLETED
+Transfer 1ecfad37-dda8-4480-b124-a8e51ff7a5d0 [v2] has had no events in FRAUD_CHECK for PT1M
 ```
 
 ---
@@ -988,8 +997,9 @@ foreach ($s in "api-gateway", "account-service", "transfer-service", "transactio
 }
 docker compose logs --no-color transfer-service | Select-String " ERROR " -CaseSensitive | ForEach-Object { ($_.Line -split " : ")[-1] }
 ```
-Очікувано: `0` для всіх, крім transfer-service — там `1`: `Transfer … stuck in FRAUD_CHECK after 2 attempts` з кроку 4.9 (так оркестратор
-позначає ескалацію на ручну перевірку, це очікувано). `-CaseSensitive` обов'язковий: без нього рахуються INFO-рядки Kafka зі словом «error».
+Очікувано: `0` для всіх, крім transfer-service — там `2`: `Transfer … stuck in FRAUD_CHECK after 2 attempts` з кроку 4.9 і
+`Transfer … stuck in CREDITING after 2 attempts` з кроку 8.6 (так оркестратор позначає ескалацію на ручну перевірку чи звірку,
+це очікувано). `-CaseSensitive` обов'язковий: без нього рахуються INFO-рядки Kafka зі словом «error».
 Попередження (`WARN`) про недоступний Redis/сервіс після кроків 7.3 і 8.3 і попередження watchdog v2 з 10.4 — нормальні;
 розділ s10 рядків `ERROR` не додає.
 

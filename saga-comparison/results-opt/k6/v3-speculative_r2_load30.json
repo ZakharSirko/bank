@@ -1,0 +1,19 @@
+{
+  "name": "v3-speculative_r2_load30",
+  "version": "v3",
+  "rate": 30,
+  "duration": "60s",
+  "fundsFail": 0,
+  "sent": 1801,
+  "accepted": 1801,
+  "acceptedPerSecond": 29.993592464511803,
+  "failedShare": 0,
+  "acceptMs": {
+    "avg": 10.841263475291498,
+    "p50": 10.27133,
+    "p95": 14.618441,
+    "p99": 18.915737,
+    "max": 55.241334
+  },
+  "droppedIterations": 0
+}
