@@ -5,6 +5,7 @@
 Джерело істини - бази сервісів (час створення/завершення переказу, історія, outbox), плюс k6 (прийняття) і docker stats.
 
 Запуск (з кореня репозиторію; jar-и сервісів мають бути зібрані):  python saga-comparison/run_experiments.py [reps]
+Змінні: RESULTS_DIR, SWEEP_RATES=5,10,..., POLICIES=v1,..., LOAD_S, DRIFT_PHASE_S (за замовчуванням - як в основній серії).
 Результати: saga-comparison/results/*.csv, results/k6/*.json, results/raw/*.csv. Перерваний прогін продовжується
 з наступної незавершеної сесії (results/done/).
 """
@@ -24,9 +25,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.join(ROOT, "saga-comparison")
 # PILOT=1: короткий прогін для перевірки конвеєра (інша тека, коротші фази, перші дві політики)
 PILOT = os.environ.get("PILOT") == "1"
-RES = os.path.join(HERE, "results-pilot" if PILOT else "results")
-DRIFT_PHASE_S = 20 if PILOT else 60      # дрейф: три фази по DRIFT_PHASE_S
-LOAD_S = 15 if PILOT else 60
+# RESULTS_DIR - інша тека результатів (напр. серія після оптимізації outbox), щоб не змішувати з наявною
+RES = os.path.join(HERE, os.environ.get("RESULTS_DIR", "results-pilot" if PILOT else "results"))
+DRIFT_PHASE_S = int(os.environ.get("DRIFT_PHASE_S", 20 if PILOT else 60))      # дрейф: три фази по DRIFT_PHASE_S
+LOAD_S = int(os.environ.get("LOAD_S", 15 if PILOT else 60))
 WORK = os.path.join(HERE, "work")
 PROJECT = "bank-exp"
 GW = "http://localhost:8088"
@@ -40,7 +42,9 @@ POLICIES = [  # назва, ендпоінт, змінні transfer-service
     ("v3-speculative", "v3", {"SAGA_V3_MODE": "ALWAYS_SPECULATIVE"}),
     ("v3-conservative", "v3", {"SAGA_V3_MODE": "ALWAYS_CONSERVATIVE"}),
 ]
-SWEEP_RATES = [5, 30] if PILOT else [5, 10, 20, 30, 50]
+SWEEP_RATES = [int(r) for r in os.environ["SWEEP_RATES"].split(",")] if os.environ.get("SWEEP_RATES")     else ([5, 30] if PILOT else [5, 10, 20, 30, 50])
+# POLICIES=v1,v3-adaptive - лише ці політики (за замовчуванням усі п'ять)
+ONLY = set(os.environ["POLICIES"].split(",")) if os.environ.get("POLICIES") else None
 DESTINATIONS = 50
 SOURCES = 10
 BASE_ENV = {
@@ -381,7 +385,9 @@ def main():
     for d in ("k6", "raw", "done"):
         os.makedirs(os.path.join(RES, d), exist_ok=True)
     for rep in range(1, reps + 1):
-        for policy, version, penv in (POLICIES[1:3] if PILOT else POLICIES):
+        for policy, version, penv in (POLICIES[1:3] if PILOT and not ONLY else POLICIES):
+            if ONLY and policy not in ONLY:
+                continue
             marker = os.path.join(RES, "done", f"{policy}_r{rep}")
             if os.path.exists(marker):
                 continue
