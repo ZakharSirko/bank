@@ -9,6 +9,7 @@ import ua.edu.transfer.transfers.domain.SagaVersion;
 import ua.edu.transfer.transfers.domain.Transfer;
 import ua.edu.transfer.transfers.dto.CreateTransferRequest;
 import ua.edu.transfer.transfers.repository.TransferRepository;
+import ua.edu.transfer.transfers.saga.SagaBacklog;
 import ua.edu.transfer.transfers.saga.SagaStarter;
 
 import java.time.Instant;
@@ -22,11 +23,13 @@ public class TransferRegistrar {
     private final TransferRepository transfers;
     private final SagaStarter starter;
     private final SagaProperties props;
+    private final SagaBacklog backlog;
 
-    public TransferRegistrar(TransferRepository transfers, SagaStarter starter, SagaProperties props) {
+    public TransferRegistrar(TransferRepository transfers, SagaStarter starter, SagaProperties props, SagaBacklog backlog) {
         this.transfers = transfers;
         this.starter = starter;
         this.props = props;
+        this.backlog = backlog;
     }
 
     @Transactional
@@ -43,7 +46,7 @@ public class TransferRegistrar {
                 request.sourceAccountId(), request.destinationAccountId(),
                 request.amount().value().setScale(4), request.amount().currency(),
                 request.description(), now, now.plus(version == SagaVersion.CHOREOGRAPHY
-                        ? props.choreographyStallTimeout() : props.stepTimeout()));
+                        ? props.choreographyStallTimeout() : backlog.stepTimeout()));
         plan.apply(transfer);
 
         transfers.saveAndFlush(transfer); // порушення унікальності ключа проявляється тут, а не при commit

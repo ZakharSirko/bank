@@ -47,10 +47,11 @@ public class TransferSagaService {
     private final TransferResolutionRepository resolutions;
     private final ChoreographySaga choreography;
     private final RassSaga rass;
+    private final SagaBacklog backlog;
 
     public TransferSagaService(TransferRepository transfers, ProcessedMessageStore processed, SagaMessenger messenger,
                                SagaRecorder recorder, SagaProperties props, TransferResolutionRepository resolutions,
-                               ChoreographySaga choreography, RassSaga rass) {
+                               ChoreographySaga choreography, RassSaga rass, SagaBacklog backlog) {
         this.transfers = transfers;
         this.processed = processed;
         this.messenger = messenger;
@@ -59,6 +60,7 @@ public class TransferSagaService {
         this.resolutions = resolutions;
         this.choreography = choreography;
         this.rass = rass;
+        this.backlog = backlog;
     }
 
     /** Обробка відповіді учасника (з Kafka). Безпечна до повторної доставки й до запізнілих відповідей. */
@@ -211,7 +213,7 @@ public class TransferSagaService {
     }
 
     private void transition(Transfer t, TransferStatus to, String reason) {
-        recorder.move(t, to, reason, to.isWaitingForParticipant() ? Instant.now().plus(props.stepTimeout()) : null);
+        recorder.move(t, to, reason, to.isWaitingForParticipant() ? Instant.now().plus(backlog.stepTimeout()) : null);
         messenger.sendCommandFor(t, 0);
     }
 
@@ -232,7 +234,7 @@ public class TransferSagaService {
 
     /** Експоненційна пауза між повторами: stepTimeout * 2^attempt, але не більше maxBackoff. */
     private Duration backoff(int attempt) {
-        Duration d = props.stepTimeout().multipliedBy(1L << Math.min(attempt, 16));
+        Duration d = backlog.stepTimeout().multipliedBy(1L << Math.min(attempt, 16));
         return d.compareTo(props.maxBackoff()) > 0 ? props.maxBackoff() : d;
     }
 }

@@ -4,7 +4,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import ua.edu.transfer.transfers.config.RassProperties;
-import ua.edu.transfer.transfers.config.SagaProperties;
 import ua.edu.transfer.transfers.domain.Transfer;
 import ua.edu.transfer.transfers.domain.TransferStatus;
 import ua.edu.transfer.transfers.saga.rass.CostModel;
@@ -36,18 +35,18 @@ public class RassSaga {
     private final SagaRecorder recorder;
     private final SagaMessenger messenger;
     private final SagaMetrics metrics;
-    private final SagaProperties sagaProps;
+    private final SagaBacklog backlog;
     private final RassProperties props;
     private final RiskEstimator risk;
     private final CostModel costs;
     private DoubleSupplier random = () -> ThreadLocalRandom.current().nextDouble();
 
-    public RassSaga(SagaRecorder recorder, SagaMessenger messenger, SagaMetrics metrics, SagaProperties sagaProps,
+    public RassSaga(SagaRecorder recorder, SagaMessenger messenger, SagaMetrics metrics, SagaBacklog backlog,
                     RassProperties props, RiskEstimator risk, CostModel costs) {
         this.recorder = recorder;
         this.messenger = messenger;
         this.metrics = metrics;
-        this.sagaProps = sagaProps;
+        this.backlog = backlog;
         this.props = props;
         this.risk = risk;
         this.costs = costs;
@@ -132,7 +131,7 @@ public class RassSaga {
     private Instant nextRetryAt(Transfer t, TransferStatus status, String funds) {
         Instant now = Instant.now();
         if (status.isWaitingForParticipant()) {
-            return now.plus(sagaProps.stepTimeout());
+            return now.plus(backlog.stepTimeout());
         }
         // ручна перевірка зі спекулятивним резервом: кошти утримуються не довше review-hold-timeout
         return status == TransferStatus.MANUAL_REVIEW && RESERVED.equals(funds) ? now.plus(props.reviewHoldTimeout()) : null;

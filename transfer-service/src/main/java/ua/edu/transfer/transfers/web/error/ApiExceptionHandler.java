@@ -11,6 +11,7 @@ import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 import ua.edu.transfer.transfers.exception.ConflictException;
 import ua.edu.transfer.transfers.exception.InvalidRequestException;
+import ua.edu.transfer.transfers.exception.SagaOverloadedException;
 import ua.edu.transfer.transfers.exception.TransferNotFoundException;
 
 import java.util.LinkedHashMap;
@@ -36,6 +37,13 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     ProblemDetail handleOptimisticLock(ObjectOptimisticLockingFailureException ex) {
         return problem(HttpStatus.CONFLICT, "Concurrent modification",
                 "The resource was modified by another request. Reload it and retry.");
+    }
+
+    /** Допуск за кількістю саг у дорозі: клієнт повторює пізніше (Retry-After), як і при 429 від rate limiter gateway. */
+    @ExceptionHandler(SagaOverloadedException.class)
+    ResponseEntity<ProblemDetail> handleOverloaded(SagaOverloadedException ex) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).header(HttpHeaders.RETRY_AFTER, "1")
+                .body(problem(HttpStatus.TOO_MANY_REQUESTS, "Too many requests", ex.getMessage()));
     }
 
     @ExceptionHandler(InvalidRequestException.class)

@@ -159,6 +159,8 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       KAFKA_BOOTSTRAP: kafka:29092
+      # статичне членство в групах Kafka: одна репліка сервісу -> стабільний id; рестарт без ребалансу
+      KAFKA_GROUP_INSTANCE_ID: account-service
       JWT_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8180}/realms/bank
       JWT_JWK_SET_URI: http://keycloak:8080/realms/bank/protocol/openid-connect/certs
       SERVER_PORT: "8080"
@@ -184,6 +186,10 @@ services:
     environment:
       DB_URL: jdbc:postgresql://transfer-db:5432/transfer_db
       KAFKA_BOOTSTRAP: kafka:29092
+      # статичне членство в групах Kafka: одна репліка сервісу -> стабільний id; рестарт без ребалансу
+      KAFKA_GROUP_INSTANCE_ID: transfer-service
+      # допуск: більше саг у дорозі - нові перекази отримують 429
+      SAGA_MAX_IN_FLIGHT: ${SAGA_MAX_IN_FLIGHT:-500}
       JWT_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8180}/realms/bank
       JWT_JWK_SET_URI: http://keycloak:8080/realms/bank/protocol/openid-connect/certs
       SERVER_PORT: "8080"
@@ -220,6 +226,8 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       KAFKA_BOOTSTRAP: kafka:29092
+      # статичне членство в групах Kafka: одна репліка сервісу -> стабільний id; рестарт без ребалансу
+      KAFKA_GROUP_INSTANCE_ID: transaction-service
       JWT_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8180}/realms/bank
       JWT_JWK_SET_URI: http://keycloak:8080/realms/bank/protocol/openid-connect/certs
       SERVER_PORT: "8080"
@@ -244,6 +252,8 @@ services:
     environment:
       DB_URL: jdbc:postgresql://fraud-db:5432/fraud_db
       KAFKA_BOOTSTRAP: kafka:29092
+      # статичне членство в групах Kafka: одна репліка сервісу -> стабільний id; рестарт без ребалансу
+      KAFKA_GROUP_INSTANCE_ID: fraud-service
       JWT_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8180}/realms/bank
       JWT_JWK_SET_URI: http://keycloak:8080/realms/bank/protocol/openid-connect/certs
       SERVER_PORT: "8080"

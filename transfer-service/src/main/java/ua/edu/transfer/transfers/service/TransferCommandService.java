@@ -8,7 +8,9 @@ import ua.edu.transfer.transfers.dto.CreateResult;
 import ua.edu.transfer.transfers.dto.CreateTransferRequest;
 import ua.edu.transfer.transfers.exception.ConflictException;
 import ua.edu.transfer.transfers.exception.InvalidRequestException;
+import ua.edu.transfer.transfers.exception.SagaOverloadedException;
 import ua.edu.transfer.transfers.repository.TransferRepository;
+import ua.edu.transfer.transfers.saga.SagaBacklog;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -23,10 +25,12 @@ public class TransferCommandService {
 
     private final TransferRepository transfers;
     private final TransferRegistrar registrar;
+    private final SagaBacklog backlog;
 
-    public TransferCommandService(TransferRepository transfers, TransferRegistrar registrar) {
+    public TransferCommandService(TransferRepository transfers, TransferRegistrar registrar, SagaBacklog backlog) {
         this.transfers = transfers;
         this.registrar = registrar;
+        this.backlog = backlog;
     }
 
     public CreateResult create(UUID initiatorId, String idempotencyKey, CreateTransferRequest request) {
@@ -39,6 +43,10 @@ public class TransferCommandService {
         Optional<Transfer> existing = transfers.findByInitiatorIdAndIdempotencyKey(initiatorId, idempotencyKey);
         if (existing.isPresent()) {
             return replay(existing.get(), request, version);
+        }
+        // повтор уже прийнятого переказу (вище) відповідає завжди; новий - лише поки система встигає
+        if (backlog.saturated()) {
+            throw new SagaOverloadedException("Too many transfers in progress (" + backlog.inFlight() + "), retry later");
         }
         try {
             return new CreateResult(registrar.register(version, initiatorId, idempotencyKey, request), true);
