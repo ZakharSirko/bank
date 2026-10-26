@@ -70,6 +70,7 @@ Get-ChildItem */target/*.jar | Format-Table Name, Length -AutoSize
 **1.2. Старт усього стеку** (`--wait` чекає, доки healthcheck-и всіх контейнерів стануть `healthy`, ~1,5 хв):
 
 ```powershell
+$env:TRACING_SAMPLING_PROBABILITY = "1.0"   # трасувати кожен запит (типово 10 %); потрібно для s9.2
 docker compose --profile apps up -d --build --wait
 docker compose --profile apps ps --format "table {{.Service}}\t{{.Status}}\t{{.Ports}}"
 ```
@@ -88,7 +89,7 @@ $GW = "http://localhost:8088"
 
 **1.4. Swagger UI** (необов'язково): відкрити у браузері http://localhost:8088/swagger-ui.html — угорі список
 `accounts v1 / accounts v2 / transfers / history / fraud`. Кнопка **Authorize → keycloak** → логін `client1` / `client1`
-дає змогу викликати API прямо зі сторінки (запити йдуть через gateway). Jaeger UI (trace-и всіх запитів): http://localhost:16686.
+дає змогу викликати API прямо зі сторінки (запити йдуть через gateway). Jaeger UI (trace-и запитів; типово трасується 10 %, з `TRACING_SAMPLING_PROBABILITY=1.0` з кроку 1.2 - усі): http://localhost:16686.
 Адмінка Keycloak: http://localhost:8180 (`admin` / `admin`, realm **bank**).
 
 ---
@@ -746,8 +747,11 @@ foreach ($s in "api-gateway", "account-service", "transfer-service", "transactio
 }
 "$JAEGER/trace/$TRACE"
 ```
-Очікувано: `COMPLETED`; 32 hex-символи traceId; `spans=` близько 45–50, `services=account-service,api-gateway,fraud-service,transaction-service,transfer-service`;
-рядки з цим traceId у логах усіх п'яти сервісів. Посилання в останньому рядку відкриває trace у Jaeger UI: дерево span-ів
+Очікувано: `COMPLETED`; 32 hex-символи traceId; `spans=` близько 45–50, `services=account-service,api-gateway,fraud-service,transaction-service,transfer-service`
+(лише якщо стек піднято з `TRACING_SAMPLING_PROBABILITY=1.0`, крок 1.2; з типовими 10 % trace є лише в кожного десятого запиту);
+рядки з цим traceId у логах api-gateway (журнал доступу) і transfer-service (`accepted`). Успішні кроки саги в account-,
+fraud- і transaction-service логуються на рівні DEBUG (аудит - у `transfer_history` і подіях історії), тож на INFO у них
+рядків цього переказу немає; на INFO пишуться відмови кроків, компенсації, ручна перевірка, ACTION_REQUIRED. Посилання в останньому рядку відкриває trace у Jaeger UI: дерево span-ів
 `http post` (gateway) → `http post /api/v1/transfers` → `outbox publish CheckFraud` → `fraud.commands send` → `fraud.commands receive`
 (fraud-service) → … → `transaction.events receive` (transaction-service).
 Як це працює: при записі в outbox зберігається W3C `traceparent` поточного span-а, publisher відновлює з нього trace,

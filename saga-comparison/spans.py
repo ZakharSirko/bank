@@ -4,6 +4,8 @@
 (http://localhost:8180), JAEGER (http://localhost:16686), PROJECT (проєкт compose для читання логів), N (переказів на версію).
 Правило частоти антифроду має бути зняте (FRAUD_VELOCITY_MAX_COUNT=1000000000): інакше після 10 переказів client1 за 10 хв
 наступні йдуть на ручну перевірку і trace обривається.
+Стек має трасувати КОЖЕН запит: типова частка - 10 %, тож запускати з TRACING_SAMPLING_PROBABILITY=1.0, напр.
+TRACING_SAMPLING_PROBABILITY=1.0 FRAUD_VELOCITY_MAX_COUNT=1000000000 docker compose --profile apps up -d
 python saga-comparison/spans.py  ->  results/spans.csv (по рядку на переказ; VERSIONS=v3 OUT=… - окремі версії) і зведення в консолі
 """
 import csv
@@ -13,6 +15,7 @@ import re
 import statistics
 import subprocess
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -72,7 +75,10 @@ def main():
                 time.sleep(0.5)
             time.sleep(6)  # хвіст trace: transaction-service, події стану, експорт span-ів батчами
             tid = trace_id(t["id"])
-            data = json.load(urllib.request.urlopen(f"{JAEGER}/api/traces/{tid}"))["data"][0] if tid else {"spans": [], "processes": {}}
+            try:
+                data = json.load(urllib.request.urlopen(f"{JAEGER}/api/traces/{tid}"))["data"][0] if tid else {"spans": [], "processes": {}}
+            except urllib.error.HTTPError as e:
+                raise SystemExit(f"trace {tid} not in Jaeger ({e.code}): the stack must run with TRACING_SAMPLING_PROBABILITY=1.0")
             services = sorted({p["serviceName"] for p in data["processes"].values()})
             kafka = sum(1 for s in data["spans"] if s["operationName"].endswith((" send", " receive")))
             row = {"version": version, "transfer": t["id"], "status": t["status"], "mode": t.get("sagaMode"), "trace": tid,
