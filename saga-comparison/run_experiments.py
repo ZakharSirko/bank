@@ -5,7 +5,9 @@
 Джерело істини - бази сервісів (час створення/завершення переказу, історія, outbox), плюс k6 (прийняття) і docker stats.
 
 Запуск (з кореня репозиторію; jar-и сервісів мають бути зібрані):  python saga-comparison/run_experiments.py [reps]
-Змінні: RESULTS_DIR, SWEEP_RATES=5,10,..., POLICIES=v1,..., LOAD_S, DRIFT_PHASE_S (за замовчуванням - як в основній серії).
+Змінні: RESULTS_DIR, SWEEP_RATES=5,10,..., POLICIES=v1,..., LOAD_S, DRIFT_PHASE_S (за замовчуванням - як в основній серії),
+SOURCES (кількість рахунків-відправників, типово 10), DIAG_RATE і DIAG_POLICIES (діагностика очікувань у фазі навантаження
+з цим рівнем: pg_stat_activity, pg_locks, pg_stat_statements, знімки потоків account-service).
 Результати: saga-comparison/results/*.csv, results/k6/*.json, results/raw/*.csv. Перерваний прогін продовжується
 з наступної незавершеної сесії (results/done/).
 """
@@ -20,6 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.join(ROOT, "saga-comparison")
@@ -58,7 +61,10 @@ MIXED_NEW_SHARE = 0.3
 MIXED_NEW_AMOUNT = 15000
 MIXED_NEW_REJECT = 0.4
 DESTINATIONS = 50
-SOURCES = 10
+# рахунки-відправники: кожен крок резерву/списання блокує рядок свого рахунку, тож їх кількість - межа паралельності
+SOURCES = int(os.environ.get("SOURCES", 10))
+DIAG_RATE = int(os.environ.get("DIAG_RATE", 0))
+DIAG_POLICIES = set(os.environ.get("DIAG_POLICIES", "").split(",")) - {""}
 BASE_ENV = {
     "ACCOUNT_DB_PORT": "15433", "TRANSFER_DB_PORT": "15434", "FRAUD_DB_PORT": "15435", "MONGO_PORT": "27018",
     "REDIS_PORT": "16379", "KAFKA_PORT": "19092", "KEYCLOAK_PORT": "18180", "JAEGER_UI_PORT": "26686",
@@ -304,12 +310,15 @@ def session(policy, version, policy_env, rep):
     dc(e, "--profile", "apps", "down", "-v")
     dc(e, "--profile", "apps", "up", "-d", "--build", "--wait", "--wait-timeout", "400", check=True)
     c1, c2, op, adm = token("client1"), token("client2"), token("operator"), token("admin")
-    sources = [http("POST", "/api/v1/accounts", c1, {"ownerId": U1, "currency": "UAH", "name": f"src{i}"})[1]["id"] for i in range(SOURCES)]
-    empty = http("POST", "/api/v1/accounts", c1, {"ownerId": U1, "currency": "UAH", "name": "empty"})[1]["id"]
-    dests = [http("POST", "/api/v1/accounts", c2, {"ownerId": U2, "currency": "UAH", "name": f"dst{i}"})[1]["id"] for i in range(DESTINATIONS)]
-    for s in sources:
-        assert http("POST", f"/api/v1/accounts/{s}/deposits", op, {"amount": 5000000, "currency": "UAH"},
-                    {"Idempotency-Key": str(uuid.uuid4())})[0] == 201
+    with ThreadPoolExecutor(16) as pool:   # сотні рахунків: паралельно (порядок списку зберігається)
+        sources = list(pool.map(lambda i: http("POST", "/api/v1/accounts", c1, {"ownerId": U1, "currency": "UAH",
+                                                                                 "name": f"src{i}"})[1]["id"], range(SOURCES)))
+        empty = http("POST", "/api/v1/accounts", c1, {"ownerId": U1, "currency": "UAH", "name": "empty"})[1]["id"]
+        dests = [http("POST", "/api/v1/accounts", c2, {"ownerId": U2, "currency": "UAH", "name": f"dst{i}"})[1]["id"] for i in range(DESTINATIONS)]
+        # 5 млн на кожному: з будь-якою кількістю відправників кошти не закінчуються (переказ - 1.00)
+        codes = list(pool.map(lambda a: http("POST", f"/api/v1/accounts/{a}/deposits", op, {"amount": 5000000, "currency": "UAH"},
+                                             {"Idempotency-Key": str(uuid.uuid4())})[0], sources))
+    assert all(c == 201 for c in codes), codes
     # mixed: кожен «великий» переказ - новому отримувачу (рахунок ще не отримував успішних переказів), тож кошик лишається new
     fresh = [http("POST", "/api/v1/accounts", c2, {"ownerId": U2, "currency": "UAH", "name": f"new{i}"})[1]["id"]
              for i in range(int(MIXED_RATE * MIXED_S * MIXED_NEW_SHARE * 1.2) if "mixed" in EXPERIMENTS else 0)]
@@ -369,14 +378,83 @@ def drift_phase(e, policy, rep, version, dests, block, sampler):
     time.sleep(5)
 
 
+class DiagSampler(threading.Thread):
+    """Чого чекають з'єднання БД під навантаженням: pg_stat_activity (стан, тип і подія очікування) і pg_locks (очікувані
+    замки) в account-db і transfer-db, раз на ~2 с; знімки потоків account-service (kill -3 -> stdout контейнера)."""
+
+    DBS = ("account-db", "transfer-db")
+
+    def __init__(self, e, policy, rate):
+        super().__init__(daemon=True)
+        self.e, self.policy, self.rate = e, policy, rate
+        self.stop_flag = False
+
+    def run(self):
+        sample, started = 0, time.time()
+        dumps = {4, 8, 12, 16}                                  # секунди від початку фази
+        while not self.stop_flag:
+            sample += 1
+            for db in self.DBS:
+                try:
+                    acts = sql(self.e, db, """SELECT coalesce(state, '-'), coalesce(wait_event_type, 'CPU'), coalesce(wait_event, '-'),
+                        count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()
+                        AND backend_type = 'client backend' GROUP BY 1, 2, 3""")
+                    locks = sql(self.e, db, "SELECT locktype, mode, count(*) FROM pg_locks WHERE NOT granted GROUP BY 1, 2")
+                except RuntimeError:
+                    continue
+                for line in filter(None, acts.splitlines()):
+                    st, wt, we, n = line.split("|")
+                    append_csv("diag_activity.csv", {"policy": self.policy, "rate": self.rate, "db": db, "sample": sample,
+                                                     "state": st, "wait_event_type": wt, "wait_event": we, "count": int(n)})
+                append_csv("diag_samples.csv", {"policy": self.policy, "rate": self.rate, "db": db, "sample": sample})
+                for line in filter(None, locks.splitlines()):
+                    lt, mode, n = line.split("|")
+                    append_csv("diag_locks.csv", {"policy": self.policy, "rate": self.rate, "db": db, "sample": sample,
+                                                  "locktype": lt, "mode": mode, "waiting": int(n)})
+            elapsed = time.time() - started
+            for d in sorted(dumps):
+                if elapsed >= d:
+                    dumps.discard(d)
+                    dc(self.e, "exec", "-T", "account-service", "kill", "-3", "1")
+            time.sleep(1)
+
+    @staticmethod
+    def reset_statements(e):
+        for db in DiagSampler.DBS:
+            sql(e, db, "CREATE EXTENSION IF NOT EXISTS pg_stat_statements")
+            sql(e, db, "SELECT pg_stat_statements_reset()")
+
+    def finish(self, since):
+        self.stop_flag = True
+        self.join(timeout=30)
+        for db in self.DBS:
+            copy_csv(self.e, db, """SELECT calls, round(total_exec_time::numeric, 1) AS total_ms,
+                round(mean_exec_time::numeric, 3) AS mean_ms, rows, left(regexp_replace(query, '[[:space:]]+', ' ', 'g'), 200) AS query
+                FROM pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+                ORDER BY total_exec_time DESC LIMIT 15""",
+                     os.path.join(RES, "raw", f"statements_{self.policy}_{db}_load{self.rate}.csv"))
+        logs = dc(self.e, "logs", "--no-color", "--since", since, "account-service").stdout
+        with open(os.path.join(RES, "raw", f"threads_{self.policy}_account-service_load{self.rate}.txt"), "w",
+                  encoding="utf-8") as f:
+            f.write(logs)
+
+
 def load_sweep(e, policy, rep, version, sampler):
     # ---- розгортка навантаження без відмов
     for rate in SWEEP_RATES:
         name = f"{policy}_r{rep}_load{rate}"
         phase = f"load{rate}"
         sampler.phase = phase
+        diag = None
+        if rate == DIAG_RATE and policy in DIAG_POLICIES:
+            DiagSampler.reset_statements(e)
+            diag = DiagSampler(e, policy, rate)
+            since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            diag.start()
         t0 = db_now(e)
         run_k6(version, rate, f"{LOAD_S}s", name).communicate()
+        if diag:
+            diag.finish(since)
         t1 = db_now(e)
         drain(e, t0, t1)
         tdrain = db_now(e)

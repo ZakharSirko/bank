@@ -27,7 +27,8 @@
 services:
   account-db:
     image: postgres:16-alpine
-    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "max_connections=200"]
+    # commit_delay/commit_siblings - групування комітів (типово вимкнено, PG_COMMIT_DELAY у мкс; synchronous_commit не змінюється)
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "max_connections=200", "-c", "commit_delay=${PG_COMMIT_DELAY:-0}", "-c", "commit_siblings=${PG_COMMIT_SIBLINGS:-5}"]
     environment:
       POSTGRES_DB: account_db
       POSTGRES_USER: postgres
@@ -44,7 +45,7 @@ services:
 
   transfer-db:
     image: postgres:16-alpine
-    command: ["postgres", "-c", "max_connections=200"]
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "max_connections=200", "-c", "commit_delay=${PG_COMMIT_DELAY:-0}", "-c", "commit_siblings=${PG_COMMIT_SIBLINGS:-5}"]
     environment:
       POSTGRES_DB: transfer_db
       POSTGRES_USER: postgres
@@ -61,7 +62,7 @@ services:
 
   fraud-db:
     image: postgres:16-alpine
-    command: ["postgres", "-c", "max_connections=200"]
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "max_connections=200", "-c", "commit_delay=${PG_COMMIT_DELAY:-0}", "-c", "commit_siblings=${PG_COMMIT_SIBLINGS:-5}"]
     environment:
       POSTGRES_DB: fraud_db
       POSTGRES_USER: postgres

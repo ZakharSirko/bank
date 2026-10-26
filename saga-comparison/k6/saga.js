@@ -1,7 +1,8 @@
 // Навантаження для порівняння версій саги (запускає saga-comparison/run_experiments.py у мережі compose).
 // Змінні: VERSION (v1|v2|v3), RATE (переказів/с), DURATION, NAME, FUNDS_FAIL (частка переказів з порожнього рахунку),
 // MODE (uniform|mixed), NEW_SHARE, NEW_AMOUNT (лише mixed).
-// Рахунки (створені драйвером) - /data/accounts.json: { sources: [...], empty: "...", destinations: [...] }.
+// Рахунки (створені драйвером) - /data/accounts.json: { sources: [...], empty: "...", destinations: [...] }; кількість
+// відправників задає драйвер (SOURCES), відправник обирається рівномірно.
 // Частку відмов антифроду задає драйвер через чорний список отримувачів (призначення обирається рівномірно).
 import exec from 'k6/execution';
 import http from 'k6/http';
