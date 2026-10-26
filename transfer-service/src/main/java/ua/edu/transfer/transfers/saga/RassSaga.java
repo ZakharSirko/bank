@@ -93,7 +93,7 @@ public class RassSaga {
         if (t.getStatus() == TransferStatus.SCREENING) {
             messenger.sendCommand(t, SagaCommand.RESERVE_FUNDS, 0);
         }
-        log.info("Transfer {} [v3] mode={} p={} bucket={} ({})", t.getId(), t.getSagaMode(), t.getRiskEstimate(),
+        log.debug("Transfer {} [v3] mode={} p={} bucket={} ({})", t.getId(), t.getSagaMode(), t.getRiskEstimate(),
                 t.getRiskBucket(), t.getDecisionReason());
     }
 

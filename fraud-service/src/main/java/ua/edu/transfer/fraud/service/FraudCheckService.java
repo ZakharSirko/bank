@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.edu.transfer.fraud.config.TopicProperties;
+import ua.edu.transfer.fraud.domain.Decision;
 import ua.edu.transfer.fraud.domain.FraudCheck;
 import ua.edu.transfer.fraud.messaging.FraudCommand;
 import ua.edu.transfer.fraud.messaging.FraudReply;
@@ -103,8 +104,14 @@ public class FraudCheckService {
         // bank.fraud.decisions{decision} - частка REVIEW/REJECT; bank.fraud.rule.hits{rule} - яке правило спрацьовує
         registry.counter("bank.fraud.decisions", "decision", assessment.decision().name()).increment();
         assessment.hits().forEach(hit -> registry.counter("bank.fraud.rule.hits", "rule", hit.code()).increment());
-        log.info("Transfer {}: {} score={} rules=[{}]", command.transferId(), assessment.decision(),
-                assessment.score(), assessment.rulesWithWeights());
+        // схвалення - DEBUG; ручна перевірка й відмова - INFO
+        if (assessment.decision() == Decision.APPROVE) {
+            log.debug("Transfer {}: {} score={} rules=[{}]", command.transferId(), assessment.decision(),
+                    assessment.score(), assessment.rulesWithWeights());
+        } else {
+            log.info("Transfer {}: {} score={} rules=[{}]", command.transferId(), assessment.decision(),
+                    assessment.score(), assessment.rulesWithWeights());
+        }
         return Optional.of(check);
     }
 

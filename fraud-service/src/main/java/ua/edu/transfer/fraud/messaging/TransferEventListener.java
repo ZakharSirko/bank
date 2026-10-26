@@ -46,7 +46,7 @@ public class TransferEventListener {
         UUID initiator = event.initiatorId() != null ? event.initiatorId() : event.sourceAccountId();
         Instant at = event.occurredAt() != null ? event.occurredAt() : Instant.now();
         if (recipients.remember(initiator, event.destinationAccountId(), at)) {
-            log.info("Recipient {} is now known for initiator {}", event.destinationAccountId(), initiator);
+            log.debug("Recipient {} is now known for initiator {}", event.destinationAccountId(), initiator);
         }
     }
 }

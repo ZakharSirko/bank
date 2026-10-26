@@ -36,8 +36,18 @@ public class SagaRecorder {
         history.save(new TransferHistory(t.getId(), from, to, t.getReason(), now));
         messenger.publishOutcome(t);
         metrics.transition(t, from, to, now);
-        log.info("Transfer {} [{}{}]: {} -> {} ({})", t.getId(), t.getSagaVersion().api(),
-                t.getSagaMode() == null ? "" : "/" + t.getSagaMode().toLowerCase(), from, to, t.getReason());
+        // звичайні кроки - DEBUG (аудит - у transfer_history і подіях історії); компенсація, відмова, збій, ручна
+        // перевірка й звірка - INFO: це те, що потрібно бачити в журналі під час інциденту
+        boolean notable = to == TransferStatus.COMPENSATING || to == TransferStatus.REJECTED || to == TransferStatus.FAILED
+                || to == TransferStatus.ACTION_REQUIRED || to == TransferStatus.MANUAL_REVIEW;
+        if (notable || log.isDebugEnabled()) {
+            String mode = t.getSagaMode() == null ? "" : "/" + t.getSagaMode().toLowerCase();
+            if (notable) {
+                log.info("Transfer {} [{}{}]: {} -> {} ({})", t.getId(), t.getSagaVersion().api(), mode, from, to, t.getReason());
+            } else {
+                log.debug("Transfer {} [{}{}]: {} -> {} ({})", t.getId(), t.getSagaVersion().api(), mode, from, to, t.getReason());
+            }
+        }
     }
 
     /** Перший запис історії для щойно створеного переказу. */

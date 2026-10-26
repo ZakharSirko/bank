@@ -118,9 +118,14 @@ public class AccountCommandHandler {
             case RELEASE_FUNDS -> release(c);
             case SETTLE_TRANSFER -> settle(c);
         };
-        log.info("Transfer {}: {} on account {} -> {} {}", c.transferId(), c.commandType(), c.accountId(),
-                result.reply() != null ? result.reply() : result.status(),
-                result.reason() != null ? "(" + result.reason() + ")" : "");
+        // успішний крок - DEBUG; відмова кроку (з причиною) - INFO
+        if (result.reason() != null) {
+            log.info("Transfer {}: {} on account {} -> {} ({})", c.transferId(), c.commandType(), c.accountId(),
+                    result.reply() != null ? result.reply() : result.status(), result.reason());
+        } else {
+            log.debug("Transfer {}: {} on account {} -> {}", c.transferId(), c.commandType(), c.accountId(),
+                    result.reply() != null ? result.reply() : result.status());
+        }
         return result;
     }
 

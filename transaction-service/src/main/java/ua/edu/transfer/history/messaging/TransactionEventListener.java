@@ -46,7 +46,7 @@ public class TransactionEventListener {
 
         IngestResult result = service.ingest(request);
         if (result.created()) {
-            log.info("Recorded eventId={} partition={} offset={}", request.eventId(), record.partition(), record.offset());
+            log.debug("Recorded eventId={} partition={} offset={}", request.eventId(), record.partition(), record.offset());
         } else {
             log.info("Duplicate eventId={} skipped (partition={} offset={})",
                     request.eventId(), record.partition(), record.offset());
