@@ -7,7 +7,7 @@
 Запуск (з кореня репозиторію; jar-и сервісів мають бути зібрані):  python saga-comparison/run_experiments.py [reps]
 Змінні: RESULTS_DIR, SWEEP_RATES=5,10,..., POLICIES=v1,..., LOAD_S, DRIFT_PHASE_S (за замовчуванням - як в основній серії),
 SOURCES (кількість рахунків-відправників, типово 10), DIAG_RATE і DIAG_POLICIES (діагностика очікувань у фазі навантаження
-з цим рівнем: pg_stat_activity, pg_locks, pg_stat_statements, знімки потоків account-service).
+з цим рівнем: pg_stat_activity, pg_locks, pg_stat_statements, знімки потоків сервісів DIAG_SERVICES, типово account-service).
 Результати: saga-comparison/results/*.csv, results/k6/*.json, results/raw/*.csv. Перерваний прогін продовжується
 з наступної незавершеної сесії (results/done/).
 """
@@ -65,6 +65,7 @@ DESTINATIONS = 50
 SOURCES = int(os.environ.get("SOURCES", 10))
 DIAG_RATE = int(os.environ.get("DIAG_RATE", 0))
 DIAG_POLICIES = set(os.environ.get("DIAG_POLICIES", "").split(",")) - {""}
+DIAG_SERVICES = os.environ.get("DIAG_SERVICES", "account-service").split(",")
 BASE_ENV = {
     "ACCOUNT_DB_PORT": "15433", "TRANSFER_DB_PORT": "15434", "FRAUD_DB_PORT": "15435", "MONGO_PORT": "27018",
     "REDIS_PORT": "16379", "KAFKA_PORT": "19092", "KEYCLOAK_PORT": "18180", "JAEGER_UI_PORT": "26686",
@@ -380,7 +381,7 @@ def drift_phase(e, policy, rep, version, dests, block, sampler):
 
 class DiagSampler(threading.Thread):
     """Чого чекають з'єднання БД під навантаженням: pg_stat_activity (стан, тип і подія очікування) і pg_locks (очікувані
-    замки) в account-db і transfer-db, раз на ~2 с; знімки потоків account-service (kill -3 -> stdout контейнера)."""
+    замки) в account-db і transfer-db, раз на ~2 с; знімки потоків сервісів DIAG_SERVICES (kill -3 -> stdout контейнера)."""
 
     DBS = ("account-db", "transfer-db")
 
@@ -415,7 +416,8 @@ class DiagSampler(threading.Thread):
             for d in sorted(dumps):
                 if elapsed >= d:
                     dumps.discard(d)
-                    dc(self.e, "exec", "-T", "account-service", "kill", "-3", "1")
+                    for service in DIAG_SERVICES:
+                        dc(self.e, "exec", "-T", service, "kill", "-3", "1")
             time.sleep(1)
 
     @staticmethod
@@ -433,10 +435,20 @@ class DiagSampler(threading.Thread):
                 FROM pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
                 ORDER BY total_exec_time DESC LIMIT 15""",
                      os.path.join(RES, "raw", f"statements_{self.policy}_{db}_load{self.rate}.csv"))
-        logs = dc(self.e, "logs", "--no-color", "--since", since, "account-service").stdout
-        with open(os.path.join(RES, "raw", f"threads_{self.policy}_account-service_load{self.rate}.txt"), "w",
-                  encoding="utf-8") as f:
-            f.write(logs)
+        for service in DIAG_SERVICES:
+            logs = dc(self.e, "logs", "--no-color", "--since", since, service).stdout
+            # лише самі знімки потоків (без решти логу сервісу)
+            dumps, keep = [], False
+            for line in logs.splitlines():
+                line = line.split("| ", 1)[1] if "| " in line else line
+                keep = keep or line.startswith("Full thread dump")
+                if keep:
+                    dumps.append(line)
+                if line.startswith("JNI global refs"):
+                    keep = False
+            with open(os.path.join(RES, "raw", f"threads_{self.policy}_{service}_load{self.rate}.txt"), "w",
+                      encoding="utf-8") as f:
+                f.write("\n".join(dumps) + "\n")
 
 
 def load_sweep(e, policy, rep, version, sampler):

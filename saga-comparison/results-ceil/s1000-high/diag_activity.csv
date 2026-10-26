@@ -1,0 +1,94 @@
+policy,rate,db,sample,state,wait_event_type,wait_event,count
+v3-adaptive-thompson,500,account-db,1,idle,Client,ClientRead,40
+v3-adaptive-thompson,500,transfer-db,1,idle,Client,ClientRead,40
+v3-adaptive-thompson,500,account-db,2,active,CPU,-,1
+v3-adaptive-thompson,500,account-db,2,active,Lock,transactionid,3
+v3-adaptive-thompson,500,account-db,2,active,Lock,tuple,1
+v3-adaptive-thompson,500,account-db,2,idle,Client,ClientRead,33
+v3-adaptive-thompson,500,account-db,2,idle in transaction,CPU,-,1
+v3-adaptive-thompson,500,account-db,2,idle in transaction,Client,ClientRead,1
+v3-adaptive-thompson,500,transfer-db,2,active,Client,ClientRead,3
+v3-adaptive-thompson,500,transfer-db,2,active,IO,WALSync,1
+v3-adaptive-thompson,500,transfer-db,2,active,LWLock,WALWrite,12
+v3-adaptive-thompson,500,transfer-db,2,idle,CPU,-,2
+v3-adaptive-thompson,500,transfer-db,2,idle,Client,ClientRead,19
+v3-adaptive-thompson,500,transfer-db,2,idle in transaction,CPU,-,3
+v3-adaptive-thompson,500,account-db,3,active,IO,WALSync,1
+v3-adaptive-thompson,500,account-db,3,active,LWLock,WALWrite,1
+v3-adaptive-thompson,500,account-db,3,active,Lock,transactionid,4
+v3-adaptive-thompson,500,account-db,3,active,Lock,tuple,2
+v3-adaptive-thompson,500,account-db,3,idle,Client,ClientRead,32
+v3-adaptive-thompson,500,transfer-db,3,active,Client,ClientRead,1
+v3-adaptive-thompson,500,transfer-db,3,active,IO,WALSync,1
+v3-adaptive-thompson,500,transfer-db,3,active,LWLock,WALWrite,8
+v3-adaptive-thompson,500,transfer-db,3,idle,Client,ClientRead,28
+v3-adaptive-thompson,500,transfer-db,3,idle in transaction,CPU,-,1
+v3-adaptive-thompson,500,transfer-db,3,idle in transaction,LWLock,WALWrite,1
+v3-adaptive-thompson,500,account-db,4,active,IO,WALSync,1
+v3-adaptive-thompson,500,account-db,4,active,LWLock,WALWrite,1
+v3-adaptive-thompson,500,account-db,4,active,Lock,transactionid,4
+v3-adaptive-thompson,500,account-db,4,active,Lock,tuple,2
+v3-adaptive-thompson,500,account-db,4,idle,Client,ClientRead,28
+v3-adaptive-thompson,500,account-db,4,idle in transaction,CPU,-,1
+v3-adaptive-thompson,500,account-db,4,idle in transaction,Client,ClientRead,3
+v3-adaptive-thompson,500,transfer-db,4,active,IO,WALSync,1
+v3-adaptive-thompson,500,transfer-db,4,active,LWLock,WALWrite,2
+v3-adaptive-thompson,500,transfer-db,4,idle,Client,ClientRead,35
+v3-adaptive-thompson,500,transfer-db,4,idle in transaction,Client,ClientRead,2
+v3-adaptive-thompson,500,account-db,5,active,CPU,-,2
+v3-adaptive-thompson,500,account-db,5,active,LWLock,WALWrite,1
+v3-adaptive-thompson,500,account-db,5,active,Lock,transactionid,4
+v3-adaptive-thompson,500,account-db,5,active,Lock,tuple,3
+v3-adaptive-thompson,500,account-db,5,idle,Client,ClientRead,29
+v3-adaptive-thompson,500,account-db,5,idle in transaction,CPU,-,1
+v3-adaptive-thompson,500,transfer-db,5,active,Client,ClientRead,1
+v3-adaptive-thompson,500,transfer-db,5,active,IO,WALSync,1
+v3-adaptive-thompson,500,transfer-db,5,active,LWLock,WALWrite,2
+v3-adaptive-thompson,500,transfer-db,5,idle,Client,ClientRead,34
+v3-adaptive-thompson,500,transfer-db,5,idle in transaction,CPU,-,1
+v3-adaptive-thompson,500,transfer-db,5,idle in transaction,Client,ClientRead,1
+v3-adaptive-thompson,500,account-db,6,active,Lock,transactionid,4
+v3-adaptive-thompson,500,account-db,6,active,Lock,tuple,2
+v3-adaptive-thompson,500,account-db,6,idle,Client,ClientRead,32
+v3-adaptive-thompson,500,account-db,6,idle in transaction,CPU,-,1
+v3-adaptive-thompson,500,account-db,6,idle in transaction,Client,ClientRead,1
+v3-adaptive-thompson,500,transfer-db,6,active,CPU,-,2
+v3-adaptive-thompson,500,transfer-db,6,active,IO,WALSync,1
+v3-adaptive-thompson,500,transfer-db,6,active,LWLock,WALWrite,9
+v3-adaptive-thompson,500,transfer-db,6,idle,Client,ClientRead,25
+v3-adaptive-thompson,500,transfer-db,6,idle in transaction,CPU,-,1
+v3-adaptive-thompson,500,transfer-db,6,idle in transaction,Client,ClientRead,2
+v3-adaptive-thompson,500,account-db,7,active,CPU,-,1
+v3-adaptive-thompson,500,account-db,7,active,Lock,transactionid,5
+v3-adaptive-thompson,500,account-db,7,idle,Client,ClientRead,33
+v3-adaptive-thompson,500,account-db,7,idle in transaction,CPU,-,1
+v3-adaptive-thompson,500,transfer-db,7,active,IO,WALSync,1
+v3-adaptive-thompson,500,transfer-db,7,active,LWLock,WALWrite,12
+v3-adaptive-thompson,500,transfer-db,7,active,Lock,transactionid,1
+v3-adaptive-thompson,500,transfer-db,7,idle,Client,ClientRead,23
+v3-adaptive-thompson,500,transfer-db,7,idle in transaction,Client,ClientRead,3
+v3-adaptive-thompson,500,account-db,8,active,Client,ClientRead,1
+v3-adaptive-thompson,500,account-db,8,active,IO,WALSync,1
+v3-adaptive-thompson,500,account-db,8,active,Lock,transactionid,4
+v3-adaptive-thompson,500,account-db,8,idle,Client,ClientRead,32
+v3-adaptive-thompson,500,account-db,8,idle in transaction,CPU,-,1
+v3-adaptive-thompson,500,account-db,8,idle in transaction,Client,ClientRead,1
+v3-adaptive-thompson,500,transfer-db,8,active,IO,WALSync,1
+v3-adaptive-thompson,500,transfer-db,8,active,LWLock,WALWrite,14
+v3-adaptive-thompson,500,transfer-db,8,idle,Client,ClientRead,24
+v3-adaptive-thompson,500,transfer-db,8,idle in transaction,CPU,-,1
+v3-adaptive-thompson,500,account-db,9,active,IO,WALSync,1
+v3-adaptive-thompson,500,account-db,9,active,Lock,transactionid,2
+v3-adaptive-thompson,500,account-db,9,active,Lock,tuple,2
+v3-adaptive-thompson,500,account-db,9,idle,Client,ClientRead,33
+v3-adaptive-thompson,500,account-db,9,idle in transaction,CPU,-,2
+v3-adaptive-thompson,500,transfer-db,9,idle,Client,ClientRead,40
+v3-adaptive-thompson,500,account-db,10,active,Lock,transactionid,4
+v3-adaptive-thompson,500,account-db,10,active,Lock,tuple,3
+v3-adaptive-thompson,500,account-db,10,idle,Client,ClientRead,32
+v3-adaptive-thompson,500,account-db,10,idle in transaction,Client,ClientRead,1
+v3-adaptive-thompson,500,transfer-db,10,active,CPU,-,1
+v3-adaptive-thompson,500,transfer-db,10,active,IO,WALSync,1
+v3-adaptive-thompson,500,transfer-db,10,active,LWLock,WALWrite,8
+v3-adaptive-thompson,500,transfer-db,10,idle,Client,ClientRead,29
+v3-adaptive-thompson,500,transfer-db,10,idle in transaction,Client,ClientRead,1
