@@ -72,7 +72,9 @@ class SagaVersionsIntegrationTest {
 
     @BeforeEach
     void clean() {
+        risk.reset();   // статистика ризику записується пачками: нічого з попереднього тесту не запишеться після TRUNCATE
         jdbc.execute("TRUNCATE processed_messages, outbox_events, transfer_history, transfer_resolutions, transfers, saga_risk_stats CASCADE");
+        risk.reset();
         costs.reset(); // ΔL і C_comp - початкові (у тестах учасники «відповідають» за мілісекунди)
     }
 
@@ -186,6 +188,7 @@ class SagaVersionsIntegrationTest {
         reply(id, SETTLED, null);
 
         assertEquals(TransferStatus.COMPLETED, get(id).getStatus());
+        risk.flush();   // спостереження записуються пачками (saga.v3.stats-flush-ms)
         Map<String, Object> stats = jdbc.queryForMap("SELECT alpha, beta, observations FROM saga_risk_stats WHERE bucket = '1k-10k|new'");
         assertEquals(1.0, (Double) stats.get("alpha"), 1e-9);
         assertEquals(10.0, (Double) stats.get("beta"), 1e-9, "успіх: β0 + γ·0 + 1");
@@ -243,7 +246,9 @@ class SagaVersionsIntegrationTest {
         risk.observe("ge50k|new", true);   // α = 1 + 1, β = 9 + 0
         risk.observe("ge50k|new", true);   // α = 1 + 0.99·(2 − 1) + 1 = 2.99, β = 9 + 0.99·0 = 9
         risk.observe("ge50k|new", false);  // α = 1 + 0.99·1.99 = 2.9701, β = 9 + 0 + 1 = 10
+        assertEquals(2.9701 / 12.9701, risk.estimate("ge50k|new"), 1e-9, "рішення бачать спостереження одразу, до запису");
 
+        risk.flush();
         Map<String, Object> s = jdbc.queryForMap("SELECT alpha, beta, observations FROM saga_risk_stats WHERE bucket = 'ge50k|new'");
         assertEquals(2.9701, (Double) s.get("alpha"), 1e-9);
         assertEquals(10.0, (Double) s.get("beta"), 1e-9);
