@@ -1,5 +1,6 @@
 package ua.edu.transfer.fraud;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -129,5 +130,15 @@ class FraudApiIntegrationTest {
                         .content("{\"accountId\":\"%s\"}".formatted(UUID.randomUUID())))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors.reason").exists());
+    }
+
+    /** Таблиці, рядки яких оновлюються одразу після вставки, мають запас місця на сторінці (V5__fillfactor.sql). */
+    @Test
+    void hotTables_haveRoomForSamePageUpdates() {
+        for (String table : new String[]{"outbox_events"}) {
+            String options = jdbc.queryForObject("SELECT array_to_string(reloptions, ',') FROM pg_class WHERE relname = ?",
+                    String.class, table);
+            assertTrue(options != null && options.contains("fillfactor=70"), table + ": " + options);
+        }
     }
 }

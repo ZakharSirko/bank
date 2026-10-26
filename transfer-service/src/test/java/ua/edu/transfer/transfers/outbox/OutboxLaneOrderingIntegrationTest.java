@@ -1,5 +1,6 @@
 package ua.edu.transfer.transfers.outbox;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -112,5 +113,15 @@ class OutboxLaneOrderingIntegrationTest {
     private long unpublished() {
         Long n = jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE published_at IS NULL", Long.class);
         return n == null ? 0 : n;
+    }
+
+    /** Таблиці, рядки яких оновлюються одразу після вставки, мають запас місця на сторінці (V10__fillfactor.sql). */
+    @Test
+    void hotTables_haveRoomForSamePageUpdates() {
+        for (String table : new String[]{"outbox_events", "transfers"}) {
+            String options = jdbc.queryForObject("SELECT array_to_string(reloptions, ',') FROM pg_class WHERE relname = ?",
+                    String.class, table);
+            assertTrue(options != null && options.contains("fillfactor=70"), table + ": " + options);
+        }
     }
 }

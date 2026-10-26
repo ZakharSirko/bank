@@ -1,5 +1,6 @@
 package ua.edu.transfer.account;
 
+import org.springframework.jdbc.core.JdbcTemplate;
 import com.jayway.jsonpath.JsonPath;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -88,6 +89,7 @@ class AccountOutboxIntegrationTest {
     @Autowired OutboxEventRepository outbox;
     @Autowired AccountRepository accounts;
     @Autowired PlatformTransactionManager txManager;
+    @Autowired JdbcTemplate jdbc;
 
     @BeforeEach
     void clean() {
@@ -164,5 +166,15 @@ class AccountOutboxIntegrationTest {
     void record_outsideTransaction_isRejected() {
         Account a = Account.open(UUID.randomUUID(), "UA0", CurrencyCode.UAH, "x", null);
         assertThrows(IllegalTransactionStateException.class, () -> outboxService.record("AccountOpened", a));
+    }
+
+    /** Таблиці, рядки яких оновлюються одразу після вставки, мають запас місця на сторінці (V10__fillfactor.sql). */
+    @Test
+    void hotTables_haveRoomForSamePageUpdates() {
+        for (String table : new String[]{"outbox_events", "accounts", "fund_reservations", "ledger_entries"}) {
+            String options = jdbc.queryForObject("SELECT array_to_string(reloptions, ',') FROM pg_class WHERE relname = ?",
+                    String.class, table);
+            assertTrue(options != null && options.contains("fillfactor=70"), table + ": " + options);
+        }
     }
 }
