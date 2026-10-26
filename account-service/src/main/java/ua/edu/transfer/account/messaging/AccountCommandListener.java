@@ -17,8 +17,10 @@ import ua.edu.transfer.account.saga.BatchRowLocks;
 import ua.edu.transfer.account.saga.CommandResult;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Споживач команд саги. At-least-once: офсети пачки комітяться після повернення методу;
@@ -48,7 +50,16 @@ public class AccountCommandListener {
     @KafkaListener(topics = "${app.kafka.topics.account-commands}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
             autoStartup = "${app.kafka.saga-listener.enabled:true}")
     public void onCommands(List<ConsumerRecord<String, String>> records) {
-        batch.process(records, this::lockRows, this::onCommand);
+        batch.process(records, this::accountsOf, this::lockRows, this::onCommand);
+    }
+
+    /** Рахунки, які заблокує запис (бюджет під-пачок); запис, що не розбирається, - порожньо. */
+    Collection<UUID> accountsOf(ConsumerRecord<String, String> record) {
+        try {
+            return locks.accountsOf(mapper.readValue(record.value(), AccountCommand.class));
+        } catch (JsonProcessingException | RuntimeException e) {
+            return List.of();
+        }
     }
 
     /** Рядки всіх команд пачки - наперед; запис, що не розбирається, тут пропускається (його відхилить onCommand). */

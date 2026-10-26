@@ -28,11 +28,13 @@ final class MoneyInvariant {
     static List<String> violations(BankStack stack, Map<UUID, String> transfers) throws SQLException {
         List<String> problems = new ArrayList<>();
         try (Connection acc = stack.db("account_db")) {
-            BigDecimal balances = one(acc, "SELECT coalesce(sum(balance), 0) FROM accounts");
+            // баланси плюс ще не згорнуті зарахування (app.credits.mode=DEFERRED; у DIRECT їх немає) - один знімок
+            BigDecimal balances = one(acc, "SELECT (SELECT coalesce(sum(balance), 0) FROM accounts)"
+                    + " + (SELECT coalesce(sum(amount), 0) FROM ledger_entries WHERE applied_at IS NULL)");
             BigDecimal deposits = one(acc, "SELECT coalesce(sum(amount), 0) FROM deposits");
             BigDecimal net = one(acc, "SELECT coalesce(sum(CASE direction WHEN 'CREDIT' THEN amount ELSE -amount END), 0) FROM ledger_entries");
             if (balances.compareTo(deposits) != 0 || net.compareTo(deposits) != 0) {
-                problems.add("money: balances=" + balances + " deposits=" + deposits + " ledger CREDIT-DEBIT=" + net);
+                problems.add("money: balances+pending=" + balances + " deposits=" + deposits + " ledger CREDIT-DEBIT=" + net);
             }
             BigDecimal negative = one(acc, "SELECT count(*) FROM accounts WHERE balance < 0 OR reserved < 0 OR reserved > balance");
             if (negative.signum() != 0) {

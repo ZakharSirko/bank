@@ -7,7 +7,11 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Представлення ресурсу в API v1: пласка структура. */
+/**
+ * Представлення ресурсу в API v1: пласка структура. balance - згорнутий баланс, pendingCredits - вхідні зарахування, ще не
+ * згорнуті в нього (лише app.credits.mode=DEFERRED, інакше 0); availableBalance = balance − reserved (незгорнуті
+ * зарахування витратити не можна).
+ */
 public record AccountResponse(
         UUID id,
         UUID ownerId,
@@ -21,6 +25,7 @@ public record AccountResponse(
         AccountStatus status,
         Instant createdAt,
         Instant updatedAt,
-        Long version
+        Long version,
+        BigDecimal pendingCredits
 ) {
 }

@@ -14,6 +14,7 @@ import ua.edu.transfer.account.outbox.OutboxService;
 import ua.edu.transfer.account.repository.AccountRepository;
 import ua.edu.transfer.account.repository.FundReservationRepository;
 import ua.edu.transfer.account.repository.LedgerEntryRepository;
+import ua.edu.transfer.account.service.AccountStatusGuard;
 import ua.edu.transfer.account.service.LedgerBooking;
 
 import java.math.BigDecimal;
@@ -53,14 +54,19 @@ public class AccountCommandHandler {
     private final OutboxService outbox;
     private final TopicProperties topics;
     private final LedgerBooking booking;
+    private final AccountStatusGuard statusGuard;
     /** Штучна затримка відповіді на резерв (app.saga.reserve-extra-latency, змінна ACCOUNT_RESERVE_EXTRA_LATENCY_MS). */
     private final Duration reserveExtraLatency;
+    /** Як зараховувати отримувачу: під замком його рахунку (DIRECT) чи проводкою, яку згорне CreditFolder (DEFERRED). */
+    private final CreditMode creditMode;
 
     public AccountCommandHandler(AccountRepository accounts, FundReservationRepository reservations,
                                  LedgerEntryRepository ledger, ProcessedMessageStore processed,
                                  OutboxService outbox, TopicProperties topics, LedgerBooking booking,
+                                 AccountStatusGuard statusGuard,
                                  @Value("${app.saga.reserve-extra-latency:0ms}")
-                                 Duration reserveExtraLatency) {
+                                 Duration reserveExtraLatency,
+                                 @Value("${app.credits.mode:DIRECT}") CreditMode creditMode) {
         this.accounts = accounts;
         this.reservations = reservations;
         this.ledger = ledger;
@@ -68,7 +74,9 @@ public class AccountCommandHandler {
         this.outbox = outbox;
         this.topics = topics;
         this.booking = booking;
+        this.statusGuard = statusGuard;
         this.reserveExtraLatency = reserveExtraLatency;
+        this.creditMode = creditMode;
     }
 
     /** Куди відповідати: оркестратору (account.replies) або подією хореографії (transfer.choreography). */
@@ -171,6 +179,9 @@ public class AccountCommandHandler {
      * інакше гроші отримувача з'явилися б нізвідки.
      */
     private CommandResult credit(AccountCommand c) {
+        if (creditMode == CreditMode.DEFERRED) {
+            return creditDeferred(c);
+        }
         Optional<Account> found = accounts.lockById(c.accountId());
         if (hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
             return reply(c, SagaReplyType.CREDITED, null);
@@ -191,6 +202,37 @@ public class AccountCommandHandler {
         }
         a.credit(c.amount().value());
         booking.book(a, c.transferId(), LedgerEntry.Direction.CREDIT, c.amount().value(), c.sourceAccountId(), "TRANSFER");
+        return reply(c, SagaReplyType.CREDITED, null);
+    }
+
+    /**
+     * DEFERRED: зарахування - проводка CREDIT під замком резерву переказу, без замка рахунку отримувача (паралельні
+     * зарахування на нього не чекають одне одного); у баланс її згорне CreditFolder. Ті самі перевірки, що й у DIRECT:
+     * проводки ще немає, рахунок існує й активний, валюта, активний резерв відправника. Замок резерву - першим: саме він
+     * робить зарахування і зняття резерву того самого переказу взаємовиключними. Спільний advisory-замок рахунку не дає
+     * закрити чи заблокувати його, доки зарахування не зафіксовано.
+     */
+    private CommandResult creditDeferred(AccountCommand c) {
+        Optional<FundReservation> reservation = reservations.lockById(c.transferId());
+        if (hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
+            return reply(c, SagaReplyType.CREDITED, null);
+        }
+        statusGuard.sharedForCredit(c.accountId());
+        Optional<Account> found = accounts.findById(c.accountId());
+        if (found.isEmpty()) {
+            return reply(c, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_FOUND");
+        }
+        Account a = found.get();
+        if (a.getStatus() != AccountStatus.ACTIVE) {
+            return reply(c, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_ACTIVE");
+        }
+        if (a.getCurrency() != c.amount().currency()) {
+            return reply(c, SagaReplyType.CREDIT_FAILED, "CURRENCY_MISMATCH");
+        }
+        if (reservation.isEmpty() || reservation.get().getStatus() == FundReservation.Status.RELEASED) {
+            return reply(c, SagaReplyType.CREDIT_FAILED, "NO_ACTIVE_RESERVATION");
+        }
+        booking.bookPendingCredit(a, c.transferId(), c.amount().value(), c.sourceAccountId(), "TRANSFER");
         return reply(c, SagaReplyType.CREDITED, null);
     }
 
@@ -270,6 +312,9 @@ public class AccountCommandHandler {
         if (destinationId == null) {
             return reply(c, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_FOUND");
         }
+        if (creditMode == CreditMode.DEFERRED) {
+            return settleDeferred(c, sourceId, destinationId);
+        }
         boolean sourceFirst = sourceId.compareTo(destinationId) < 0;
         Optional<Account> firstLocked = accounts.lockById(sourceFirst ? sourceId : destinationId);
         Optional<Account> secondLocked = accounts.lockById(sourceFirst ? destinationId : sourceId);
@@ -302,6 +347,44 @@ public class AccountCommandHandler {
         Account from = source.get();
         to.credit(r.getAmount());
         booking.book(to, c.transferId(), LedgerEntry.Direction.CREDIT, r.getAmount(), from.getId(), "TRANSFER");
+        from.debitReserved(r.getAmount());
+        r.confirm();
+        booking.book(from, c.transferId(), LedgerEntry.Direction.DEBIT, r.getAmount(), to.getId(), "TRANSFER");
+        return reply(c, SagaReplyType.SETTLED, null);
+    }
+
+    /**
+     * DEFERRED: той самий атомарний розрахунок, але рахунок отримувача не блокується - зарахування йому лише проводка
+     * (згорне CreditFolder), списання з резерву відправника - як у DIRECT. Замки: рахунок відправника, потім резерв.
+     */
+    private CommandResult settleDeferred(AccountCommand c, UUID sourceId, UUID destinationId) {
+        Optional<Account> source = accounts.lockById(sourceId);
+        Optional<FundReservation> reservation = reservations.lockById(c.transferId());
+        if (reservation.isPresent() && reservation.get().getStatus() == FundReservation.Status.CONFIRMED
+                && hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
+            return reply(c, SagaReplyType.SETTLED, null);
+        }
+        if (reservation.isEmpty() || reservation.get().getStatus() != FundReservation.Status.RESERVED) {
+            return reply(c, SagaReplyType.SETTLE_FAILED, "NO_ACTIVE_RESERVATION");
+        }
+        statusGuard.sharedForCredit(destinationId);
+        Optional<Account> destination = accounts.findById(destinationId);
+        if (destination.isEmpty()) {
+            return reply(c, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_FOUND");
+        }
+        Account to = destination.get();
+        if (to.getStatus() != AccountStatus.ACTIVE) {
+            return reply(c, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_ACTIVE");
+        }
+        FundReservation r = reservation.get();
+        if (to.getCurrency() != r.getCurrency()) {
+            return reply(c, SagaReplyType.SETTLE_FAILED, "CURRENCY_MISMATCH");
+        }
+        if (source.isEmpty()) {
+            return reply(c, SagaReplyType.SETTLE_FAILED, "ACCOUNT_NOT_FOUND");
+        }
+        Account from = source.get();
+        booking.bookPendingCredit(to, c.transferId(), r.getAmount(), from.getId(), "TRANSFER");
         from.debitReserved(r.getAmount());
         r.confirm();
         booking.book(from, c.transferId(), LedgerEntry.Direction.DEBIT, r.getAmount(), to.getId(), "TRANSFER");

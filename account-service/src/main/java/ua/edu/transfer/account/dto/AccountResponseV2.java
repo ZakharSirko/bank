@@ -15,6 +15,7 @@ public record AccountResponseV2(
         String iban,
         String name,
         MoneyDto balance,
+        MoneyDto pendingCredits,
         MoneyDto dailyLimit,
         AccountStatus status,
         Instant createdAt,

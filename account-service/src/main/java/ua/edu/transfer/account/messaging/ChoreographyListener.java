@@ -15,6 +15,7 @@ import ua.edu.transfer.account.saga.ChoreographyEvent;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -52,7 +53,17 @@ public class ChoreographyListener {
     @KafkaListener(topics = "${app.kafka.topics.choreography}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
             autoStartup = "${app.kafka.saga-listener.enabled:true}")
     public void onEvents(List<ConsumerRecord<String, String>> records) {
-        batch.process(records, this::lockRows, this::onEvent);
+        batch.process(records, this::accountsOf, this::lockRows, this::onEvent);
+    }
+
+    /** Рахунки, які заблокує крок події (бюджет під-пачок); подія не наша чи не розбирається - порожньо. */
+    Collection<UUID> accountsOf(ConsumerRecord<String, String> record) {
+        try {
+            ChoreographyEvent e = mapper.readValue(record.value(), ChoreographyEvent.class);
+            return complete(e) ? command(e).<Collection<UUID>>map(locks::accountsOf).orElse(List.of()) : List.of();
+        } catch (JsonProcessingException | RuntimeException e) {
+            return List.of();
+        }
     }
 
     /** Рядки кроків пачки - наперед; подія, що не розбирається чи неповна, тут пропускається (її відхилить onEvent). */

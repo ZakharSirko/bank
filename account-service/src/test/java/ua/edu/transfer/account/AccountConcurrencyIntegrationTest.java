@@ -157,9 +157,13 @@ class AccountConcurrencyIntegrationTest {
         assertMoneyBalanced();
     }
 
-    /** Гроші не з'являються і не зникають; резерв рахунку дорівнює сумі його активних резервів. */
-    private void assertMoneyBalanced() {
-        BigDecimal balances = jdbc.queryForObject("SELECT coalesce(sum(balance), 0) FROM accounts", BigDecimal.class);
+    /**
+     * Гроші не з'являються і не зникають (баланси плюс ще не згорнуті зарахування режиму DEFERRED дорівнюють депозитам);
+     * резерв рахунку дорівнює сумі його активних резервів.
+     */
+    void assertMoneyBalanced() {
+        BigDecimal balances = jdbc.queryForObject("SELECT (SELECT coalesce(sum(balance), 0) FROM accounts)"
+                + " + (SELECT coalesce(sum(amount), 0) FROM ledger_entries WHERE applied_at IS NULL)", BigDecimal.class);
         BigDecimal deposits = jdbc.queryForObject("SELECT coalesce(sum(amount), 0) FROM deposits", BigDecimal.class);
         assertThat(balances).isEqualByComparingTo(deposits);
         BigDecimal reserved = jdbc.queryForObject("SELECT reserved FROM accounts WHERE id = ?", BigDecimal.class, source);

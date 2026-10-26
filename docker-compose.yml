@@ -166,6 +166,10 @@ services:
       KAFKA_GROUP_INSTANCE_ID: account-service
       # штучна затримка відповіді на резерв (модель виклику холду в core banking, експерименти RASS); 0 - без затримки
       ACCOUNT_RESERVE_EXTRA_LATENCY_MS: ${ACCOUNT_RESERVE_EXTRA_LATENCY_MS:-0}
+      # зарахування: DIRECT (типово) або DEFERRED - проводкою без замка рахунку отримувача, у баланс її згортає CreditFolder
+      CREDITS_MODE: ${CREDITS_MODE:-DIRECT}
+      # бюджет різних рахунків на транзакцію пачки команд саги; 0 - без обмеження
+      BATCH_MAX_DISTINCT_ACCOUNTS: ${BATCH_MAX_DISTINCT_ACCOUNTS:-0}
       JWT_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8180}/realms/bank
       JWT_JWK_SET_URI: http://keycloak:8080/realms/bank/protocol/openid-connect/certs
       SERVER_PORT: "8080"

@@ -24,6 +24,7 @@ import org.testcontainers.utility.DockerImageName;
 import ua.edu.transfer.account.domain.CurrencyCode;
 import ua.edu.transfer.account.saga.AccountCommand;
 import ua.edu.transfer.account.saga.AccountCommandHandler;
+import ua.edu.transfer.account.saga.CreditFolder;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -72,6 +73,7 @@ class AccountBatchIntegrationTest {
     @Autowired AccountCommandListener listener;
     @Autowired BatchProcessing batch;
     @Autowired AccountCommandHandler handler;
+    @Autowired CreditFolder folder;
     MockMvc mvc;
 
     UUID source;
@@ -107,15 +109,22 @@ class AccountBatchIntegrationTest {
 
         assertThat(replies()).containsExactly("FundsReserved", "FundsReserved", "Settled", "FundsReleased",
                 "FundsReserved", "Credited", "Debited");
+        folder.foldAll();                                 // DEFERRED: зарахування - у баланс (DIRECT: нічого згортати)
         assertThat(balance(source)).isEqualByComparingTo("800.00");
         assertThat(reserved(source)).isEqualByComparingTo("0");
         assertThat(balance(beneficiary)).isEqualByComparingTo("100.00");
         assertThat(balance(beneficiary2)).isEqualByComparingTo("100.00");
         assertThat(jdbc.queryForList("SELECT status FROM fund_reservations ORDER BY created_at", String.class))
                 .containsExactly("CONFIRMED", "RELEASED", "CONFIRMED");
-        // усі записи пачки - одна транзакція (один коміт)
-        assertThat(jdbc.queryForObject("SELECT count(DISTINCT xmin::text) FROM processed_messages", Integer.class)).isOne();
+        // усі записи пачки - одна транзакція (один коміт), з бюджетом рахунків - стільки, скільки під-пачок
+        assertThat(jdbc.queryForObject("SELECT count(DISTINCT xmin::text) FROM processed_messages", Integer.class))
+                .isEqualTo(expectedTransactionsOfTheMixedBatch());
         assertThat(jdbc.queryForObject("SELECT count(*) FROM processed_messages", Integer.class)).isEqualTo(7);
+    }
+
+    /** Скільки транзакцій дає пачка з тесту вище: без бюджету рахунків - одна. */
+    int expectedTransactionsOfTheMixedBatch() {
+        return 1;
     }
 
     @Test
@@ -145,6 +154,7 @@ class AccountBatchIntegrationTest {
 
         listener.onCommands(records);
         listener.onCommands(records);                     // повторна доставка після збою до коміту офсетів
+        folder.foldAll();
 
         assertThat(balance(source)).isEqualByComparingTo("900.00");
         assertThat(balance(beneficiary)).isEqualByComparingTo("100.00");

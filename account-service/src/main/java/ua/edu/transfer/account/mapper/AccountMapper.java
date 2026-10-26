@@ -13,14 +13,15 @@ public final class AccountMapper {
     public static AccountResponse toV1(Account a) {
         return new AccountResponse(a.getId(), a.getOwnerId(), a.getIban(), a.getName(),
                 a.getCurrency(), a.getBalance(), a.getReserved(), a.getAvailableBalance(), a.getDailyLimit(), a.getStatus(),
-                a.getCreatedAt(), a.getUpdatedAt(), a.getVersion());
+                a.getCreatedAt(), a.getUpdatedAt(), a.getVersion(), a.getPendingCredits());
     }
 
     public static AccountResponseV2 toV2(Account a) {
         MoneyDto limit = a.getDailyLimit() == null ? null
                 : new MoneyDto(a.getDailyLimit(), a.getCurrency());
         return new AccountResponseV2(a.getId(), a.getOwnerId(), a.getIban(), a.getName(),
-                new MoneyDto(a.getBalance(), a.getCurrency()), limit, a.getStatus(),
+                new MoneyDto(a.getBalance(), a.getCurrency()), new MoneyDto(a.getPendingCredits(), a.getCurrency()), limit,
+                a.getStatus(),
                 a.getCreatedAt(), a.getUpdatedAt());
     }
 }

@@ -48,7 +48,24 @@ public class LedgerBooking {
      */
     public LedgerEntry book(Account a, UUID reference, LedgerEntry.Direction direction, BigDecimal amount,
                             UUID counterpartyAccountId, String category) {
-        LedgerEntry entry = ledger.save(new LedgerEntry(a, reference, direction, amount, Instant.now()));
+        return publish(a, ledger.save(new LedgerEntry(a, reference, direction, amount, Instant.now())),
+                counterpartyAccountId, category);
+    }
+
+    /**
+     * Відкладене зарахування (app.credits.mode=DEFERRED): проводка CREDIT без зміни балансу і та сама подія для історії;
+     * у баланс проводку згорне CreditFolder.
+     */
+    public LedgerEntry bookPendingCredit(Account a, UUID reference, BigDecimal amount, UUID counterpartyAccountId,
+                                         String category) {
+        return publish(a, ledger.save(LedgerEntry.pendingCredit(a, reference, amount, Instant.now())),
+                counterpartyAccountId, category);
+    }
+
+    private LedgerEntry publish(Account a, LedgerEntry entry, UUID counterpartyAccountId, String category) {
+        UUID reference = entry.getTransferId();
+        LedgerEntry.Direction direction = entry.getDirection();
+        BigDecimal amount = entry.getAmount();
         evict(a.getId());
 
         TransactionBookedEvent.Counterparty counterparty = counterpartyAccountId == null ? null

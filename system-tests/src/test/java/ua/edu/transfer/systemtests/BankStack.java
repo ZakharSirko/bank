@@ -100,7 +100,10 @@ final class BankStack implements AutoCloseable {
                 "DB_USER", postgres.getUsername(), "DB_PASSWORD", postgres.getPassword());
         account = service("account-service", common, Map.of(
                 "DB_URL", "jdbc:postgresql://toxiproxy:15432/account_db",
-                "REDIS_HOST", "toxiproxy", "REDIS_PORT", "6380", "SHOW_SQL", "false"));
+                "REDIS_HOST", "toxiproxy", "REDIS_PORT", "6380", "SHOW_SQL", "false",
+                // режим зарахувань і бюджет пачок (mvn test -Dsystest.creditsMode=DEFERRED -Dsystest.batchBudget=N)
+                "CREDITS_MODE", System.getProperty("systest.creditsMode", "DIRECT"),
+                "BATCH_MAX_DISTINCT_ACCOUNTS", System.getProperty("systest.batchBudget", "0")));
         transfer = service("transfer-service", common, Map.of(
                 "DB_URL", "jdbc:postgresql://postgres:5432/transfer_db",
                 // коротший крок, більше спроб: збій на кілька секунд має закінчитися повтором, а не ескалацією

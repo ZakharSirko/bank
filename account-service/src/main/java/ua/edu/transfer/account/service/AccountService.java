@@ -14,10 +14,14 @@ import ua.edu.transfer.account.exception.InvalidRequestException;
 import ua.edu.transfer.account.outbox.OutboxService;
 import ua.edu.transfer.account.repository.AccountRepository;
 import ua.edu.transfer.account.repository.AccountSpecifications;
+import ua.edu.transfer.account.repository.LedgerEntryRepository;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.CachePut;
 import org.springframework.cache.annotation.Cacheable;
 
+import java.math.BigDecimal;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -29,10 +33,15 @@ public class AccountService {
 
     private final AccountRepository repository;
     private final OutboxService outbox;
+    private final LedgerEntryRepository ledger;
+    private final AccountStatusGuard statusGuard;
 
-    public AccountService(AccountRepository repository, OutboxService outbox) {
+    public AccountService(AccountRepository repository, OutboxService outbox, LedgerEntryRepository ledger,
+                          AccountStatusGuard statusGuard) {
         this.repository = repository;
         this.outbox = outbox;
+        this.ledger = ledger;
+        this.statusGuard = statusGuard;
     }
 
     @CachePut(cacheNames = "accounts", key = "#result.id")
@@ -48,8 +57,10 @@ public class AccountService {
 
     @Cacheable(cacheNames = "accounts", key = "#p0")
     public Account get(UUID id) {
-        return repository.findById(id)
+        Account account = repository.findById(id)
                 .orElseThrow(() -> new AccountNotFoundException(id));
+        account.setPendingCredits(ledger.sumPending(id));
+        return account;
     }
 
     public Page<Account> search(AccountFilter filter, Pageable pageable) {
@@ -63,7 +74,15 @@ public class AccountService {
                         + "' is not supported. Allowed: " + SORTABLE);
             }
         });
-        return repository.findAll(AccountSpecifications.from(filter), pageable);
+        Page<Account> page = repository.findAll(AccountSpecifications.from(filter), pageable);
+        if (page.hasContent()) {
+            Map<UUID, BigDecimal> pending = new HashMap<>();
+            for (Object[] row : ledger.sumPendingByAccount(page.map(Account::getId).getContent())) {
+                pending.put((UUID) row[0], (BigDecimal) row[1]);
+            }
+            page.forEach(a -> a.setPendingCredits(pending.getOrDefault(a.getId(), BigDecimal.ZERO)));
+        }
+        return page;
     }
 
     @CachePut(cacheNames = "accounts", key = "#p0")
@@ -78,14 +97,26 @@ public class AccountService {
     @CachePut(cacheNames = "accounts", key = "#p0")
     @Transactional
     public Account changeStatus(UUID id, AccountStatus status) {
-        Account account = get(id);
+        Account account = lockForStatusChange(id);
         applyStatus(account, status);
         return account;
     }
 
     @CacheEvict(cacheNames = "accounts", key = "#p0")
     @Transactional
-    public void close(UUID id) {get(id).changeStatus(AccountStatus.CLOSED);}
+    public void close(UUID id) {lockForStatusChange(id).changeStatus(AccountStatus.CLOSED);}
+
+    /**
+     * Зміна статусу: рядок рахунку, потім ексклюзивний advisory-замок - чекає на відкладені зарахування в дорозі (вони
+     * перевіряють статус без замка рядка), після нього сума незгорнутих зарахувань уже остаточна (закрити рахунок можна
+     * лише без них).
+     */
+    private Account lockForStatusChange(UUID id) {
+        Account account = repository.lockById(id).orElseThrow(() -> new AccountNotFoundException(id));
+        statusGuard.exclusiveForStatusChange(id);
+        account.setPendingCredits(ledger.sumPending(id));
+        return account;
+    }
 
     private void applyStatus(Account account, AccountStatus target) {
         AccountStatus before = account.getStatus();

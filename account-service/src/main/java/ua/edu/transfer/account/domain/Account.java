@@ -25,6 +25,13 @@ public class Account {
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
     public Long getVersion() { return version; }
+    /** Ще не згорнуті в баланс зарахування (DEFERRED); у балансі й доступних коштах їх немає. */
+    public BigDecimal getPendingCredits() { return pendingCredits == null ? BigDecimal.ZERO : pendingCredits; }
+
+    /** Заповнює AccountService (для відповіді API і перевірки закриття); у БД - сума незгорнутих проводок CREDIT. */
+    public void setPendingCredits(BigDecimal pendingCredits) {
+        this.pendingCredits = pendingCredits;
+    }
 
     @Id
     private UUID id;
@@ -67,6 +74,10 @@ public class Account {
     @Version
     private Long version;
 
+    /** Не зберігається в accounts: сума незгорнутих зарахувань з ledger_entries (див. getPendingCredits). */
+    @Transient
+    private BigDecimal pendingCredits = BigDecimal.ZERO;
+
     protected Account() {
     }
 
@@ -108,6 +119,9 @@ public class Account {
         }
         if (target == AccountStatus.CLOSED && getReserved().signum() != 0) {
             throw new ConflictException("Account has funds reserved for transfers in progress");
+        }
+        if (target == AccountStatus.CLOSED && getPendingCredits().signum() != 0) {
+            throw new ConflictException("Account has incoming credits not yet applied to the balance");
         }
         this.status = target;
         this.updatedAt = Instant.now();
