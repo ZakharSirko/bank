@@ -8,6 +8,8 @@ import org.springframework.data.repository.query.Param;
 import ua.edu.transfer.account.domain.FundReservation;
 
 import java.math.BigDecimal;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -21,6 +23,11 @@ public interface FundReservationRepository extends JpaRepository<FundReservation
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from FundReservation r where r.transferId = :id")
     Optional<FundReservation> lockById(@Param("id") UUID id);
+
+    /** Резерви пачки команд одним запитом у порядку id переказу (після рахунків пачки). Відсутні рядки пропускаються. */
+    @Query(value = "SELECT transfer_id FROM fund_reservations WHERE transfer_id IN (:ids) ORDER BY transfer_id FOR UPDATE",
+            nativeQuery = true)
+    List<UUID> lockAllInIdOrder(@Param("ids") Collection<UUID> ids);
 
     @Query("""
             select coalesce(sum(r.amount), 0) from FundReservation r
