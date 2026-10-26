@@ -55,11 +55,13 @@ def fmt(x, d=0):
 
 
 runs = {}
+all_reps = {}
 for key, label, dirs in SERIES:
     df = read_all(dirs, "runs.csv")
+    all_reps[key] = df
     if not df.empty:
-        # R0: рівні 400-600 - з окремої сесії s1000-high; 100-300 - з s1000 (без повторів рівнів)
-        df = df.drop_duplicates(subset=["policy", "rate"], keep="first")
+        # основні таблиці - перше повторення (R2 має лише його); R0: рівні 400-600 - з окремої сесії s1000-high
+        df = df[df["rep"] == 1].drop_duplicates(subset=["policy", "rate"], keep="first")
     runs[key] = df
 
 # ---- стеля
@@ -77,6 +79,31 @@ for p in ORDER:
         row.append(f"**{fmt(best['throughput_completed_per_s'], 1)}** (при {int(best['rate'])}/с)")
     rows.append(row)
 table(["Версія"] + [f"{k}: {label}" for k, label, _ in SERIES], rows)
+
+# ---- повторення: стеля кожного повторення, середнє і розкид
+rep_rows, rate_rows = [], []
+for key, label, _ in SERIES:
+    d = all_reps[key]
+    if d.empty or d["rep"].nunique() < 2:
+        continue
+    for p in ORDER:
+        dp = d[d["policy"] == p]
+        if dp.empty:
+            continue
+        ceilings = dp.groupby("rep")["throughput_completed_per_s"].max()
+        rep_rows.append([key, NAME[p], " / ".join(fmt(c, 1) for c in ceilings),
+                         f"**{fmt(ceilings.mean(), 1)}**", f"{fmt(ceilings.max() - ceilings.min(), 1)} "
+                         f"({fmt(100 * (ceilings.max() - ceilings.min()) / ceilings.mean(), 0)} %)"])
+        for r, g in dp[dp["rate"] >= 300].groupby("rate"):
+            rate_rows.append([key, NAME[p], int(r), " / ".join(fmt(x, 1) for x in g.sort_values("rep")["throughput_completed_per_s"]),
+                              fmt(g["throughput_completed_per_s"].mean(), 1),
+                              " / ".join(fmt(x) for x in g.sort_values("rep")["e2e_p95_ms"]),
+                              " / ".join(fmt(100 * x, 0) + " %" for x in g.sort_values("rep")["http_error_share"])])
+if rep_rows:
+    out.append("## Два повторення: стеля (найбільше «завершено/с» кожного повторення)\n")
+    table(["Серія", "Версія", "Повторення 1 / 2", "Середнє", "Розкид (max − min)"], rep_rows)
+    out.append("**За рівнями, обидва повторення** (завершено/с; p95, мс; частка 429 — повторення 1 / 2):\n")
+    table(["Серія", "Версія", "Навантаження/с", "Завершено/с", "Середнє", "p95, мс", "429"], rate_rows)
 
 # ---- за рівнями
 out.append("**За рівнями навантаження** (завершено/с; p50 / p95, мс; частка 429):\n")
@@ -98,8 +125,9 @@ rows = []
 for key, _, dirs in SERIES[1:]:
     s = read_all(dirs, "sessions.csv")
     for _, r in s.iterrows():
-        rows.append([key, NAME.get(r["policy"], r["policy"]), r["money_balance_minus_deposits"], r["reservations_left"], r["errors"]])
-table(["Серія", "Версія", "Різниця", "Резервів", "ERROR у логах"], rows)
+        rows.append([key, NAME.get(r["policy"], r["policy"]), r["rep"], r["money_balance_minus_deposits"], r["reservations_left"],
+                     r["errors"]])
+table(["Серія", "Версія", "Повторення", "Різниця", "Резервів", "ERROR у логах"], rows)
 
 # ---- CPU за контейнерами при 500/с
 rows = []

@@ -6,6 +6,46 @@
 | v2 | **296.9** (при 300/с) | **270.2** (при 300/с) | **327.6** (при 400/с) | **385.8** (при 400/с) |
 | v3 RASS-TS | **297.9** (при 300/с) | **280.1** (при 400/с) | **376.9** (при 400/с) | **400.1** (при 600/с) |
 
+## Два повторення: стеля (найбільше «завершено/с» кожного повторення)
+
+| Серія | Версія | Повторення 1 / 2 | Середнє | Розкид (max − min) |
+|---|---|---|---|---|
+| R1 | v1 | 390.6 / 397.8 | **394.2** | 7.2 (2 %) |
+| R1 | v2 | 270.2 / 286.5 | **278.4** | 16.2 (6 %) |
+| R1 | v3 RASS-TS | 280.1 / 297.7 | **288.9** | 17.6 (6 %) |
+| R3 | v1 | 385.3 / 370.0 | **377.7** | 15.2 (4 %) |
+| R3 | v2 | 385.8 / 375.5 | **380.6** | 10.3 (3 %) |
+| R3 | v3 RASS-TS | 400.1 / 447.6 | **423.9** | 47.5 (11 %) |
+
+**За рівнями, обидва повторення** (завершено/с; p95, мс; частка 429 — повторення 1 / 2):
+
+| Серія | Версія | Навантаження/с | Завершено/с | Середнє | p95, мс | 429 |
+|---|---|---|---|---|---|---|
+| R1 | v1 | 300 | 295.9 / 296.3 | 296.1 | 671 / 568 | 0 % / 0 % |
+| R1 | v1 | 400 | 390.6 / 381.9 | 386.3 | 1206 / 1452 | 0 % / 3 % |
+| R1 | v1 | 500 | 374.8 / 397.8 | 386.3 | 1539 / 1413 | 23 % / 19 % |
+| R1 | v1 | 600 | 352.6 / 317.3 | 334.9 | 1828 / 2613 | 38 % / 42 % |
+| R1 | v2 | 300 | 270.2 / 286.5 | 278.4 | 2407 / 963 | 4 % / 0 % |
+| R1 | v2 | 400 | 219.2 / 208.1 | 213.7 | 4250 / 4174 | 40 % / 43 % |
+| R1 | v2 | 500 | 210.7 / 203.5 | 207.1 | 4139 / 4797 | 53 % / 55 % |
+| R1 | v2 | 600 | 221.8 / 200.6 | 211.2 | 4968 / 4787 | 59 % / 64 % |
+| R1 | v3 RASS-TS | 300 | 275.1 / 297.7 | 286.4 | 2033 / 290 | 2 % / 0 % |
+| R1 | v3 RASS-TS | 400 | 280.1 / 278.8 | 279.5 | 2850 / 2883 | 25 % / 25 % |
+| R1 | v3 RASS-TS | 500 | 262.2 / 261.8 | 262.0 | 3329 / 3050 | 43 % / 43 % |
+| R1 | v3 RASS-TS | 600 | 249.6 / 255.3 | 252.4 | 3584 / 3406 | 53 % / 54 % |
+| R3 | v1 | 300 | 296.1 / 296.1 | 296.1 | 538 / 582 | 0 % / 0 % |
+| R3 | v1 | 400 | 372.9 / 358.0 | 365.4 | 1402 / 1675 | 3 % / 5 % |
+| R3 | v1 | 500 | 385.3 / 370.0 | 377.7 | 1612 / 2033 | 21 % / 23 % |
+| R3 | v1 | 600 | 340.1 / 342.0 | 341.0 | 2362 / 2394 | 39 % / 41 % |
+| R3 | v2 | 300 | 288.8 / 295.5 | 292.2 | 774 / 402 | 0 % / 0 % |
+| R3 | v2 | 400 | 385.8 / 375.5 | 380.6 | 1574 / 1506 | 0 % / 3 % |
+| R3 | v2 | 500 | 368.9 / 368.7 | 368.8 | 1902 / 2133 | 23 % / 23 % |
+| R3 | v2 | 600 | 363.0 / 356.6 | 359.8 | 2086 / 2207 | 36 % / 37 % |
+| R3 | v3 RASS-TS | 300 | 298.3 / 298.0 | 298.1 | 638 / 589 | 0 % / 0 % |
+| R3 | v3 RASS-TS | 400 | 392.6 / 396.2 | 394.4 | 1218 / 581 | 0 % / 0 % |
+| R3 | v3 RASS-TS | 500 | 396.8 / 410.9 | 403.9 | 1683 / 1509 | 18 % / 16 % |
+| R3 | v3 RASS-TS | 600 | 400.1 / 447.6 | 423.9 | 1822 / 1344 | 32 % / 22 % |
+
 **За рівнями навантаження** (завершено/с; p50 / p95, мс; частка 429):
 
 | Версія | Серія | Навантаження/с | Завершено/с | p50 / p95, мс | 429 | CPU сума, % |
@@ -57,30 +97,36 @@
 
 **Інваріант грошей після кожної сесії** (баланси + незгорнуті зарахування − депозити; активних резервів):
 
-| Серія | Версія | Різниця | Резервів | ERROR у логах |
-|---|---|---|---|---|
-| R1 | v1 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
-| R1 | v2 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
-| R1 | v3 RASS-TS | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
-| R2 | v2 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
-| R2 | v3 RASS-TS | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
-| R3 | v1 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
-| R3 | v2 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
-| R3 | v3 RASS-TS | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
+| Серія | Версія | Повторення | Різниця | Резервів | ERROR у логах |
+|---|---|---|---|---|---|
+| R1 | v1 | 1 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
+| R1 | v2 | 1 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
+| R1 | v3 RASS-TS | 1 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
+| R1 | v1 | 2 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
+| R1 | v2 | 2 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
+| R1 | v3 RASS-TS | 2 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
+| R2 | v2 | 1 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
+| R2 | v3 RASS-TS | 1 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
+| R3 | v1 | 1 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
+| R3 | v2 | 1 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
+| R3 | v3 RASS-TS | 1 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
+| R3 | v1 | 2 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
+| R3 | v2 | 2 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
+| R3 | v3 RASS-TS | 2 | 0.0 | 0 | {"api-gateway": 0, "account-service": 0, "transfer-service": 0, "transaction-service": 0, "fraud-service": 0} |
 
 **CPU за контейнерами при 500/с, % одного ядра** (v1 / v2 / v3):
 
 | Контейнер | R0 | R1 | R2 | R3 |
 |---|---|---|---|---|
-| transfer-service | 168 / 113 / 135 | 152 / 121 / 118 | — / 148 / 142 | 198 / 147 / 181 |
-| transfer-db | 171 / 102 / 106 | 158 / 98 / 102 | — / 142 / 132 | 203 / 152 / 152 |
-| account-service | 125 / 81 / 79 | 114 / 85 / 68 | — / 122 / 93 | 163 / 128 / 107 |
-| account-db | 127 / 77 / 74 | 117 / 82 / 73 | — / 114 / 85 | 167 / 137 / 129 |
-| fraud-service | 71 / 48 / 62 | 66 / 49 / 56 | — / 78 / 62 | 83 / 78 / 66 |
-| fraud-db | 199 / 93 / 113 | 54 / 40 / 47 | — / 54 / 52 | 62 / 59 / 56 |
-| kafka | 69 / 50 / 55 | 59 / 51 / 52 | — / 70 / 58 | 76 / 66 / 62 |
-| api-gateway | 81 / 64 / 72 | 65 / 72 / 60 | — / 77 / 61 | 83 / 72 / 75 |
-| keycloak | 1 / 1 / 1 | 3 / 1 / 1 | — / 1 / 4 | 3 / 7 / 7 |
+| transfer-service | 168 / 113 / 135 | 155 / 122 / 124 | — / 148 / 142 | 181 / 146 / 177 |
+| transfer-db | 171 / 102 / 106 | 166 / 105 / 106 | — / 142 / 132 | 181 / 151 / 155 |
+| account-service | 125 / 81 / 79 | 123 / 90 / 78 | — / 122 / 93 | 145 / 133 / 109 |
+| account-db | 127 / 77 / 74 | 124 / 88 / 78 | — / 114 / 85 | 152 / 139 / 125 |
+| fraud-service | 71 / 48 / 62 | 64 / 51 / 57 | — / 78 / 62 | 73 / 77 / 69 |
+| fraud-db | 199 / 93 / 113 | 53 / 42 / 45 | — / 54 / 52 | 56 / 58 / 59 |
+| kafka | 69 / 50 / 55 | 61 / 52 / 55 | — / 70 / 58 | 69 / 65 / 61 |
+| api-gateway | 81 / 64 / 72 | 64 / 72 / 64 | — / 77 / 61 | 77 / 72 / 71 |
+| keycloak | 1 / 1 / 1 | 2 / 2 / 2 | — / 1 / 4 | 6 / 6 / 9 |
 
 **Профіль переказів v3: кошики ризику RASS і частка спекулятивних саг** (усі перекази сесії):
 
