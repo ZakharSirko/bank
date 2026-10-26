@@ -83,7 +83,8 @@ KNOWN_PER_CLIENT = int(os.environ.get("KNOWN_PER_CLIENT", 2))
 # сума переказу кожного кошика (нижче порогів антифроду: «новий отримувач» від 10 000 дає 30 балів, ручна перевірка - від 50)
 BUCKET_AMOUNT = {"lt1k": 1.00, "1k-10k": 5000.00, "10k-50k": 15000.00}
 REALISTIC = CLIENTS > 1
-DIAG_RATE = int(os.environ.get("DIAG_RATE", 0))
+# рівні навантаження з діагностикою (через кому: DIAG_RATE=300,500)
+DIAG_RATES = {int(r) for r in os.environ.get("DIAG_RATE", "0").split(",") if r}
 DIAG_POLICIES = set(os.environ.get("DIAG_POLICIES", "").split(",")) - {""}
 DIAG_SERVICES = os.environ.get("DIAG_SERVICES", "account-service").split(",")
 BASE_ENV = {
@@ -540,6 +541,17 @@ class DiagSampler(threading.Thread):
                     lt, mode, n = line.split("|")
                     append_csv("diag_locks.csv", {"policy": self.policy, "rate": self.rate, "db": db, "sample": sample,
                                                   "locktype": lt, "mode": mode, "waiting": int(n)})
+                # хто тримає транзакцію відкритою без запиту: останній запит такої транзакції і її вік
+                try:
+                    idle = sql(self.e, db, """SELECT left(regexp_replace(query, '[[:space:]]+', ' ', 'g'), 80), count(*),
+                        round(avg(extract(epoch FROM now() - xact_start)) * 1000) FROM pg_stat_activity
+                        WHERE datname = current_database() AND state LIKE 'idle in transaction%' GROUP BY 1""")
+                except RuntimeError:
+                    idle = ""
+                for line in filter(None, idle.splitlines()):
+                    query, n, age = line.rsplit("|", 2)
+                    append_csv("diag_idle_tx.csv", {"policy": self.policy, "rate": self.rate, "db": db, "sample": sample,
+                                                    "last_query": query, "count": int(n), "xact_age_ms": float(age or 0)})
             elapsed = time.time() - started
             for d in sorted(dumps):
                 if elapsed >= d:
@@ -559,9 +571,9 @@ class DiagSampler(threading.Thread):
         self.join(timeout=30)
         for db in self.DBS:
             copy_csv(self.e, db, """SELECT calls, round(total_exec_time::numeric, 1) AS total_ms,
-                round(mean_exec_time::numeric, 3) AS mean_ms, rows, left(regexp_replace(query, '[[:space:]]+', ' ', 'g'), 200) AS query
+                round(mean_exec_time::numeric, 3) AS mean_ms, rows, wal_bytes, wal_records, left(regexp_replace(query, '[[:space:]]+', ' ', 'g'), 200) AS query
                 FROM pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
-                ORDER BY total_exec_time DESC LIMIT 15""",
+                ORDER BY total_exec_time DESC LIMIT 25""",
                      os.path.join(RES, "raw", f"statements_{self.policy}_{db}_load{self.rate}.csv"))
         for service in DIAG_SERVICES:
             logs = dc(self.e, "logs", "--no-color", "--since", since, service).stdout
@@ -579,6 +591,32 @@ class DiagSampler(threading.Thread):
                 f.write("\n".join(dumps) + "\n")
 
 
+DB_STATS_DBS = ("transfer-db", "account-db", "fraud-db")
+
+
+def db_stats(e):
+    """Лічильники БД (коміти, рядки, WAL) - для витрат на переказ: різниця знімків до фази і після дочищення черги."""
+    out = {}
+    for db in DB_STATS_DBS:
+        row = sql(e, db, """SELECT d.xact_commit, d.xact_rollback, d.tup_inserted, d.tup_updated, d.tup_deleted,
+            w.wal_records, w.wal_bytes, w.wal_write, w.wal_sync FROM pg_stat_database d, pg_stat_wal w
+            WHERE d.datname = current_database()""").split("|")
+        out[db] = [float(x) for x in row]
+    return out
+
+
+def write_db_stats(e, policy, rep, rate, before, after, t0, t1):
+    n = int(sql(e, "transfer-db", f"SELECT count(*) FROM transfers WHERE created_at >= '{t0}' AND created_at < '{t1}'"))
+    names = ["commits", "rollbacks", "rows_inserted", "rows_updated", "rows_deleted", "wal_records", "wal_bytes",
+             "wal_writes", "wal_syncs"]
+    for db in DB_STATS_DBS:
+        delta = [a - b for a, b in zip(after[db], before[db])]
+        row = {"policy": policy, "rep": rep, "rate": rate, "db": db, "transfers": n}
+        row.update({k: round(v) for k, v in zip(names, delta)})
+        row.update({f"{k}_per_transfer": round(v / n, 2) if n else None for k, v in zip(names, delta)})
+        append_csv("diag_dbstats.csv", row)
+
+
 def load_sweep(e, policy, rep, version, sampler):
     # ---- розгортка навантаження без відмов
     for rate in SWEEP_RATES:
@@ -586,7 +624,9 @@ def load_sweep(e, policy, rep, version, sampler):
         phase = f"load{rate}"
         sampler.phase = phase
         diag = None
-        if rate == DIAG_RATE and policy in DIAG_POLICIES:
+        stats_before = None
+        if rate in DIAG_RATES and policy in DIAG_POLICIES:
+            stats_before = db_stats(e)
             DiagSampler.reset_statements(e)
             diag = DiagSampler(e, policy, rate)
             since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -598,6 +638,9 @@ def load_sweep(e, policy, rep, version, sampler):
         t1 = db_now(e)
         drain(e, t0, t1)
         tdrain = db_now(e)
+        if stats_before:
+            time.sleep(2)                                       # статистика бекендів скидається з інтервалом ~1 с
+            write_db_stats(e, policy, rep, rate, stats_before, db_stats(e), t0, t1)
         sampler.phase = None
         collect(e, policy, rep, "load", rate, t0, t1, tdrain, name, sampler, phase)
         time.sleep(5)
