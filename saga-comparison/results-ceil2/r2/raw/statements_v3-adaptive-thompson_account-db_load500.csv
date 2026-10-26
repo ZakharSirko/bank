@@ -1,0 +1,16 @@
+calls,total_ms,mean_ms,rows,query
+1365,18641.4,13.657,10920,"SELECT id FROM accounts WHERE id IN ($1,$2,$3,$4,$5,$6,$7,$8) ORDER BY id FOR NO KEY UPDATE"
+537,7443.0,13.860,3759,"SELECT id FROM accounts WHERE id IN ($1,$2,$3,$4,$5,$6,$7) ORDER BY id FOR NO KEY UPDATE"
+20679,3705.4,0.179,20679,SELECT * FROM accounts WHERE id = $1 FOR NO KEY UPDATE
+272,2048.9,7.533,1088,"SELECT id FROM accounts WHERE id IN ($1,$2,$3,$4) ORDER BY id FOR NO KEY UPDATE"
+13786,1699.0,0.123,13786,"insert into ledger_entries (account_id,amount,applied_at,balance_after,booked_at,currency,direction,transfer_id) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id"
+27572,1588.4,0.058,27572,"update outbox_events set published_at=$1,traceparent=$2 where id=$3"
+309,1370.6,4.436,927,"SELECT id FROM accounts WHERE id IN ($1,$2,$3) ORDER BY id FOR NO KEY UPDATE"
+141,1356.0,9.617,846,"SELECT id FROM accounts WHERE id IN ($1,$2,$3,$4,$5,$6) ORDER BY id FOR NO KEY UPDATE"
+179,1238.1,6.917,895,"SELECT id FROM accounts WHERE id IN ($1,$2,$3,$4,$5) ORDER BY id FOR NO KEY UPDATE"
+20679,1170.5,0.057,20679,"update accounts set balance=$1,currency=$2,daily_limit=$3,iban=$4,name=$5,owner_id=$6,reserved=$7,status=$8,updated_at=$9,version=$10 where id=$11 and version=$12"
+27572,1096.7,0.040,27572,"insert into outbox_events (aggregate_id,aggregate_type,created_at,event_id,event_type,not_before,payload,published_at,topic,traceparent) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id"
+13786,1087.8,0.079,13786,"INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ($1, $2, now()) ON CONFLICT (consumer, message_id) DO NOTHING"
+4637,541.1,0.117,27572,"SELECT * FROM outbox_events WHERE published_at IS NULL AND (not_before IS NULL OR not_before <= now()) AND mod(hashtext(aggregate_id)::bigint + 2147483648, $1) = $2 ORDER BY id LIMIT $3 FOR UPDATE SKI"
+6893,458.1,0.066,6893,"update fund_reservations set account_id=$1,amount=$2,currency=$3,status=$4,updated_at=$5,version=$6 where transfer_id=$7 and version=$8"
+6893,311.3,0.045,6893,"insert into fund_reservations (account_id,amount,created_at,currency,status,updated_at,version,transfer_id) values ($1,$2,$3,$4,$5,$6,$7,$8)"

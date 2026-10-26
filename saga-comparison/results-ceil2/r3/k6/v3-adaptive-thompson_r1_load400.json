@@ -1,0 +1,19 @@
+{
+  "name": "v3-adaptive-thompson_r1_load400",
+  "version": "v3",
+  "rate": 400,
+  "duration": "20s",
+  "fundsFail": 0,
+  "sent": 8001,
+  "accepted": 8001,
+  "acceptedPerSecond": 399.6185427889179,
+  "failedShare": 0,
+  "acceptMs": {
+    "avg": 36.11144255930514,
+    "p50": 23.457962,
+    "p95": 102.083907,
+    "p99": 198.121335,
+    "max": 349.755407
+  },
+  "droppedIterations": 0
+}

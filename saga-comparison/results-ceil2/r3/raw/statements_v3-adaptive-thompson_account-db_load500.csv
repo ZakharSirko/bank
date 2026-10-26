@@ -1,0 +1,16 @@
+calls,total_ms,mean_ms,rows,query
+16324,2669.8,0.164,16324,"insert into ledger_entries (account_id,amount,applied_at,balance_after,booked_at,currency,direction,transfer_id) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id"
+32648,2394.6,0.073,32648,"update outbox_events set published_at=$1,traceparent=$2 where id=$3"
+32648,1674.2,0.051,32648,"insert into outbox_events (aggregate_id,aggregate_type,created_at,event_id,event_type,not_before,payload,published_at,topic,traceparent) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id"
+23357,1593.5,0.068,23357,"update accounts set balance=$1,currency=$2,daily_limit=$3,iban=$4,name=$5,owner_id=$6,reserved=$7,status=$8,updated_at=$9,version=$10 where id=$11 and version=$12"
+16324,1426.0,0.087,16324,"INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ($1, $2, now()) ON CONFLICT (consumer, message_id) DO NOTHING"
+8162,863.4,0.106,8162,"UPDATE ledger_entries SET balance_after = $1, applied_at = $2 WHERE id = $3 AND applied_at IS NULL"
+3396,734.5,0.216,32648,"SELECT * FROM outbox_events WHERE published_at IS NULL AND (not_before IS NULL OR not_before <= now()) AND mod(hashtext(aggregate_id)::bigint + 2147483648, $1) = $2 ORDER BY id LIMIT $3 FOR UPDATE SKI"
+16324,662.8,0.041,16324,SELECT * FROM accounts WHERE id = $1 FOR NO KEY UPDATE
+8162,603.0,0.074,8162,"update fund_reservations set account_id=$1,amount=$2,currency=$3,status=$4,updated_at=$5,version=$6 where transfer_id=$7 and version=$8"
+14961,591.9,0.040,14961,"select a1_0.id,a1_0.balance,a1_0.created_at,a1_0.currency,a1_0.daily_limit,a1_0.iban,a1_0.name,a1_0.owner_id,a1_0.reserved,a1_0.status,a1_0.updated_at,a1_0.version from accounts a1_0 where a1_0.id=$1"
+8162,424.4,0.052,8162,"insert into fund_reservations (account_id,amount,created_at,currency,status,updated_at,version,transfer_id) values ($1,$2,$3,$4,$5,$6,$7,$8)"
+8162,286.7,0.035,8162,"select fr1_0.transfer_id,fr1_0.account_id,fr1_0.amount,fr1_0.created_at,fr1_0.currency,fr1_0.status,fr1_0.updated_at,fr1_0.version from fund_reservations fr1_0 where fr1_0.transfer_id=$1 for no key up"
+8162,266.2,0.033,0,"select fr1_0.transfer_id,fr1_0.account_id,fr1_0.amount,fr1_0.created_at,fr1_0.currency,fr1_0.status,fr1_0.updated_at,fr1_0.version from fund_reservations fr1_0 where fr1_0.transfer_id=$1"
+7033,228.5,0.032,8162,"SELECT id, amount FROM ledger_entries WHERE account_id = $1 AND applied_at IS NULL ORDER BY id"
+1067,125.3,0.117,8536,"SELECT id FROM accounts WHERE id IN ($1,$2,$3,$4,$5,$6,$7,$8) ORDER BY id FOR NO KEY UPDATE"
