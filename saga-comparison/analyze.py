@@ -310,6 +310,31 @@ if mrows:
     rt["bucket"] = rt["bucket"].replace({"оракул за групами": "оракул за кошиками"})
     rt.to_csv(os.path.join(RES, "summary_mixed_regret.csv"), index=False, float_format="%.2f")
 
+    # J за кошиками для політик v3 і лінія оракула (краща фіксована окремо в кожному кошику, зважена часткою кошика)
+    buckets = list(w.index) + ["всього"]
+    pol = [p for p in ORDER if p.startswith("v3") and p in set(s_m["policy"])]
+    fig, ax = plt.subplots(figsize=(9, 4.5))
+    width = 0.8 / len(pol)
+    for i, p in enumerate(pol):
+        vals = [s_m[(s_m["policy"] == p) & (s_m["bucket"] == b)]["J_ms_mean"].mean() for b in buckets]
+        errs = [s_m[(s_m["policy"] == p) & (s_m["bucket"] == b)]["J_ms_sd"].fillna(0).mean() for b in buckets]
+        ax.bar([x + (i - (len(pol) - 1) / 2) * width for x in range(len(buckets))], vals, width, yerr=errs, capsize=3,
+               label=LABEL[p], color=COLOR[p])
+    oracle = rt[rt["bucket"] == "оракул за кошиками"]["J_best_fixed"]
+    if not oracle.empty:
+        ax.hlines(float(oracle.iloc[0]), len(buckets) - 1.45, len(buckets) - 0.55, colors="black", linestyles="--",
+                  label=f"оракул за кошиками ({float(oracle.iloc[0]):.1f})")
+    labels = {b: f"{b}\n({w[b] / w.sum():.0%} переказів)" for b in w.index}
+    ax.set_xticks(range(len(buckets)), [labels.get(b, "усі перекази") for b in buckets])
+    ax.set_ylabel("J = 0.2·T + 1500 мс·частка компенсацій, мс")
+    ax.set_yscale("log")
+    ax.set_title("Змішані кошики: 2 % і 40 % відмов одночасно")
+    ax.grid(axis="y", alpha=0.3)
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(os.path.join(CH, "mixed_buckets.png"), dpi=150)
+    plt.close(fig)
+
 print("written to", RES)
 for f in sorted(os.listdir(RES)):
     if f.startswith("summary_"):

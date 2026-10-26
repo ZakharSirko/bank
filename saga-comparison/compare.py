@@ -6,7 +6,11 @@ python saga-comparison/compare.py [before-dir] [after-dir]   (типово resul
 import os
 import sys
 
-import pandas as pd
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import pandas as pd  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BEFORE = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "results")
@@ -128,6 +132,42 @@ if os.path.exists(rb) and os.path.exists(ra):
     viol = int(a["invariant_violations"].sum())
     out.append(f"**Відновлення після збою, с** (системні тести; до → після; порушень інваріанта після: {viol}):\n")
     table(["Сценарій", "v1", "v2", "v3"], rows)
+
+# графіки «до / після»: медіана за навантаженням і стеля пропускної здатності
+CH = os.path.join(AFTER, "charts")
+os.makedirs(CH, exist_ok=True)
+COLOR = {"v1": "#1f77b4", "v2": "#ff7f0e", "v3-adaptive": "#2ca02c", "v3-speculative": "#9467bd", "v3-conservative": "#8c564b"}
+fig, ax = plt.subplots(figsize=(8, 4.8))
+for p in ORDER:
+    for tag, df, style in (("до", lb, "--"), ("після", la, "-")):
+        d = df[df["policy"] == p].sort_values("rate")
+        ax.plot(d["rate"], d["e2e_p50_ms_mean"], style, marker="o", color=COLOR[p], label=f"{NAME[p]} {tag}")
+ax.set_yscale("log")
+ax.set_xlabel("Подане навантаження, переказів/с")
+ax.set_ylabel("Медіана тривалості саги, мс (лог. шкала)")
+ax.set_title("Медіана e2e до (пунктир) і після (суцільна) оптимізації outbox і Kafka")
+ax.grid(alpha=0.3)
+ax.legend(fontsize=7, ncol=2)
+fig.tight_layout()
+fig.savefig(os.path.join(CH, "compare_median.png"), dpi=150)
+plt.close(fig)
+
+cd = pd.DataFrame(ceil)
+fig, ax = plt.subplots(figsize=(8, 4.2))
+x = range(len(cd))
+ax.bar([i - 0.2 for i in x], cd["before"], 0.4, label="до", color="#bbbbbb")
+ax.bar([i + 0.2 for i in x], cd["after"], 0.4, label="після", color="#2ca02c")
+for i, r in cd.iterrows():
+    ax.text(i - 0.2, r["before"] + 1, f"{r['before']:.1f}", ha="center", fontsize=8)
+    ax.text(i + 0.2, r["after"] + 1, f"{r['after']:.1f}", ha="center", fontsize=8)
+ax.set_xticks(list(x), [NAME[p] for p in cd["policy"]])
+ax.set_ylabel("Найбільше завершених переказів/с")
+ax.set_title("Стеля пропускної здатності до і після оптимізації")
+ax.grid(axis="y", alpha=0.3)
+ax.legend()
+fig.tight_layout()
+fig.savefig(os.path.join(CH, "compare_ceiling.png"), dpi=150)
+plt.close(fig)
 
 text = "\n".join(out)
 open(os.path.join(AFTER, "compare.md"), "w", encoding="utf-8").write(text)
