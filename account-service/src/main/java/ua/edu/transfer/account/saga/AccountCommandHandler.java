@@ -31,7 +31,9 @@ import java.util.UUID;
  * <ul>
  *   <li>Кожна команда - одна транзакція: відмітка "оброблено", зміна балансу, резерв, проводка ledger,
  *       відповідь оркестратору і подія для історії (обидві через outbox) фіксуються разом.</li>
- *   <li>Рахунок блокується (SELECT ... FOR UPDATE): паралельні операції над ним виконуються послідовно.</li>
+ *   <li>Рахунок блокується (SELECT ... FOR UPDATE): паралельні операції над ним виконуються послідовно.
+ *       Резерв переказу блокується теж (після рахунків): кроки одного переказу над різними рахунками
+ *       (зарахування і зняття резерву) інакше бачили б стан одне одного до коміту.</li>
  *   <li>Бізнес-відмова (брак коштів, неактивний рахунок, інша валюта) - це відповідь, а не виняток.</li>
  *   <li>Суперечливий стан (списання без резерву, зняття резерву після списання) - теж явна відповідь
  *       (DebitFailed / ReleaseFailed з причиною): оркестратор одразу віддає переказ на звірку з видимою
@@ -183,7 +185,7 @@ public class AccountCommandHandler {
         if (a.getCurrency() != c.amount().currency()) {
             return reply(c, SagaReplyType.CREDIT_FAILED, "CURRENCY_MISMATCH");
         }
-        Optional<FundReservation> reservation = reservations.findById(c.transferId());
+        Optional<FundReservation> reservation = reservations.lockById(c.transferId());
         if (reservation.isEmpty() || reservation.get().getStatus() == FundReservation.Status.RELEASED) {
             return reply(c, SagaReplyType.CREDIT_FAILED, "NO_ACTIVE_RESERVATION");
         }
@@ -195,7 +197,7 @@ public class AccountCommandHandler {
     /** Фіналізує списання: зарезервована сума залишає рахунок відправника. */
     private CommandResult confirmDebit(AccountCommand c) {
         Optional<Account> found = accounts.lockById(c.accountId());
-        Optional<FundReservation> reservation = reservations.findById(c.transferId());
+        Optional<FundReservation> reservation = reservations.lockById(c.transferId());
         if (reservation.isPresent() && reservation.get().getStatus() == FundReservation.Status.CONFIRMED) {
             return reply(c, SagaReplyType.DEBITED, null);
         }
@@ -225,7 +227,7 @@ public class AccountCommandHandler {
     /** Компенсація: знімає резерв. Ідемпотентна і безпечна, навіть якщо резерву не було. */
     private CommandResult release(AccountCommand c) {
         Optional<Account> found = accounts.lockById(c.accountId());
-        Optional<FundReservation> reservation = reservations.findById(c.transferId());
+        Optional<FundReservation> reservation = reservations.lockById(c.transferId());
         if (reservation.isEmpty()) {
             // Резерв ще не виконувався (команда загубилась або запізнюється): "надгробок" не дасть йому пройти пізніше.
             reservations.save(FundReservation.tombstone(c.transferId(), c.accountId(),
@@ -265,11 +267,6 @@ public class AccountCommandHandler {
     private CommandResult settle(AccountCommand c) {
         UUID sourceId = c.sourceAccountId() != null ? c.sourceAccountId() : c.accountId();
         UUID destinationId = c.destinationAccountId();
-        Optional<FundReservation> reservation = reservations.findById(c.transferId());
-        if (reservation.isPresent() && reservation.get().getStatus() == FundReservation.Status.CONFIRMED
-                && hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
-            return reply(c, SagaReplyType.SETTLED, null);
-        }
         if (destinationId == null) {
             return reply(c, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_FOUND");
         }
@@ -278,6 +275,13 @@ public class AccountCommandHandler {
         Optional<Account> secondLocked = accounts.lockById(sourceFirst ? destinationId : sourceId);
         Optional<Account> source = sourceFirst ? firstLocked : secondLocked;
         Optional<Account> destination = sourceFirst ? secondLocked : firstLocked;
+        // резерв - лише після замків рахунків: прочитаний раніше, він міг застаріти, поки чекали на замок
+        // (паралельне зняття резерву того самого переказу тримало рахунок відправника)
+        Optional<FundReservation> reservation = reservations.lockById(c.transferId());
+        if (reservation.isPresent() && reservation.get().getStatus() == FundReservation.Status.CONFIRMED
+                && hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
+            return reply(c, SagaReplyType.SETTLED, null);
+        }
         if (reservation.isEmpty() || reservation.get().getStatus() != FundReservation.Status.RESERVED) {
             return reply(c, SagaReplyType.SETTLE_FAILED, "NO_ACTIVE_RESERVATION");
         }

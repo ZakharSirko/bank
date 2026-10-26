@@ -40,6 +40,10 @@ public class FundReservation {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    /** Оптимістичний замок: зміна резерву за застарілою копією завершується помилкою, а не тихим перезаписом. */
+    @Version
+    private Long version;
+
     protected FundReservation() {
     }
 
