@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 import ua.edu.transfer.transfers.domain.Transfer;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -21,6 +22,13 @@ public interface TransferRepository extends JpaRepository<Transfer, UUID>, JpaSp
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from Transfer t where t.id = :id")
     Optional<Transfer> lockById(@Param("id") UUID id);
+
+    /**
+     * SELECT ... ORDER BY id FOR UPDATE: кілька переказів одним запитом, рядки блокуються в порядку id
+     * (у PostgreSQL блокування накладається на вже відсортовані рядки). Сталий порядок - без взаємоблокувань.
+     */
+    @Query(value = "SELECT id FROM transfers WHERE id IN (:ids) ORDER BY id FOR UPDATE", nativeQuery = true)
+    List<UUID> lockAllInIdOrder(@Param("ids") Collection<UUID> ids);
 
     /** Ознака ризику v3: чи завершував цей ініціатор переказ цьому отримувачу раніше (частковий індекс). */
     @Query(value = """

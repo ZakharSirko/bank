@@ -3,12 +3,14 @@ package ua.edu.transfer.transfers.messaging;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.kafka.listener.BatchListenerFailedException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Пакетна обробка записів Kafka: усі записи пачки - в одній транзакції (один commit і fsync замість N).
@@ -21,6 +23,10 @@ import java.util.List;
  * <p>
  * Лише для слухачів, чиї записи не змагаються за ті самі рядки (стан переказу, перевірка антифроду). В account-service
  * пакет тримав би блокування спільних рахунків до кінця пачки, тож там лишається транзакція на запис.
+ * <p>
+ * Пачки різних топіків (fraud.events, account.replies) обробляють різні потоки, а в v3 відповіді одного переказу приходять
+ * в обидва одночасно. Тому транзакція пачки спершу блокує рядки всіх своїх ключів одним запитом у сталому порядку
+ * ({@link KeyLocks}): інакше пачки [T1, T2] і [T2, T1] взаємоблокувалися б, і PostgreSQL відкочував би одну з них.
  */
 @Component
 public class BatchProcessing {
@@ -28,9 +34,16 @@ public class BatchProcessing {
     private static final Logger log = LoggerFactory.getLogger(BatchProcessing.class);
 
     private final TransactionTemplate tx;
+    private final KeyLocks keyLocks;
 
     public BatchProcessing(PlatformTransactionManager transactionManager) {
+        this(transactionManager, keys -> { });
+    }
+
+    @Autowired
+    public BatchProcessing(PlatformTransactionManager transactionManager, KeyLocks keyLocks) {
         this.tx = new TransactionTemplate(transactionManager);
+        this.keyLocks = keyLocks;
     }
 
     @FunctionalInterface
@@ -38,10 +51,19 @@ public class BatchProcessing {
         void handle(ConsumerRecord<String, String> record) throws Exception;
     }
 
+    /** Блокує рядки, які оброблятимуть записи пачки (за ключами записів), у сталому порядку - до першого запису. */
+    @FunctionalInterface
+    public interface KeyLocks {
+        void lockInOrder(List<String> keys);
+    }
+
     public void process(List<ConsumerRecord<String, String>> records, RecordHandler handler) {
         if (records.size() > 1) {
             try {
-                tx.executeWithoutResult(status -> records.forEach(r -> run(handler, r)));
+                tx.executeWithoutResult(status -> {
+                    keyLocks.lockInOrder(records.stream().map(ConsumerRecord::key).filter(Objects::nonNull).toList());
+                    records.forEach(r -> run(handler, r));
+                });
                 return;
             } catch (RuntimeException batchFailure) {
                 log.debug("Batch of {} records rolled back ({}), processing them one by one", records.size(),
