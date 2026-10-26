@@ -1,0 +1,4 @@
+policy,before,before_rate,after,after_rate
+v1,78.593,150,132.81,300
+v2,75.697,150,150.425,300
+v3-adaptive-thompson,93.613,150,140.32,300

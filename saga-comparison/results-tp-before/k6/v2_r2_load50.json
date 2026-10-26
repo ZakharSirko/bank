@@ -1,0 +1,19 @@
+{
+  "name": "v2_r2_load50",
+  "version": "v2",
+  "rate": 50,
+  "duration": "30s",
+  "fundsFail": 0,
+  "sent": 1501,
+  "accepted": 1501,
+  "acceptedPerSecond": 49.965491795796325,
+  "failedShare": 0,
+  "acceptMs": {
+    "avg": 19.14886352165221,
+    "p50": 15.819493,
+    "p95": 39.507459,
+    "p99": 54.27586,
+    "max": 81.642876
+  },
+  "droppedIterations": 0
+}
