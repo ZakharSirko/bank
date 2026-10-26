@@ -3,6 +3,7 @@ package ua.edu.transfer.fraud.config;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import jakarta.validation.ConstraintViolationException;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.TopicBuilder;
@@ -14,7 +15,13 @@ import org.springframework.kafka.support.ExponentialBackOffWithMaxRetries;
 @Configuration
 public class KafkaConfig {
 
-    private static final int PARTITIONS = 3;
+    /** Партицій на топік (app.kafka.partitions): межа паралельності споживачів однієї групи. Ключ запису (transferId /
+     *  accountId) визначає партицію, тож порядок подій одного переказу зберігається за будь-якої кількості. */
+    private final int partitions;
+
+    public KafkaConfig(@Value("${app.kafka.partitions:12}") int partitions) {
+        this.partitions = partitions;
+    }
 
     // fraud.commands, fraud.events і transfer.events оголошує й transfer-service; створення ідемпотентне
     @Bean
@@ -65,7 +72,7 @@ public class KafkaConfig {
         return handler;
     }
 
-    private static NewTopic topic(String name) {
-        return TopicBuilder.name(name).partitions(PARTITIONS).replicas(1).build();
+    private NewTopic topic(String name) {
+        return TopicBuilder.name(name).partitions(partitions).replicas(1).build();
     }
 }

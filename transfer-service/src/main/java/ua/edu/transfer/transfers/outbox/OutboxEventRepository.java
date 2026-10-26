@@ -11,20 +11,22 @@ import java.util.List;
 public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long> {
 
     /**
-     * Транзакційний advisory-lock «публікую outbox»: у кожен момент публікує один інстанс сервісу, тож події йдуть у Kafka
-     * в порядку id (порядок подій одного ключа зберігається). Інші інстанси не чекають - пропускають прохід.
+     * Транзакційний advisory-lock «публікую смугу outbox»: у кожен момент смугу публікує один інстанс сервісу, тож події
+     * смуги (а отже, і кожного ключа) йдуть у Kafka в порядку id. Інші інстанси не чекають - пропускають прохід.
      */
-    @Query(value = "SELECT pg_try_advisory_xact_lock(7957555)", nativeQuery = true)
-    boolean tryPublisherLock();
+    @Query(value = "SELECT pg_try_advisory_xact_lock(7957555, :lane)", nativeQuery = true)
+    boolean tryPublisherLock(@Param("lane") int lane);
 
+    /** Наступна пачка смуги lane: події, чий ключ hash(ключ) mod lanes = lane (усі події одного ключа - в одній смузі). */
     @Query(value = """
             SELECT * FROM outbox_events
             WHERE published_at IS NULL
+              AND mod(hashtext(message_key)::bigint + 2147483648, :lanes) = :lane
             ORDER BY id
             LIMIT :limit
             FOR UPDATE SKIP LOCKED
             """, nativeQuery = true)
-    List<OutboxEvent> lockNextBatch(@Param("limit") int limit);
+    List<OutboxEvent> lockNextBatch(@Param("limit") int limit, @Param("lanes") int lanes, @Param("lane") int lane);
 
     @Modifying
     @Query("delete from OutboxEvent e where e.publishedAt is not null and e.publishedAt < :before")

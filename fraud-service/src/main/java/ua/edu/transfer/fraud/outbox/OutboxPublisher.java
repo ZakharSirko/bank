@@ -35,13 +35,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Publisher outbox. Семантика at-least-once: якщо відправка вдалась, а commit у БД ні, повідомлення піде вдруге.
  * Одержувачі дедуплікують за eventId / commandId.
  * <ul>
- *   <li><b>Коли:</b> одразу після коміту транзакції, що записала подію ({@link OutboxEnqueued}), і за таймером як запасний
- *       шлях (події інших інстансів, пропущені пробудження).</li>
+ *   <li><b>Коли:</b> одразу після коміту транзакції, що записала подію ({@link OutboxEnqueued}; якщо подію можна публікувати
+ *       лише пізніше - через її затримку), і за таймером як запасний шлях (події інших інстансів, пропущені пробудження).</li>
  *   <li><b>Як:</b> пачку надсилаємо асинхронно (продюсер збирає записи в спільні запити до брокера) і чекаємо підтвердження
  *       всіх; повна пачка - одразу наступна, без паузи.</li>
- *   <li><b>Порядок:</b> один потік публікації на інстанс і advisory-lock на всі інстанси, тож записи йдуть у Kafka в порядку
- *       id; ідемпотентний продюсер не переставляє їх у партиції. Опублікованими позначаємо лише неперервний префікс
- *       підтверджених: після першої помилки решта пачки піде знову (дублікат, але не перестановка).</li>
+ *   <li><b>Смуги:</b> події розкладено на {@code lanes} смуг за hash(ключ) mod lanes (PostgreSQL hashtext). Смуги
+ *       публікуються паралельно, кожна - одним потоком на інстанс і під власним advisory-lock на всі інстанси. Усі події
+ *       одного ключа потрапляють в одну смугу, тож ідуть у Kafka в порядку id; ідемпотентний продюсер не переставляє їх у
+ *       партиції. Опублікованими позначаємо лише неперервний префікс підтверджених: після першої помилки решта пачки піде
+ *       знову (дублікат, але не перестановка).</li>
  * </ul>
  */
 @Component
@@ -57,24 +59,36 @@ public class OutboxPublisher {
     private final int batchSize;
     private final int maxBatchesPerRun;
     private final Duration ackTimeout;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "outbox-publisher");
-        t.setDaemon(true);
-        return t;
-    });
-    private final AtomicBoolean scheduled = new AtomicBoolean();
-    /** Відкладені пробудження: події зі штучною затримкою рішення стають доступними лише через delay. */
+    private final List<Lane> lanes = new ArrayList<>();
+    /** Відкладені пробудження: події зі штучною затримкою стають доступними лише через delay. */
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "outbox-publisher-timer");
         t.setDaemon(true);
         return t;
     });
 
+    /** Смуга публікації: власний потік і власний прапорець «прохід уже заплановано». */
+    private static final class Lane {
+        final int id;
+        final ExecutorService worker;
+        final AtomicBoolean scheduled = new AtomicBoolean();
+
+        Lane(int id) {
+            this.id = id;
+            this.worker = Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "outbox-publisher-" + id);
+                t.setDaemon(true);
+                return t;
+            });
+        }
+    }
+
     public OutboxPublisher(OutboxEventRepository repository, KafkaTemplate<String, String> kafka, OutboxTracing tracing,
                            PlatformTransactionManager transactionManager,
                            @Value("${outbox.publisher.batch-size:100}") int batchSize,
                            @Value("${outbox.publisher.max-batches-per-run:50}") int maxBatchesPerRun,
-                           @Value("${outbox.publisher.ack-timeout:10s}") Duration ackTimeout) {
+                           @Value("${outbox.publisher.ack-timeout:10s}") Duration ackTimeout,
+                           @Value("${outbox.publisher.lanes:4}") int lanes) {
         this.repository = repository;
         this.kafka = kafka;
         this.tracing = tracing;
@@ -82,15 +96,22 @@ public class OutboxPublisher {
         this.batchSize = batchSize;
         this.maxBatchesPerRun = maxBatchesPerRun;
         this.ackTimeout = ackTimeout;
+        for (int i = 0; i < Math.max(1, lanes); i++) {
+            this.lanes.add(new Lane(i));
+        }
     }
 
-    /** Будить publisher; кілька пробуджень поспіль зливаються в один прохід. */
+    /** Будить усі смуги; кілька пробуджень поспіль зливаються в один прохід кожної смуги. */
     public void wakeUp() {
-        if (scheduled.compareAndSet(false, true)) {
+        lanes.forEach(this::wake);
+    }
+
+    private void wake(Lane lane) {
+        if (lane.scheduled.compareAndSet(false, true)) {
             try {
-                worker.execute(this::drain);
+                lane.worker.execute(() -> drain(lane.id));
             } catch (RejectedExecutionException e) {
-                scheduled.set(false); // зупинка застосунку
+                lane.scheduled.set(false); // зупинка застосунку
             }
         }
     }
@@ -113,28 +134,29 @@ public class OutboxPublisher {
         wakeUp();
     }
 
-    /** Публікує, доки є повні пачки (не більше maxBatchesPerRun поспіль, далі - новий прохід). */
-    void drain() {
-        scheduled.set(false); // події, закомічені під час цього проходу, запустять наступний
+    /** Публікує смугу, доки є повні пачки (не більше maxBatchesPerRun поспіль, далі - новий прохід). */
+    void drain(int laneId) {
+        Lane lane = lanes.get(laneId);
+        lane.scheduled.set(false); // події, закомічені під час цього проходу, запустять наступний
         try {
             for (int i = 0; i < maxBatchesPerRun; i++) {
-                if (publishBatch() < batchSize) {
+                if (publishBatch(laneId) < batchSize) {
                     return;
                 }
             }
-            wakeUp();
+            wake(lane);
         } catch (RuntimeException e) {
-            log.warn("Outbox publishing failed, will retry: {}", e.toString());
+            log.warn("Outbox publishing (lane {}) failed, will retry: {}", laneId, e.toString());
         }
     }
 
-    /** Одна пачка в одній транзакції. Повертає кількість опублікованих подій (0 - нічого або інший інстанс публікує). */
-    int publishBatch() {
+    /** Одна пачка смуги в одній транзакції. Повертає кількість опублікованих подій (0 - нічого або інший інстанс публікує). */
+    int publishBatch(int lane) {
         Integer published = tx.execute(status -> {
-            if (!repository.tryPublisherLock()) {
+            if (!repository.tryPublisherLock(lane)) {
                 return 0;
             }
-            List<OutboxEvent> batch = repository.lockNextBatch(batchSize);
+            List<OutboxEvent> batch = repository.lockNextBatch(batchSize, lanes.size(), lane);
             List<CompletableFuture<SendResult<String, String>>> acks = new ArrayList<>(batch.size());
             for (OutboxEvent event : batch) {
                 acks.add(send(event));
@@ -187,7 +209,11 @@ public class OutboxPublisher {
     @PreDestroy
     void stop() throws InterruptedException {
         timer.shutdownNow();
-        worker.shutdown();
-        worker.awaitTermination(ackTimeout.toMillis(), TimeUnit.MILLISECONDS);
+        for (Lane lane : lanes) {
+            lane.worker.shutdown();
+        }
+        for (Lane lane : lanes) {
+            lane.worker.awaitTermination(ackTimeout.toMillis(), TimeUnit.MILLISECONDS);
+        }
     }
 }

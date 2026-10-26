@@ -10,8 +10,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
+import ua.edu.transfer.fraud.config.KafkaBatchConfig;
 import ua.edu.transfer.fraud.service.FraudCheckService;
 
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -26,16 +28,23 @@ public class FraudCommandListener {
     private final FraudCheckService service;
     private final ObjectMapper mapper;
     private final Validator validator;
+    private final BatchProcessing batch;
 
-    public FraudCommandListener(FraudCheckService service, ObjectMapper mapper, Validator validator) {
+    public FraudCommandListener(FraudCheckService service, ObjectMapper mapper, Validator validator, BatchProcessing batch) {
         this.service = service;
         this.mapper = mapper;
         this.validator = validator;
+        this.batch = batch;
     }
 
-    @KafkaListener(topics = "${app.kafka.topics.fraud-commands}",
+    // пачки: перевірки різних переказів пишуть різні рядки, тож пачка - одна транзакція (BatchProcessing)
+    @KafkaListener(topics = "${app.kafka.topics.fraud-commands}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
             autoStartup = "${app.kafka.listeners.enabled:true}")
-    public void onCommand(ConsumerRecord<String, String> record) throws JsonProcessingException {
+    public void onCommands(List<ConsumerRecord<String, String>> records) {
+        batch.process(records, this::onCommand);
+    }
+
+    private void onCommand(ConsumerRecord<String, String> record) throws JsonProcessingException {
         FraudCommand command = mapper.readValue(record.value(), FraudCommand.class);
         Set<ConstraintViolation<FraudCommand>> violations = validator.validate(command);
         if (!violations.isEmpty()) {

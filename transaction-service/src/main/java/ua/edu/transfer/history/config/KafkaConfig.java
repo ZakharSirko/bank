@@ -17,17 +17,23 @@ import ua.edu.transfer.history.exception.InvalidRequestException;
 @Configuration
 public class KafkaConfig {
 
-    private static final int PARTITIONS = 3;
+    /** Партицій на топік (app.kafka.partitions): межа паралельності споживачів однієї групи. Ключ запису (transferId /
+     *  accountId) визначає партицію, тож порядок подій одного переказу зберігається за будь-якої кількості. */
+    private final int partitions;
+
+    public KafkaConfig(@Value("${app.kafka.partitions:12}") int partitions) {
+        this.partitions = partitions;
+    }
 
     @Bean
     NewTopic transactionEventsTopic(@Value("${app.kafka.topics.transaction-events}") String name) {
-        return TopicBuilder.name(name).partitions(PARTITIONS).replicas(1).build();
+        return TopicBuilder.name(name).partitions(partitions).replicas(1).build();
     }
 
     /** DLT мусить мати не менше партицій, ніж джерело: за замовчуванням запис іде в ту саму партицію. */
     @Bean
     NewTopic transactionEventsDlt(@Value("${app.kafka.topics.transaction-events}") String name) {
-        return TopicBuilder.name(name + ".DLT").partitions(PARTITIONS).replicas(1).build();
+        return TopicBuilder.name(name + ".DLT").partitions(partitions).replicas(1).build();
     }
 
     /**

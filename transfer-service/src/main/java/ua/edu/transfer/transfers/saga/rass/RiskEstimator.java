@@ -4,6 +4,8 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import ua.edu.transfer.transfers.config.RassProperties;
 import ua.edu.transfer.transfers.domain.CurrencyCode;
 
@@ -76,8 +78,27 @@ public class RiskEstimator {
         return ab;
     }
 
-    /** @param failure true - x = 1 (відмова/перевірка антифроду або брак коштів), false - x = 0 (успіх) */
+    /**
+     * Оновлення лічильників кошика - після коміту транзакції кроку саги: рядок кошика спільний для всіх переказів кошика, і
+     * транзакція пакетного слухача тримала б його блокування до кінця пачки. Після коміту - рівно один раз на зафіксований
+     * крок; якщо транзакцію відкочено, спостереження не враховується. Поза транзакцією - одразу.
+     *
+     * @param failure true - x = 1 (відмова/перевірка антифроду або брак коштів), false - x = 0 (успіх)
+     */
     public void observe(String bucket, boolean failure) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    update(bucket, failure);
+                }
+            });
+        } else {
+            update(bucket, failure);
+        }
+    }
+
+    private void update(String bucket, boolean failure) {
         double x = failure ? 1 : 0;
         double a0 = props.priorAlpha();
         double b0 = props.priorBeta();

@@ -41,10 +41,10 @@ class OutboxPublisherTest {
     @BeforeEach
     void setUp() {
         when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
-        when(repository.tryPublisherLock()).thenReturn(true);
+        when(repository.tryPublisherLock(anyInt())).thenReturn(true);
         DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
         OutboxTracing tracing = new OutboxTracing(beans.getBeanProvider(Tracer.class), beans.getBeanProvider(Propagator.class));
-        publisher = new OutboxPublisher(repository, kafka, tracing, txManager, 3, 10, Duration.ofSeconds(2));
+        publisher = new OutboxPublisher(repository, kafka, tracing, txManager, 3, 10, Duration.ofSeconds(2), 1);
     }
 
     @AfterEach
@@ -55,7 +55,7 @@ class OutboxPublisherTest {
     @Test
     void sendsTheWholeBatchBeforeWaitingAndMarksEveryAcknowledgedEvent() {
         List<OutboxEvent> batch = events(3);
-        when(repository.lockNextBatch(3)).thenReturn(batch);
+        when(repository.lockNextBatch(3, 1, 0)).thenReturn(batch);
         CompletableFuture<SendResult<String, String>> first = new CompletableFuture<>();
         when(kafka.send(any(ProducerRecord.class))).thenAnswer(inv -> {
             sent.add(inv.getArgument(0));
@@ -67,7 +67,7 @@ class OutboxPublisherTest {
             return sent.size() == 1 ? first : CompletableFuture.completedFuture(null);
         });
 
-        assertThat(publisher.publishBatch()).isEqualTo(3);
+        assertThat(publisher.publishBatch(0)).isEqualTo(3);
         assertThat(sent).extracting(ProducerRecord::key).containsExactly("k0", "k1", "k2");
         assertThat(batch).allMatch(e -> e.getPublishedAt() != null);
     }
@@ -75,13 +75,13 @@ class OutboxPublisherTest {
     @Test
     void afterAFailedSendOnlyThePrefixIsMarkedSoOrderIsNotBroken() {
         List<OutboxEvent> batch = events(3);
-        when(repository.lockNextBatch(3)).thenReturn(batch);
+        when(repository.lockNextBatch(3, 1, 0)).thenReturn(batch);
         when(kafka.send(any(ProducerRecord.class)))
                 .thenReturn(CompletableFuture.completedFuture(null))
                 .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("broker down")))
                 .thenReturn(CompletableFuture.completedFuture(null));
 
-        assertThat(publisher.publishBatch()).isEqualTo(1);
+        assertThat(publisher.publishBatch(0)).isEqualTo(1);
         assertThat(batch.get(0).getPublishedAt()).isNotNull();
         // третя подія підтверджена, але лишається неопублікованою: піде знову після другої (дублікат, не перестановка)
         assertThat(batch.get(1).getPublishedAt()).isNull();
@@ -90,26 +90,26 @@ class OutboxPublisherTest {
 
     @Test
     void anotherInstanceHoldsThePublisherLock_nothingIsRead() {
-        when(repository.tryPublisherLock()).thenReturn(false);
+        when(repository.tryPublisherLock(anyInt())).thenReturn(false);
 
-        assertThat(publisher.publishBatch()).isZero();
-        verify(repository, never()).lockNextBatch(anyInt());
+        assertThat(publisher.publishBatch(0)).isZero();
+        verify(repository, never()).lockNextBatch(anyInt(), anyInt(), anyInt());
     }
 
     @Test
     void drainTakesFullBatchesBackToBackUntilAPartialOne() {
-        when(repository.lockNextBatch(3)).thenReturn(events(3), events(3), events(1));
+        when(repository.lockNextBatch(3, 1, 0)).thenReturn(events(3), events(3), events(1));
         when(kafka.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.completedFuture(null));
 
-        publisher.drain();
+        publisher.drain(0);
 
-        verify(repository, times(3)).lockNextBatch(3);
+        verify(repository, times(3)).lockNextBatch(3, 1, 0);
         verify(kafka, times(7)).send(any(ProducerRecord.class));
     }
 
     @Test
     void wakeUpAfterCommitPublishesWithoutWaitingForThePoll() {
-        when(repository.lockNextBatch(3)).thenReturn(events(1), List.of());
+        when(repository.lockNextBatch(3, 1, 0)).thenReturn(events(1), List.of());
         when(kafka.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.completedFuture(null));
 
         publisher.onEnqueued(OutboxEnqueued.INSTANCE);

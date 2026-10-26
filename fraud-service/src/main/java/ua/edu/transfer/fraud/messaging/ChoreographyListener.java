@@ -5,9 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
+import ua.edu.transfer.fraud.config.KafkaBatchConfig;
 import ua.edu.transfer.fraud.service.FraudCheckService;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -19,14 +21,21 @@ public class ChoreographyListener {
 
     private final FraudCheckService service;
     private final ObjectMapper mapper;
+    private final BatchProcessing batch;
 
-    public ChoreographyListener(FraudCheckService service, ObjectMapper mapper) {
+    public ChoreographyListener(FraudCheckService service, ObjectMapper mapper, BatchProcessing batch) {
         this.service = service;
         this.mapper = mapper;
+        this.batch = batch;
     }
 
-    @KafkaListener(topics = "${app.kafka.topics.choreography}", autoStartup = "${app.kafka.listeners.enabled:true}")
-    public void onEvent(ConsumerRecord<String, String> record) throws JsonProcessingException {
+    @KafkaListener(topics = "${app.kafka.topics.choreography}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
+            autoStartup = "${app.kafka.listeners.enabled:true}")
+    public void onEvents(List<ConsumerRecord<String, String>> records) {
+        batch.process(records, this::onEvent);
+    }
+
+    private void onEvent(ConsumerRecord<String, String> record) throws JsonProcessingException {
         ChoreographyEvent e = mapper.readValue(record.value(), ChoreographyEvent.class);
         if (!"TransferRequested".equals(e.eventType())) {
             return;

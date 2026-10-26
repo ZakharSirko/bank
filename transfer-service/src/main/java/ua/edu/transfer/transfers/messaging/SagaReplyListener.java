@@ -10,11 +10,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
+import ua.edu.transfer.transfers.config.KafkaBatchConfig;
 import ua.edu.transfer.transfers.saga.ChoreographyEvent;
 import ua.edu.transfer.transfers.saga.HandleResult;
 import ua.edu.transfer.transfers.saga.SagaMessageType;
 import ua.edu.transfer.transfers.saga.TransferSagaService;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -30,26 +32,33 @@ public class SagaReplyListener {
     private final TransferSagaService saga;
     private final ObjectMapper mapper;
     private final Validator validator;
+    private final BatchProcessing batch;
 
-    public SagaReplyListener(TransferSagaService saga, ObjectMapper mapper, Validator validator) {
+    public SagaReplyListener(TransferSagaService saga, ObjectMapper mapper, Validator validator, BatchProcessing batch) {
         this.saga = saga;
         this.mapper = mapper;
         this.validator = validator;
+        this.batch = batch;
     }
 
-    @KafkaListener(topics = "${app.kafka.topics.fraud-events}")
-    public void onFraudEvent(ConsumerRecord<String, String> record) throws JsonProcessingException {
-        process(record);
+    // пачки: відповіді різних переказів не змагаються за рядки, тож пачка - одна транзакція (BatchProcessing)
+    @KafkaListener(topics = "${app.kafka.topics.fraud-events}", containerFactory = KafkaBatchConfig.BATCH_FACTORY)
+    public void onFraudEvents(List<ConsumerRecord<String, String>> records) {
+        batch.process(records, this::process);
     }
 
-    @KafkaListener(topics = "${app.kafka.topics.account-replies}")
-    public void onAccountReply(ConsumerRecord<String, String> record) throws JsonProcessingException {
-        process(record);
+    @KafkaListener(topics = "${app.kafka.topics.account-replies}", containerFactory = KafkaBatchConfig.BATCH_FACTORY)
+    public void onAccountReplies(List<ConsumerRecord<String, String>> records) {
+        batch.process(records, this::process);
+    }
+
+    @KafkaListener(topics = "${app.kafka.topics.choreography}", containerFactory = KafkaBatchConfig.BATCH_FACTORY)
+    public void onChoreographyEvents(List<ConsumerRecord<String, String>> records) {
+        batch.process(records, this::onChoreographyEvent);
     }
 
     /** v2: події учасників хореографії (свої події transfer-service - TransferRequested, Review* - пропускаються). */
-    @KafkaListener(topics = "${app.kafka.topics.choreography}")
-    public void onChoreographyEvent(ConsumerRecord<String, String> record) throws JsonProcessingException {
+    private void onChoreographyEvent(ConsumerRecord<String, String> record) throws JsonProcessingException {
         ChoreographyEvent event = mapper.readValue(record.value(), ChoreographyEvent.class);
         if (event.eventId() == null || event.transferId() == null || event.eventType() == null) {
             throw new IllegalArgumentException("Choreography event without eventId/transferId/eventType"); // -> DLT
