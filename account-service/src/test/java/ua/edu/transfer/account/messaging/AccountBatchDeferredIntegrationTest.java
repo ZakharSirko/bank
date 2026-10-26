@@ -8,7 +8,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * (рахунки відправників, потім резерви) лишається сталим; контроль без попереднього блокування так само дає deadlock.
  */
 @SpringBootTest(properties = {"outbox.publisher.enabled=false", "spring.kafka.admin.auto-create=false",
-        "app.kafka.saga-listener.enabled=false", "app.credits.mode=DEFERRED"})
+        "app.kafka.saga-listener.enabled=false", "app.credits.mode=DEFERRED", "app.saga.batch.max-distinct-accounts=0"})
 @Testcontainers
 class AccountBatchDeferredIntegrationTest extends AccountBatchIntegrationTest {
 }

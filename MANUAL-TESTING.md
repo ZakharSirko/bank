@@ -152,7 +152,7 @@ function Wait-Transfer($Id, $Token) {
     $t | Select-Object id, status, reason
 }
 
-function Balance($Token, $Id) { (Api GET "/api/v1/accounts/$Id" $Token).Body | Select-Object name, balance, reserved, availableBalance, status }
+function Balance($Token, $Id) { (Api GET "/api/v1/accounts/$Id" $Token).Body | Select-Object name, balance, pendingCredits, reserved, availableBalance, status }
 
 function Sql($Db, $Query) { docker compose exec -T $Db psql -U postgres -d ($Db -replace "-db$", "_db") -tAc $Query }
 ```
@@ -247,7 +247,9 @@ Balance $T1 $ACC1 | Format-Table -AutoSize
 Balance $T2 $ACC2 | Format-Table -AutoSize
 ```
 Очікувано: `202`; статус `COMPLETED` (менш ніж за секунду; антифрод схвалив: score 0); історія `FRAUD_CHECK → RESERVING → CREDITING → COMPLETING → COMPLETED`;
-баланси `700.0000` і `350.0000`, `reserved = 0.0000`. Приклад:
+баланси `700.0000` і `350.0000`, `reserved = 0.0000`. Зарахування типово відкладене (`CREDITS_MODE=DEFERRED`): одразу після
+`COMPLETED` сума може ще бути в `pendingCredits` отримувача, а не в `balance` - у баланс її згортає CreditFolder за ~100 мс; до
+того її не можна витратити (`availableBalance = balance − reserved`). З `CREDITS_MODE=DIRECT` - одразу в балансі. Приклад:
 ```text
 id                                   status    reason
 299dc6a6-5732-426b-bbca-064af1173efa COMPLETED
@@ -659,7 +661,9 @@ docker compose logs --no-color api-gateway transfer-service | Select-String "man
 невідомий (учасник не відповів після повторів) або учасник відмовив у кроці, після якого автоматичний відкат небезпечний.
 Відтворимо найнебезпечніший випадок: account-service «зависає» саме на зарахуванні отримувачу. Сага проходить стан `CREDITING`
 за десятки мілісекунд, тож момент не ловимо, а створюємо: інша транзакція тримає рядок рахунку отримувача (Alice) заблокованим
-30 с (`SELECT … FOR UPDATE`, як довга транзакція іншого процесу), і зарахування чекає на цей замок.
+30 с (`SELECT … FOR UPDATE`, як довга транзакція іншого процесу), і зарахування чекає на цей замок. (У режимі DEFERRED
+зарахування рядок рахунку не блокує, але вставка проводки перевіряє зовнішній ключ - `FOR KEY SHARE`, - а він із `FOR UPDATE`
+несумісний, тож сценарій відтворюється так само.)
 
 ```powershell
 $lock = Start-Job -ArgumentList (Get-Location).Path, $ACC1 -ScriptBlock {
@@ -957,7 +961,8 @@ Transfer 1ecfad37-dda8-4480-b124-a8e51ff7a5d0 [v2] has had no events in FRAUD_CH
 
 ```powershell
 Start-Sleep 5
-Sql "account-db" "SELECT sum(balance) FROM accounts WHERE id IN ('$ACC1', '$ACC2', '$ACC3')"
+$ids = "'$ACC1', '$ACC2', '$ACC3'"    # баланси + ще не згорнуті зарахування (DEFERRED; за 5 с їх уже немає)
+Sql "account-db" "SELECT (SELECT sum(balance) FROM accounts WHERE id IN ($ids)) + (SELECT coalesce(sum(amount), 0) FROM ledger_entries WHERE applied_at IS NULL AND account_id IN ($ids))"
 Sql "account-db" "SELECT direction, count(*), sum(amount) FROM ledger_entries GROUP BY direction ORDER BY 1"
 Sql "account-db" "SELECT count(*), sum(amount) FROM deposits"
 Sql "account-db" "SELECT status, count(*) FROM fund_reservations GROUP BY status ORDER BY 1"

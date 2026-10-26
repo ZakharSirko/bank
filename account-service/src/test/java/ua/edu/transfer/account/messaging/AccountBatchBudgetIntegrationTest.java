@@ -9,7 +9,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * той самий.
  */
 @SpringBootTest(properties = {"outbox.publisher.enabled=false", "spring.kafka.admin.auto-create=false",
-        "app.kafka.saga-listener.enabled=false", "app.saga.batch.max-distinct-accounts=2"})
+        "app.kafka.saga-listener.enabled=false", "app.credits.mode=DIRECT", "app.saga.batch.max-distinct-accounts=2"})
 @Testcontainers
 class AccountBatchBudgetIntegrationTest extends AccountBatchIntegrationTest {
 

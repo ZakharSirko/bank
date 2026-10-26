@@ -45,7 +45,7 @@ import static ua.edu.transfer.account.TestJwt.operator;
  * Перебіг відтворено детерміновано: одна транзакція тримається відкритою, поки друга виконується між її кроками.
  */
 @SpringBootTest(properties = {"outbox.publisher.enabled=false", "spring.kafka.admin.auto-create=false",
-        "app.kafka.saga-listener.enabled=false"})
+        "app.kafka.saga-listener.enabled=false", "app.credits.mode=DIRECT"})
 @Testcontainers
 class AccountConcurrencyIntegrationTest {
 

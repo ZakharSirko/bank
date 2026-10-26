@@ -49,7 +49,7 @@ import static ua.edu.transfer.account.TestJwt.operator;
  * пачці, отруйний запис, повторна доставка пачки і відсутність взаємоблокувань між пачками різних партицій.
  */
 @SpringBootTest(properties = {"outbox.publisher.enabled=false", "spring.kafka.admin.auto-create=false",
-        "app.kafka.saga-listener.enabled=false"})
+        "app.kafka.saga-listener.enabled=false", "app.credits.mode=DIRECT", "app.saga.batch.max-distinct-accounts=0"})
 @Testcontainers
 class AccountBatchIntegrationTest {
 

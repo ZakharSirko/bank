@@ -54,7 +54,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * відповіді в account.replies і проводки в transaction.events через outbox. Формат команд такий самий,
  * як у CommandMessage transfer-service (commandId = UUID(transferId + ":" + тип команди)).
  */
-@SpringBootTest(properties = "outbox.publisher.poll-interval-ms=100")
+@SpringBootTest(properties = {"outbox.publisher.poll-interval-ms=100", "app.credits.mode=DIRECT"})
 @Testcontainers
 class AccountSagaCommandIntegrationTest {
 

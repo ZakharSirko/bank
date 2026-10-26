@@ -34,7 +34,7 @@ import static ua.edu.transfer.account.TestJwt.*;
         "spring.data.redis.host=localhost", "spring.data.redis.port=1",
         "spring.data.redis.connect-timeout=300ms", "spring.data.redis.timeout=300ms",
         "outbox.publisher.enabled=false", "spring.kafka.admin.auto-create=false",
-        "app.kafka.saga-listener.enabled=false"})
+        "app.kafka.saga-listener.enabled=false", "app.credits.mode=DIRECT"})
 @AutoConfigureMockMvc
 @Testcontainers
 class AccountCacheResilienceTest {
