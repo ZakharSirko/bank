@@ -1,0 +1,47 @@
+policy,rate,db,sample,last_query,count,xact_age_ms
+v3-adaptive-thompson,500,account-db,2,"INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ($1, ",1,8.0
+v3-adaptive-thompson,500,account-db,2,SELECT * FROM accounts WHERE id = $1 FOR NO KEY UPDATE,1,36.0
+v3-adaptive-thompson,500,account-db,2,"SELECT id FROM accounts WHERE id IN ($1,$2,$3,$4,$5,$6,$7,$8) ORDER BY id FOR NO",1,-11.0
+v3-adaptive-thompson,500,account-db,2,"insert into outbox_events (aggregate_id,aggregate_type,created_at,event_id,event",3,0.0
+v3-adaptive-thompson,500,account-db,2,"update outbox_events set published_at=$1,traceparent=$2 where id=$3",1,-3.0
+v3-adaptive-thompson,500,transfer-db,2,"INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ($1, ",3,43.0
+v3-adaptive-thompson,500,transfer-db,2,"SELECT id FROM transfers WHERE id IN ($1,$2,$3,$4) ORDER BY id FOR UPDATE",1,-11.0
+v3-adaptive-thompson,500,transfer-db,2,"insert into outbox_events (created_at,event_id,event_type,message_key,payload,pu",5,7.0
+v3-adaptive-thompson,500,transfer-db,2,"insert into transfer_history (from_status,occurred_at,reason,to_status,transfer_",6,12.0
+v3-adaptive-thompson,500,transfer-db,2,"insert into transfers (amount,attempts,command_round,completed_at,created_at,cur",2,7.0
+v3-adaptive-thompson,500,transfer-db,2,"select t1_0.id,t1_0.amount,t1_0.attempts,t1_0.command_round,t1_0.completed_at,t1",1,26.0
+v3-adaptive-thompson,500,account-db,3,"insert into ledger_entries (account_id,amount,applied_at,balance_after,booked_at",1,-13.0
+v3-adaptive-thompson,500,account-db,3,"insert into outbox_events (aggregate_id,aggregate_type,created_at,event_id,event",2,3.0
+v3-adaptive-thompson,500,account-db,3,"select a1_0.id,a1_0.balance,a1_0.created_at,a1_0.currency,a1_0.daily_limit,a1_0.",1,-6.0
+v3-adaptive-thompson,500,account-db,3,"update outbox_events set published_at=$1,traceparent=$2 where id=$3",2,-16.0
+v3-adaptive-thompson,500,transfer-db,3,"INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ($1, ",1,-9.0
+v3-adaptive-thompson,500,transfer-db,3,SELECT * FROM outbox_events WHERE published_at IS NULL AND mod(hashtext(message_,2,7.0
+v3-adaptive-thompson,500,transfer-db,3,"insert into transfers (amount,attempts,command_round,completed_at,created_at,cur",2,-10.0
+v3-adaptive-thompson,500,transfer-db,3,"update transfers set attempts=$1,command_round=$2,completed_at=$3,decision_reaso",1,-3.0
+v3-adaptive-thompson,500,account-db,4,"insert into ledger_entries (account_id,amount,applied_at,balance_after,booked_at",1,-4.0
+v3-adaptive-thompson,500,account-db,4,"insert into outbox_events (aggregate_id,aggregate_type,created_at,event_id,event",1,-5.0
+v3-adaptive-thompson,500,transfer-db,4,"insert into outbox_events (created_at,event_id,event_type,message_key,payload,pu",2,68.0
+v3-adaptive-thompson,500,transfer-db,5,"INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ($1, ",1,-3.0
+v3-adaptive-thompson,500,transfer-db,5,SELECT * FROM outbox_events WHERE published_at IS NULL AND mod(hashtext(message_,1,18.0
+v3-adaptive-thompson,500,transfer-db,5,"update transfers set attempts=$1,command_round=$2,completed_at=$3,decision_reaso",1,16.0
+v3-adaptive-thompson,500,account-db,6,"update accounts set balance=$1,currency=$2,daily_limit=$3,iban=$4,name=$5,owner_",1,4.0
+v3-adaptive-thompson,500,transfer-db,6,"INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ($1, ",1,17.0
+v3-adaptive-thompson,500,transfer-db,6,SELECT * FROM outbox_events WHERE published_at IS NULL AND mod(hashtext(message_,3,-2.0
+v3-adaptive-thompson,500,transfer-db,6,SELECT EXISTS (SELECT 1 FROM transfers WHERE initiator_id = $1 AND destination_a,1,-9.0
+v3-adaptive-thompson,500,transfer-db,6,"SELECT pg_try_advisory_xact_lock(7957555, $1)",1,-7.0
+v3-adaptive-thompson,500,transfer-db,6,"insert into outbox_events (created_at,event_id,event_type,message_key,payload,pu",6,-1.0
+v3-adaptive-thompson,500,transfer-db,6,"insert into transfer_history (from_status,occurred_at,reason,to_status,transfer_",1,50.0
+v3-adaptive-thompson,500,transfer-db,6,"select t1_0.id,t1_0.amount,t1_0.attempts,t1_0.command_round,t1_0.completed_at,t1",1,-8.0
+v3-adaptive-thompson,500,transfer-db,6,"update transfers set attempts=$1,command_round=$2,completed_at=$3,decision_reaso",2,38.0
+v3-adaptive-thompson,500,account-db,7,"INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ($1, ",1,-2.0
+v3-adaptive-thompson,500,account-db,7,"SELECT id FROM accounts WHERE id IN ($1,$2,$3,$4) ORDER BY id FOR NO KEY UPDATE",1,-9.0
+v3-adaptive-thompson,500,account-db,7,"SELECT transfer_id FROM fund_reservations WHERE transfer_id IN ($1,$2,$3,$4,$5,$",1,-9.0
+v3-adaptive-thompson,500,account-db,7,"update fund_reservations set account_id=$1,amount=$2,currency=$3,status=$4,updat",1,-3.0
+v3-adaptive-thompson,500,transfer-db,7,SELECT * FROM outbox_events WHERE published_at IS NULL AND mod(hashtext(message_,3,-6.0
+v3-adaptive-thompson,500,transfer-db,7,"insert into transfers (amount,attempts,command_round,completed_at,created_at,cur",1,-10.0
+v3-adaptive-thompson,500,transfer-db,7,"select t1_0.id,t1_0.amount,t1_0.attempts,t1_0.command_round,t1_0.completed_at,t1",1,-5.0
+v3-adaptive-thompson,500,account-db,8,SELECT * FROM accounts WHERE id = $1 FOR NO KEY UPDATE,1,21.0
+v3-adaptive-thompson,500,account-db,8,SELECT * FROM outbox_events WHERE published_at IS NULL AND (not_before IS NULL O,1,5.0
+v3-adaptive-thompson,500,account-db,8,"SELECT id FROM accounts WHERE id IN ($1,$2,$3,$4,$5) ORDER BY id FOR NO KEY UPDA",1,-6.0
+v3-adaptive-thompson,500,account-db,8,"update accounts set balance=$1,currency=$2,daily_limit=$3,iban=$4,name=$5,owner_",1,8.0
+v3-adaptive-thompson,500,account-db,8,"update fund_reservations set account_id=$1,amount=$2,currency=$3,status=$4,updat",1,25.0

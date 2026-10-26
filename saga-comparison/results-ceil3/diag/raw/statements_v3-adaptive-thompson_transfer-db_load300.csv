@@ -1,0 +1,16 @@
+calls,total_ms,mean_ms,rows,query
+18003,6905.2,0.384,18003,"select t1_0.id,t1_0.amount,t1_0.attempts,t1_0.command_round,t1_0.completed_at,t1_0.created_at,t1_0.currency,t1_0.decision_reason,t1_0.description,t1_0.destination_account_id,t1_0.fraud_outcome,t1_0.fu"
+18003,3431.1,0.191,18003,"update transfers set attempts=$1,command_round=$2,completed_at=$3,decision_reason=$4,fraud_outcome=$5,funds_outcome=$6,next_retry_at=$7,reason=$8,risk_bucket=$9,risk_estimate=$10,risk_observed=$11,sag"
+2500,2798.5,1.119,5000,"SELECT id FROM transfers WHERE id IN ($1,$2) ORDER BY id FOR UPDATE"
+19537,1542.7,0.079,19537,"insert into transfer_history (from_status,occurred_at,reason,to_status,transfer_id) values ($1,$2,$3,$4,$5) returning id"
+30005,1263.8,0.042,30005,"update outbox_events set published_at=$1,traceparent=$2 where id=$3"
+788,1079.5,1.370,2364,"SELECT id FROM transfers WHERE id IN ($1,$2,$3) ORDER BY id FOR UPDATE"
+30005,1055.7,0.035,30005,"insert into outbox_events (created_at,event_id,event_type,message_key,payload,published_at,topic,traceparent) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id"
+6001,1042.7,0.174,6001,"insert into transfers (amount,attempts,command_round,completed_at,created_at,currency,decision_reason,description,destination_account_id,fraud_outcome,funds_outcome,idempotency_key,initiator_id,next_r"
+18003,1037.2,0.058,18003,"INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ($1, $2, now()) ON CONFLICT (consumer, message_id) DO NOTHING"
+5636,446.9,0.079,30005,"SELECT * FROM outbox_events WHERE published_at IS NULL AND mod(hashtext(message_key)::bigint + 2147483648, $1) = $2 ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED"
+219,401.2,1.832,876,"SELECT id FROM transfers WHERE id IN ($1,$2,$3,$4) ORDER BY id FOR UPDATE"
+84,255.9,3.046,420,"SELECT id FROM transfers WHERE id IN ($1,$2,$3,$4,$5) ORDER BY id FOR UPDATE"
+6001,189.8,0.032,0,"select t1_0.id,t1_0.amount,t1_0.attempts,t1_0.command_round,t1_0.completed_at,t1_0.created_at,t1_0.currency,t1_0.decision_reason,t1_0.description,t1_0.destination_account_id,t1_0.fraud_outcome,t1_0.fu"
+6001,178.8,0.030,6001,SELECT EXISTS (SELECT 1 FROM transfers WHERE initiator_id = $1 AND destination_account_id = $2 AND status = 'COMPLETED')
+29,148.2,5.110,174,"SELECT id FROM transfers WHERE id IN ($1,$2,$3,$4,$5,$6) ORDER BY id FOR UPDATE"

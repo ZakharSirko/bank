@@ -1,0 +1,19 @@
+{
+  "name": "v3-adaptive-thompson_r1_load500",
+  "version": "v3",
+  "rate": 500,
+  "duration": "20s",
+  "fundsFail": 0,
+  "sent": 10001,
+  "accepted": 10001,
+  "acceptedPerSecond": 499.389791339613,
+  "failedShare": 0,
+  "acceptMs": {
+    "avg": 29.235947570143168,
+    "p50": 23.542406,
+    "p95": 66.688733,
+    "p99": 104.965725,
+    "max": 170.597262
+  },
+  "droppedIterations": 0
+}
