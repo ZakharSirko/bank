@@ -56,7 +56,10 @@ final class BankStack implements AutoCloseable {
         Testcontainers.exposeHostPorts(tokens.port());
 
         postgres = new PostgreSQLContainer<>("postgres:16-alpine").withNetwork(network).withNetworkAliases("postgres")
-                .withCopyFileToContainer(MountableFile.forClasspathResource("init-dbs.sql"), "/docker-entrypoint-initdb.d/init-dbs.sql");
+                .withCopyFileToContainer(MountableFile.forClasspathResource("init-dbs.sql"), "/docker-entrypoint-initdb.d/init-dbs.sql")
+                // три БД сервісів в одному контейнері: пули сервісів (DB_POOL_SIZE, 40) + з'єднання тесту - як max_connections
+                // у compose; fsync=off - як у PostgreSQLContainer за замовчуванням
+                .withCommand("postgres", "-c", "fsync=off", "-c", "max_connections=200");
         // Kafka (KRaft) налаштована явно: слухач PROXIED рекламує toxiproxy:19093, тож після bootstrap клієнти теж ідуть
         // через проксі. KafkaContainer.withListener() для цього не годиться: він додає хост слухача («toxiproxy») як
         // мережевий псевдонім самій Kafka, і частина з'єднань ішла в обхід проксі (обрив Kafka їх не зупиняв).

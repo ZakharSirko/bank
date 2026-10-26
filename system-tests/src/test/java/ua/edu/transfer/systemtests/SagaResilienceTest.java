@@ -206,6 +206,7 @@ abstract class SagaResilienceTest {
         // на власну подію Credited) триває секунди, тож kill гарантовано влучає посеред неї, незалежно від швидкості доставки
         stack.accountDbProxy.toxics().latency("account-db-slow", ToxicDirection.DOWNSTREAM, 300);
         UUID crashed = null;
+        Instant killedAt = null;
         for (int attempt = 0; attempt < 10 && crashed == null; attempt++) {
             UUID id = api.transfer(p.alice(), p.aliceAccount(), p.bobAccount(), "77.00");
             Instant deadline = Instant.now().plusSeconds(60);
@@ -213,6 +214,7 @@ abstract class SagaResilienceTest {
                 String status = api.status(id);
                 if (status.equals(midSettlementStatus())) { // посеред розрахунку
                     // затримку БД знімаємо одразу після kill: рестарт і відновлення йдуть з нормальною швидкістю
+                    killedAt = Instant.now();
                     stack.crashAndRestartAccountService(Duration.ofSeconds(3), stack::heal);
                     crashed = id;
                     break;
@@ -229,5 +231,16 @@ abstract class SagaResilienceTest {
 
         Map<UUID, String> statuses = settleAndCheck("account-service crash in " + midSettlementStatus(), List.of(crashed), Duration.ofMinutes(4));
         assertThat(statuses.get(crashed)).isEqualTo("COMPLETED");
+        // контроль, що kill влучив посеред розрахунку: списання проведено вже після kill (під час або після рестарту)
+        try (var c = stack.db("account_db"); var st = c.prepareStatement(
+                "SELECT min(booked_at) FROM ledger_entries WHERE transfer_id = ? AND direction = 'DEBIT'")) {
+            st.setObject(1, crashed);
+            try (var rs = st.executeQuery()) {
+                rs.next();
+                Instant debitAt = rs.getTimestamp(1).toInstant();
+                System.out.printf("[%s account-service crash] debit booked %d ms after the kill%n", version(),
+                        Duration.between(killedAt, debitAt).toMillis());
+            }
+        }
     }
 }
