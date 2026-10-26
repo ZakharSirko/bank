@@ -11,9 +11,11 @@ SOURCES (кількість рахунків-відправників, типо�
 Результати: saga-comparison/results/*.csv, results/k6/*.json, results/raw/*.csv. Перерваний прогін продовжується
 з наступної незавершеної сесії (results/done/).
 """
+import bisect
 import csv
 import json
 import os
+import random
 import subprocess
 import sys
 import threading
@@ -36,6 +38,8 @@ WORK = os.path.join(HERE, "work")
 PROJECT = "bank-exp"
 GW = "http://localhost:8088"
 KC = "http://localhost:18180/realms/bank/protocol/openid-connect/token"
+KC_MASTER = "http://localhost:18180/realms/master/protocol/openid-connect/token"
+KC_ADMIN = "http://localhost:18180/admin/realms/bank"
 U1, U2 = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
 
 POLICIES = [  # назва, ендпоінт, змінні transfer-service
@@ -60,9 +64,25 @@ MIXED_RATE = 20
 MIXED_NEW_SHARE = 0.3
 MIXED_NEW_AMOUNT = 15000
 MIXED_NEW_REJECT = 0.4
-DESTINATIONS = 50
+DESTINATIONS = int(os.environ.get("DESTINATIONS", 50))
 # рахунки-відправники: кожен крок резерву/списання блокує рядок свого рахунку, тож їх кількість - межа паралельності
 SOURCES = int(os.environ.get("SOURCES", 10))
+# Реалістичний профіль (усі типові значення = попередній профіль: один ініціатор client1, отримувачі рівномірно, 1.00 UAH):
+#   CLIENTS > 1 - стільки окремих клієнтів-ініціаторів (дев-користувачі Keycloak), у кожного SOURCES_PER_CLIENT рахунків;
+#   DEST_DIST=zipf (+ ZIPF_S) - популярність отримувачів за Zipf, а не рівномірно;
+#   AMOUNTS - частки кошиків суми RASS, напр. lt1k:0.7,1k-10k:0.2,10k-50k:0.1 (ge50k не буває: від 50 000 UAH антифрод
+#             завжди дає ручну перевірку оператором, і такі перекази не завершились би без оператора);
+#   KNOWN_SHARE - частка переказів «відомому» отримувачу (одному з KNOWN_PER_CLIENT, яким клієнт уже переказував у розігріві).
+CLIENTS = int(os.environ.get("CLIENTS", 1))
+SOURCES_PER_CLIENT = int(os.environ.get("SOURCES_PER_CLIENT", 1))
+DEST_DIST = os.environ.get("DEST_DIST", "uniform")
+ZIPF_S = float(os.environ.get("ZIPF_S", 1.0))
+AMOUNTS = os.environ.get("AMOUNTS", "")
+KNOWN_SHARE = float(os.environ.get("KNOWN_SHARE", 0))
+KNOWN_PER_CLIENT = int(os.environ.get("KNOWN_PER_CLIENT", 2))
+# сума переказу кожного кошика (нижче порогів антифроду: «новий отримувач» від 10 000 дає 30 балів, ручна перевірка - від 50)
+BUCKET_AMOUNT = {"lt1k": 1.00, "1k-10k": 5000.00, "10k-50k": 15000.00}
+REALISTIC = CLIENTS > 1
 DIAG_RATE = int(os.environ.get("DIAG_RATE", 0))
 DIAG_POLICIES = set(os.environ.get("DIAG_POLICIES", "").split(",")) - {""}
 DIAG_SERVICES = os.environ.get("DIAG_SERVICES", "account-service").split(",")
@@ -133,6 +153,54 @@ def token(user):
     form = urllib.parse.urlencode({"grant_type": "password", "client_id": "bank-cli", "client_secret": "bank-cli-dev-secret",
                                    "username": user, "password": user}).encode()
     return json.load(urllib.request.urlopen(KC, form))["access_token"]
+
+
+def kc_admin_token():
+    """Токен адміністратора Keycloak (дев-обліковка з docker-compose; master realm, живе ~60 с)."""
+    form = urllib.parse.urlencode({"grant_type": "password", "client_id": "admin-cli",
+                                   "username": "admin", "password": "admin"}).encode()
+    return json.load(urllib.request.urlopen(KC_MASTER, form))["access_token"]
+
+
+def create_clients(n):
+    """n дев-клієнтів реалістичного профілю (loadNNNN, пароль = логін, роль CLIENT): [(id, username)].
+    Створюються через admin API на старті сесії - realm-bank.json і його типові користувачі не змінюються."""
+    def admin(method, path, body=None):
+        return http(method, path, admin_token[0], body, base=KC_ADMIN)
+
+    admin_token = [kc_admin_token()]
+    role = admin("GET", "/roles/CLIENT")[1]
+
+    def one(i):
+        name = f"load{i:04d}"
+        for attempt in range(3):
+            status, _ = admin("POST", "/users", {
+                "username": name, "enabled": True, "emailVerified": True, "firstName": "Load", "lastName": f"{i:04d}",
+                "email": f"{name}@bank.local", "credentials": [{"type": "password", "value": name, "temporary": False}]})
+            if status in (201, 409):
+                break
+            admin_token[0] = kc_admin_token()           # адмін-токен master живе ~60 с
+        uid = admin("GET", f"/users?username={name}&exact=true")[1][0]["id"]
+        admin("POST", f"/users/{uid}/role-mappings/realm", [{"id": role["id"], "name": "CLIENT"}])
+        return uid, name
+
+    result = []
+    with ThreadPoolExecutor(16) as pool:
+        for start in range(0, n, 200):                     # пачками: між ними - свіжий адмін-токен
+            admin_token[0] = kc_admin_token()
+            result += list(pool.map(one, range(start, min(n, start + 200))))
+    return result
+
+
+def zipf_cdf(n, s):
+    """Кумулятивні ймовірності Zipf(s) для рангів 1..n (k6 обирає отримувача бінарним пошуком)."""
+    weights = [1 / (k ** s) for k in range(1, n + 1)]
+    total, acc, cdf = sum(weights), 0.0, []
+    for w in weights:
+        acc += w / total
+        cdf.append(round(acc, 9))
+    cdf[-1] = 1.0
+    return cdf
 
 
 class StatsSampler(threading.Thread):
@@ -311,6 +379,36 @@ def session(policy, version, policy_env, rep):
     dc(e, "--profile", "apps", "down", "-v")
     dc(e, "--profile", "apps", "up", "-d", "--build", "--wait", "--wait-timeout", "400", check=True)
     c1, c2, op, adm = token("client1"), token("client2"), token("operator"), token("admin")
+    if REALISTIC:
+        dests, fresh = realistic_setup(e, version, c2, op)
+    else:
+        dests, fresh = legacy_setup(e, version, c1, c2, op)
+
+    sampler = StatsSampler()
+    sampler.start()
+
+    def block(accounts, on):
+        for a in accounts:
+            if on:
+                http("POST", "/api/v1/fraud/blocklist", adm, {"accountId": a, "reason": "experiment"})
+            else:
+                http("DELETE", f"/api/v1/fraud/blocklist/{a}", adm)
+
+    # ---- дрейф ризику: 2 % -> 30 % -> 2 % відмов антифроду (чорний список отримувачів), 20 переказів/с, 180 с
+    if "drift" in EXPERIMENTS:
+        drift_phase(e, policy, rep, version, dests, block, sampler)
+    if "load" in EXPERIMENTS:
+        load_sweep(e, policy, rep, version, sampler)
+    if "failmix" in EXPERIMENTS:
+        failmix(e, policy, rep, version, dests, block, sampler)
+    if "mixed" in EXPERIMENTS:
+        mixed(e, policy, rep, version, dests, fresh, block, sampler)
+    sampler.stop_flag = True
+    finish_session(e, policy, rep)
+
+
+def legacy_setup(e, version, c1, c2, op):
+    """Попередній профіль: усі відправники - рахунки client1, отримувачі - рахунки client2."""
     with ThreadPoolExecutor(16) as pool:   # сотні рахунків: паралельно (порядок списку зберігається)
         sources = list(pool.map(lambda i: http("POST", "/api/v1/accounts", c1, {"ownerId": U1, "currency": "UAH",
                                                                                  "name": f"src{i}"})[1]["id"], range(SOURCES)))
@@ -334,28 +432,58 @@ def session(policy, version, policy_env, rep):
              "amount": {"value": 1.00, "currency": "UAH"}}, {"Idempotency-Key": str(uuid.uuid4())})
     drain(e, tw0, db_now(e))
     time.sleep(3)
+    return dests, fresh
 
-    sampler = StatsSampler()
-    sampler.start()
 
-    def block(accounts, on):
-        for a in accounts:
-            if on:
-                http("POST", "/api/v1/fraud/blocklist", adm, {"accountId": a, "reason": "experiment"})
-            else:
-                http("DELETE", f"/api/v1/fraud/blocklist/{a}", adm)
+def realistic_setup(e, version, c2, op):
+    """Реалістичний профіль: CLIENTS клієнтів (по SOURCES_PER_CLIENT рахунків), DESTINATIONS отримувачів з популярністю
+    DEST_DIST; кожен клієнт у розігріві переказує KNOWN_PER_CLIENT отримувачам (вони стають для нього «відомими»).
+    k6 отримує токен власника кожного рахунку-відправника (власника перевіряє account-service)."""
+    t0 = time.time()
+    clients = create_clients(CLIENTS)
+    with ThreadPoolExecutor(16) as pool:
+        tokens = list(pool.map(lambda c: token(c[1]), clients))
+        owners = [(cid, tok) for (cid, _), tok in zip(clients, tokens) for _ in range(SOURCES_PER_CLIENT)]
+        sources = list(pool.map(lambda o: http("POST", "/api/v1/accounts", op, {"ownerId": o[0], "currency": "UAH",
+                                                                                "name": "src"})[1]["id"], owners))
+        empty = http("POST", "/api/v1/accounts", op, {"ownerId": clients[0][0], "currency": "UAH", "name": "empty"})[1]["id"]
+        dests = list(pool.map(lambda i: http("POST", "/api/v1/accounts", op, {"ownerId": U2, "currency": "UAH",
+                                                                              "name": f"dst{i}"})[1]["id"], range(DESTINATIONS)))
+        codes = list(pool.map(lambda a: http("POST", f"/api/v1/accounts/{a}/deposits", op, {"amount": 5000000, "currency": "UAH"},
+                                             {"Idempotency-Key": str(uuid.uuid4())})[0], sources))
+    assert all(c == 201 for c in codes), codes
+    cdf = zipf_cdf(DESTINATIONS, ZIPF_S) if DEST_DIST == "zipf" else None
+    rng = random.Random(42)
 
-    # ---- дрейф ризику: 2 % -> 30 % -> 2 % відмов антифроду (чорний список отримувачів), 20 переказів/с, 180 с
-    if "drift" in EXPERIMENTS:
-        drift_phase(e, policy, rep, version, dests, block, sampler)
-    if "load" in EXPERIMENTS:
-        load_sweep(e, policy, rep, version, sampler)
-    if "failmix" in EXPERIMENTS:
-        failmix(e, policy, rep, version, dests, block, sampler)
-    if "mixed" in EXPERIMENTS:
-        mixed(e, policy, rep, version, dests, fresh, block, sampler)
-    sampler.stop_flag = True
-    finish_session(e, policy, rep)
+    def pick():
+        if cdf is None:
+            return rng.randrange(DESTINATIONS)
+        return bisect.bisect_left(cdf, rng.random())
+
+    # «відомі» отримувачі кожного рахунку-відправника - з того самого розподілу популярності (індекси в dests)
+    known = [[pick() for _ in range(KNOWN_PER_CLIENT)] for _ in sources]
+    mix = []
+    for part in filter(None, AMOUNTS.split(",")):
+        bucket, share = part.split(":")
+        mix.append([BUCKET_AMOUNT[bucket], float(share)])
+    os.makedirs(WORK, exist_ok=True)
+    with open(os.path.join(WORK, "accounts.json"), "w", encoding="utf-8") as f:
+        json.dump({"sources": sources, "tokens": [tok for _, tok in owners], "empty": empty, "emptyToken": tokens[0],
+                   "destinations": dests, "destCdf": cdf, "known": known, "knownShare": KNOWN_SHARE,
+                   "amounts": mix, "fresh": []}, f)
+    log(f"  realistic setup: {CLIENTS} clients, {len(sources)} sources, {DESTINATIONS} destinations ({DEST_DIST}), "
+        f"amounts={AMOUNTS or 'lt1k'}, known share={KNOWN_SHARE}; {time.time() - t0:.0f} s")
+
+    # розігрів: кожен клієнт переказує своїм «відомим» отримувачам (вони стають відомими і для RASS, і для антифроду)
+    tw0 = db_now(e)
+    with ThreadPoolExecutor(16) as pool:
+        list(pool.map(lambda job: http("POST", f"/api/{version}/transfers", job[0], {
+            "sourceAccountId": job[1], "destinationAccountId": dests[job[2]], "amount": {"value": 1.00, "currency": "UAH"}},
+            {"Idempotency-Key": str(uuid.uuid4())}),
+            [(tok, s, d) for (_, tok), s, ks in zip(owners, sources, known) for d in ks]))
+    drain(e, tw0, db_now(e))
+    time.sleep(3)
+    return dests, []
 
 
 def drift_phase(e, policy, rep, version, dests, block, sampler):
@@ -515,7 +643,9 @@ def finish_session(e, policy, rep):
              os.path.join(RES, "raw", f"transfers_{policy}_r{rep}.csv"))
     errors = {s: sum(1 for l in dc(e, "logs", "--no-color", s).stdout.splitlines() if " ERROR " in l)
               for s in ["api-gateway", "account-service", "transfer-service", "transaction-service", "fraud-service"]}
-    money = sql(e, "account-db", "SELECT (SELECT sum(balance) FROM accounts) - (SELECT sum(amount) FROM deposits), "
+    # баланси + ще не згорнуті зарахування (CREDITS_MODE=DEFERRED; у DIRECT їх немає) - депозити
+    money = sql(e, "account-db", "SELECT (SELECT sum(balance) FROM accounts) + (SELECT coalesce(sum(amount), 0) FROM ledger_entries "
+                                 "WHERE applied_at IS NULL) - (SELECT sum(amount) FROM deposits), "
                                  "(SELECT count(*) FROM fund_reservations WHERE status='RESERVED')")
     append_csv("sessions.csv", {"policy": policy, "rep": rep, "money_balance_minus_deposits": money.split("|")[0],
                                 "reservations_left": money.split("|")[1], "errors": json.dumps(errors)})

@@ -4,7 +4,11 @@
 // Рахунки (створені драйвером) - /data/accounts.json: { sources: [...], empty: "...", destinations: [...] }; кількість
 // відправників задає драйвер (SOURCES), відправник обирається рівномірно.
 // Частку відмов антифроду задає драйвер через чорний список отримувачів (призначення обирається рівномірно).
+// Реалістичний профіль (драйвер з CLIENTS > 1): у accounts.json ще tokens (токен власника кожного відправника), destCdf
+// (Zipf-популярність отримувачів), known (відомі отримувачі кожного відправника) з часткою knownShare і amounts
+// ([сума, частка] кошиків RASS). Великі масиви - SharedArray: одна копія на всі VU.
 import exec from 'k6/execution';
+import { SharedArray } from 'k6/data';
 import http from 'k6/http';
 import { Counter, Rate, Trend } from 'k6/metrics';
 
@@ -20,7 +24,19 @@ const FUNDS_FAIL = Number(__ENV.FUNDS_FAIL || 0);
 const MODE = __ENV.MODE || 'uniform';
 const NEW_PER_10 = Math.round(Number(__ENV.NEW_SHARE || 0) * 10);
 const NEW_AMOUNT = Number(__ENV.NEW_AMOUNT || 15000);
-const accounts = JSON.parse(open('/data/accounts.json'));
+
+const raw = () => JSON.parse(open('/data/accounts.json'));
+const META = new SharedArray('meta', () => {
+  const a = raw();
+  return [{ empty: a.empty, emptyToken: a.emptyToken || null, knownShare: a.knownShare || 0, amounts: a.amounts || [],
+    realistic: Array.isArray(a.tokens) && a.tokens.length > 0 }];
+})[0];
+const SOURCES = new SharedArray('sources', () => raw().sources);
+const TOKENS = new SharedArray('tokens', () => raw().tokens || []);
+const DESTINATIONS = new SharedArray('destinations', () => raw().destinations);
+const DEST_CDF = new SharedArray('destCdf', () => raw().destCdf || []);
+const KNOWN = new SharedArray('known', () => raw().known || []);
+const FRESH = new SharedArray('fresh', () => raw().fresh || []);
 
 const accepted = new Counter('transfers_accepted');
 const failed = new Counter('transfers_failed');
@@ -45,24 +61,48 @@ function uuid() {
 }
 
 export function setup() {
+  if (META.realistic) {
+    return { token: null };           // токен власника кожного відправника - у accounts.json
+  }
   const res = http.post(KC, { grant_type: 'password', client_id: 'bank-cli', client_secret: 'bank-cli-dev-secret',
     username: 'client1', password: 'client1' });
   return { token: res.json('access_token') };
 }
 
 export default function (data) {
-  const source = Math.random() < FUNDS_FAIL ? accounts.empty
-    : accounts.sources[Math.floor(Math.random() * accounts.sources.length)];
-  let destination = accounts.destinations[Math.floor(Math.random() * accounts.destinations.length)];
+  let source;
+  let token = data.token;
+  let destination;
   let amount = 1.00;
+  if (!META.realistic) {
+    source = Math.random() < FUNDS_FAIL ? META.empty : SOURCES[Math.floor(Math.random() * SOURCES.length)];
+    destination = DESTINATIONS[Math.floor(Math.random() * DESTINATIONS.length)];
+  } else {
+    const s = Math.floor(Math.random() * SOURCES.length);
+    source = SOURCES[s];
+    token = TOKENS[s];
+    if (Math.random() < FUNDS_FAIL) {
+      source = META.empty;
+      token = META.emptyToken;
+    }
+    if (KNOWN.length > 0 && Math.random() < META.knownShare) {
+      const known = KNOWN[s];
+      destination = DESTINATIONS[known[Math.floor(Math.random() * known.length)]];
+    } else if (DEST_CDF.length > 0) {
+      destination = DESTINATIONS[lowerBound(DEST_CDF, Math.random())];
+    } else {
+      destination = DESTINATIONS[Math.floor(Math.random() * DESTINATIONS.length)];
+    }
+    amount = pickAmount(META.amounts);
+  }
   const i = exec.scenario.iterationInTest;
   if (MODE === 'mixed' && i % 10 < NEW_PER_10) {
-    destination = accounts.fresh[(Math.floor(i / 10) * NEW_PER_10 + i % 10) % accounts.fresh.length];
+    destination = FRESH[(Math.floor(i / 10) * NEW_PER_10 + i % 10) % FRESH.length];
     amount = NEW_AMOUNT;
   }
   const res = http.post(`${GW}/api/${VERSION}/transfers`,
     JSON.stringify({ sourceAccountId: source, destinationAccountId: destination, amount: { value: amount, currency: 'UAH' } }),
-    { headers: { Authorization: `Bearer ${data.token}`, 'Content-Type': 'application/json', 'Idempotency-Key': uuid() },
+    { headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': uuid() },
       tags: { name: 'POST transfers' } });
   const ok = res.status === 202;
   if (ok) {
@@ -72,6 +112,36 @@ export default function (data) {
     failed.add(1);
   }
   failedShare.add(!ok);
+}
+
+/** Перший індекс, де cdf[i] >= u (вибір рангу за кумулятивними ймовірностями). */
+function lowerBound(cdf, u) {
+  let lo = 0;
+  let hi = cdf.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (cdf[mid] < u) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+/** Сума за частками кошиків [[сума, частка], ...]; без них - 1.00 (попередній профіль). */
+function pickAmount(mix) {
+  if (mix.length === 0) {
+    return 1.00;
+  }
+  let u = Math.random();
+  for (const [value, share] of mix) {
+    if (u < share) {
+      return value;
+    }
+    u -= share;
+  }
+  return mix[mix.length - 1][0];
 }
 
 export function handleSummary(data) {
