@@ -1,4 +1,4 @@
-package ua.edu.transfer.account.config;
+package ua.edu.transfer.common.cache;
 
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
@@ -15,12 +15,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Circuit breaker кешу без Spring і Redis: "Redis", що зависає на 100 мс і падає. Поки breaker закритий,
- * кожна операція чекає; після відкриття get/put не звертаються до Redis взагалі, evict - звертається.
+ * The cache circuit breaker without Spring or Redis: a "Redis" that hangs for 100 ms and then fails. While the breaker
+ * is closed every operation waits; once it is open get/put no longer touch Redis, evict still does.
  */
 class ResilientCacheManagerTest {
 
-    /** Кеш, що вдає зависання Redis: кожна операція чекає delayMs і (якщо failing) кидає виняток. */
+    /** A cache that imitates a hanging Redis: each operation waits delayMs and, while failing, throws. */
     static final class FlakyCache extends ConcurrentMapCache {
         final AtomicInteger calls = new AtomicInteger();
         volatile boolean failing = true;
@@ -89,7 +89,7 @@ class ResilientCacheManagerTest {
         Cache cache = manager.getCache("accounts");
 
         for (int i = 0; i < 5; i++) {
-            assertThat(cache.get("k" + i)).isNull(); // помилка Redis = промах, без винятку
+            assertThat(cache.get("k" + i)).isNull(); // a Redis error is a miss, not an exception
         }
         assertThat(manager.breaker().getState()).isEqualTo(CircuitBreaker.State.OPEN);
         int callsWhenOpened = redis.calls.get();
@@ -133,7 +133,7 @@ class ResilientCacheManagerTest {
 
         redis.failing = false;
         Thread.sleep(300);
-        cache.put("k", "v");                       // пробний виклик у HALF_OPEN
+        cache.put("k", "v");                       // probe call in HALF_OPEN
 
         assertThat(manager.breaker().getState()).isEqualTo(CircuitBreaker.State.CLOSED);
         assertThat(cache.get("k").get()).isEqualTo("v");
@@ -148,15 +148,26 @@ class ResilientCacheManagerTest {
         ResilientCacheManager manager = new ResilientCacheManager(managerOf(redis), breaker, meters);
         Cache cache = manager.getCache("accounts");
 
-        cache.get("k");          // промах
+        cache.get("k");          // miss
         cache.put("k", "v");
-        cache.get("k");          // влучання
+        cache.get("k");          // hit
         breaker.transitionToOpenState();
-        cache.get("k");          // breaker відкритий: Redis пропущено
+        cache.get("k");          // breaker open: Redis skipped
 
         assertThat(meters.counter("bank.cache.requests", "cache", "accounts", "result", "miss").count()).isEqualTo(1);
         assertThat(meters.counter("bank.cache.requests", "cache", "accounts", "result", "hit").count()).isEqualTo(1);
         assertThat(meters.counter("bank.cache.requests", "cache", "accounts", "result", "skipped").count()).isEqualTo(1);
         assertThat(meters.get("resilience4j.circuitbreaker.state").tag("state", "open").gauge().value()).isEqualTo(1);
+    }
+
+    @Test
+    void configuredThresholds_reachTheBreaker() {
+        CircuitBreakerConfig config = ResilientCacheManager.breaker(Duration.ofMillis(250), Duration.ofSeconds(5))
+                .getCircuitBreakerConfig();
+        assertThat(config.getSlowCallDurationThreshold()).isEqualTo(Duration.ofMillis(250));
+        assertThat(config.getWaitIntervalFunctionInOpenState().apply(1)).isEqualTo(5_000L);
+        CircuitBreakerConfig defaults = ResilientCacheManager.defaultBreaker().getCircuitBreakerConfig();
+        assertThat(defaults.getSlowCallDurationThreshold()).isEqualTo(Duration.ofMillis(500));
+        assertThat(defaults.getWaitIntervalFunctionInOpenState().apply(1)).isEqualTo(30_000L);
     }
 }

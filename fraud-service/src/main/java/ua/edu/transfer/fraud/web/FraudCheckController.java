@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.*;
 import ua.edu.transfer.fraud.domain.Decision;
 import ua.edu.transfer.fraud.domain.FraudCheck;
 import ua.edu.transfer.fraud.dto.FraudCheckResponse;
-import ua.edu.transfer.fraud.dto.PageResponse;
+import ua.edu.transfer.common.web.PageResponse;
 import ua.edu.transfer.fraud.repository.FraudCheckRepository;
 import ua.edu.transfer.common.web.error.InvalidRequestException;
 import ua.edu.transfer.common.web.error.NotFoundException;
@@ -32,7 +32,6 @@ import java.util.UUID;
 @PreAuthorize("hasAnyRole('OPERATOR', 'ADMIN')")
 public class FraudCheckController {
 
-    static final int MAX_PAGE_SIZE = 100;
     static final Set<String> SORTABLE = Set.of("checkedAt", "score", "amount");
 
     private final FraudCheckRepository checks;
@@ -63,7 +62,7 @@ public class FraudCheckController {
                 throw new InvalidRequestException("Sorting by '" + o.getProperty() + "' is not supported. Allowed: " + SORTABLE);
             }
         });
-        Pageable bounded = PageRequest.of(pageable.getPageNumber(), Math.min(pageable.getPageSize(), MAX_PAGE_SIZE),
+        Pageable bounded = PageRequest.of(pageable.getPageNumber(), Math.min(pageable.getPageSize(), PageResponse.MAX_PAGE_SIZE),
                 pageable.getSort().and(Sort.by("transferId")));
         Specification<FraudCheck> spec = (root, query, cb) -> {
             List<Predicate> p = new ArrayList<>();

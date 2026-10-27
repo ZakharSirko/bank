@@ -1,5 +1,6 @@
 package ua.edu.transfer.transfers.web;
 
+import ua.edu.transfer.common.web.PageResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;

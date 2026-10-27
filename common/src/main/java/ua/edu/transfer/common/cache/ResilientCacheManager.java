@@ -1,4 +1,4 @@
-package ua.edu.transfer.account.config;
+package ua.edu.transfer.common.cache;
 
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
@@ -18,18 +18,17 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 /**
- * Кеш - оптимізація, а не джерело істини: збій Redis не має перетворюватись на помилку запиту.
- * Читання при збої = промах (дані беруться з БД), запис і видалення при збої лише логуються.
+ * The cache is an optimisation, not a source of truth: a Redis failure must not fail the request. A failed read is a
+ * miss (the data comes from the database); failed writes and evictions are only logged.
  * <p>
- * Чому не тільки CacheErrorHandler: він охоплює виклики з анотацій, але TransactionAwareCacheManagerProxy
- * відкладає put/evict до afterCommit, і там виняток Redis вилетів би вже після коміту, повз обробник.
- * Ця обгортка стоїть під транзакційним декоратором, тож захищає і відкладені операції.
+ * Why not just a CacheErrorHandler: it covers annotation-driven calls, but TransactionAwareCacheManagerProxy defers
+ * put/evict to afterCommit, where a Redis exception would escape after the commit. This wrapper sits under the
+ * transactional decorator, so deferred operations are protected too.
  * <p>
- * <b>Circuit breaker.</b> Коли Redis не відмовляє одразу, а "висить", кожна операція чекає таймаут
- * (spring.data.redis.timeout) і запит до API сповільнюється на секунди. Після серії збоїв breaker
- * відкривається: get/put одразу йдуть повз Redis (промах), без очікування; через waitDurationInOpenState
- * кілька пробних викликів перевіряють, чи Redis повернувся. evict/clear виконуються завжди (лише
- * фіксуючи результат у breaker): пропущене видалення залишило б у кеші застарілий баланс до кінця TTL.
+ * <b>Circuit breaker.</b> When Redis hangs instead of failing fast, every operation waits for the client timeout and
+ * API calls slow down by seconds. After a series of failures the breaker opens: get/put bypass Redis at once (a miss)
+ * until a few probe calls show it is back. Evict/clear always run (only recording the outcome): a skipped eviction
+ * would leave stale data, e.g. an old balance, in the cache until the TTL.
  */
 public class ResilientCacheManager implements CacheManager {
 
@@ -37,7 +36,7 @@ public class ResilientCacheManager implements CacheManager {
 
     private final CacheManager delegate;
     private final CircuitBreaker breaker;
-    private final MeterRegistry registry; // null - без метрик (unit-тести)
+    private final MeterRegistry registry; // null: no metrics (unit tests)
     private final ConcurrentMap<String, Cache> caches = new ConcurrentHashMap<>();
 
     public ResilientCacheManager(CacheManager delegate) {
@@ -49,8 +48,8 @@ public class ResilientCacheManager implements CacheManager {
     }
 
     /**
-     * Метрики: {@code bank.cache.requests{cache,result}} (hit / miss / error / skipped - breaker відкритий)
-     * і стан breaker-а ({@code resilience4j_circuitbreaker_state{name="redis-cache"}}, як у gateway).
+     * Metrics: {@code bank.cache.requests{cache,result}} (hit / miss / error / skipped while the breaker is open) and
+     * the breaker state ({@code resilience4j_circuitbreaker_state{name="redis-cache"}}, as in the gateway).
      */
     public ResilientCacheManager(CacheManager delegate, CircuitBreaker breaker, MeterRegistry registry) {
         this.delegate = delegate;
@@ -63,14 +62,23 @@ public class ResilientCacheManager implements CacheManager {
                 log.warn("Redis cache circuit breaker: {}", e.getStateTransition()));
     }
 
-    static CircuitBreaker defaultBreaker() {
+    /** The breaker with its defaults: 500 ms counts as a slow call, an open breaker probes Redis again after 30 s. */
+    public static CircuitBreaker defaultBreaker() {
+        return breaker(Duration.ofMillis(500), Duration.ofSeconds(30));
+    }
+
+    /**
+     * @param slowCallThreshold a Redis call slower than this counts as failing (app.cache.breaker.slow-call-threshold)
+     * @param openStateWait     how long an open breaker bypasses Redis before probing it (app.cache.breaker.open-state-wait)
+     */
+    public static CircuitBreaker breaker(Duration slowCallThreshold, Duration openStateWait) {
         return CircuitBreaker.of("redis-cache", CircuitBreakerConfig.custom()
                 .slidingWindowSize(10)
                 .minimumNumberOfCalls(5)
                 .failureRateThreshold(50)
-                .slowCallDurationThreshold(Duration.ofMillis(500))
+                .slowCallDurationThreshold(slowCallThreshold)
                 .slowCallRateThreshold(80)
-                .waitDurationInOpenState(Duration.ofSeconds(30))
+                .waitDurationInOpenState(openStateWait)
                 .permittedNumberOfCallsInHalfOpenState(2)
                 .build());
     }
@@ -158,7 +166,7 @@ public class ResilientCacheManager implements CacheManager {
         @Override
         public void evict(Object key) {
             guarded("evict", key, () -> {
-                target.evict(key); // запис застаріє сам за TTL, якщо видалити не вдалося
+                target.evict(key); // if this fails the entry still expires with its TTL
                 return null;
             }, null, true);
         }
@@ -176,14 +184,14 @@ public class ResilientCacheManager implements CacheManager {
             }, null, true);
         }
 
-        /** @param always виконати навіть при відкритому breaker (видалення важливіше за швидкість) */
+        /** @param always run even when the breaker is open (an eviction matters more than latency) */
         private <T> T guarded(String operation, Object key, Supplier<T> call, T fallback, boolean always) {
             boolean permitted = breaker.tryAcquirePermission();
             if (!permitted && !always) {
                 if ("get".equals(operation)) {
                     count("skipped");
                 }
-                return fallback; // breaker відкритий: не чекаємо на Redis
+                return fallback; // breaker open: do not wait for Redis
             }
             long start = System.nanoTime();
             try {

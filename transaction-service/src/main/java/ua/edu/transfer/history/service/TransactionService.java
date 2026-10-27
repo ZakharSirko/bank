@@ -1,5 +1,6 @@
 package ua.edu.transfer.history.service;
 
+import ua.edu.transfer.common.web.PageResponse;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -29,7 +30,6 @@ import java.util.UUID;
 @Service
 public class TransactionService {
 
-    public static final int MAX_PAGE_SIZE = 100;
 
     /** Публічна назва поля сортування -> шлях у документі. Білий список. */
     static final Map<String, String> SORTABLE = Map.of(
@@ -129,7 +129,7 @@ public class TransactionService {
 
     /** Обмежує розмір сторінки, перевіряє поля сортування, додає tie-breaker для стабільного порядку. */
     private static Pageable boundedAndMapped(Pageable pageable) {
-        int size = Math.min(pageable.getPageSize(), MAX_PAGE_SIZE);
+        int size = Math.min(pageable.getPageSize(), PageResponse.MAX_PAGE_SIZE);
         List<Sort.Order> orders = new ArrayList<>();
         pageable.getSort().forEach(o -> {
             String path = SORTABLE.get(o.getProperty());

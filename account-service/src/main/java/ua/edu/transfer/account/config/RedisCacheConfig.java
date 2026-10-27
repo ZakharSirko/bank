@@ -1,5 +1,6 @@
 package ua.edu.transfer.account.config;
 
+import ua.edu.transfer.common.cache.ResilientCacheManager;
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.PropertyAccessor;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -44,7 +45,9 @@ public class RedisCacheConfig {
 
     @Bean
     public CacheManager cacheManager(RedisConnectionFactory connectionFactory, ObjectProvider<MeterRegistry> registry,
-                                     @Value("${spring.cache.redis.time-to-live:5m}") Duration ttl) {
+                                     @Value("${spring.cache.redis.time-to-live:5m}") Duration ttl,
+                                     @Value("${app.cache.breaker.slow-call-threshold:500ms}") Duration slowCall,
+                                     @Value("${app.cache.breaker.open-state-wait:30s}") Duration openStateWait) {
         ObjectMapper mapper = new ObjectMapper();
         mapper.registerModule(new JavaTimeModule());
         mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
@@ -66,6 +69,6 @@ public class RedisCacheConfig {
                 .cacheDefaults(config)
                 .build();
         return new TransactionAwareCacheManagerProxy(new ResilientCacheManager(redisCacheManager,
-                ResilientCacheManager.defaultBreaker(), registry.getIfAvailable()));
+                ResilientCacheManager.breaker(slowCall, openStateWait), registry.getIfAvailable()));
     }
 }

@@ -1,5 +1,6 @@
 package ua.edu.transfer.transfers.service;
 
+import ua.edu.transfer.common.web.PageResponse;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -25,7 +26,6 @@ import java.util.UUID;
 public class TransferQueryService {
 
     /** Жорсткий ліміт розміру сторінки: правило сервісу, не залежить від конфігурації веб-шару. */
-    public static final int MAX_PAGE_SIZE = 100;
 
     /** Білий список полів сортування. */
     static final Set<String> SORTABLE = Set.of("createdAt", "amount", "status");
@@ -68,7 +68,7 @@ public class TransferQueryService {
         orders.add(Sort.Order.desc("id")); // tie-breaker: стабільний порядок між сторінками
 
         Pageable bounded = PageRequest.of(pageable.getPageNumber(),
-                Math.min(pageable.getPageSize(), MAX_PAGE_SIZE), Sort.by(orders));
+                Math.min(pageable.getPageSize(), PageResponse.MAX_PAGE_SIZE), Sort.by(orders));
         return transfers.findAll(TransferSpecifications.from(filter, initiatorId), bounded);
     }
 }

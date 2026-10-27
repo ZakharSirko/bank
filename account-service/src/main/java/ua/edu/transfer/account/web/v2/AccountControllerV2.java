@@ -11,7 +11,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import ua.edu.transfer.account.dto.AccountFilter;
 import ua.edu.transfer.account.dto.AccountResponseV2;
-import ua.edu.transfer.account.dto.PageResponse;
+import ua.edu.transfer.common.web.PageResponse;
 import ua.edu.transfer.account.mapper.AccountMapper;
 import ua.edu.transfer.account.security.AccountAccess;
 import ua.edu.transfer.account.service.AccountService;

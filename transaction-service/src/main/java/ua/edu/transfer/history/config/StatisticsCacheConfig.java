@@ -1,5 +1,6 @@
 package ua.edu.transfer.history.config;
 
+import ua.edu.transfer.common.cache.ResilientCacheManager;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -53,8 +54,9 @@ public class StatisticsCacheConfig {
     static final String KEY_PREFIX = "transaction-service:v1:";
 
     @Bean
-    CircuitBreaker redisCacheBreaker() {
-        return ResilientCacheManager.defaultBreaker();
+    CircuitBreaker redisCacheBreaker(@Value("${app.cache.breaker.slow-call-threshold:500ms}") Duration slowCall,
+                                     @Value("${app.cache.breaker.open-state-wait:30s}") Duration openStateWait) {
+        return ResilientCacheManager.breaker(slowCall, openStateWait);
     }
 
     @Bean
