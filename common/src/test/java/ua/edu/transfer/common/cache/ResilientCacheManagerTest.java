@@ -35,7 +35,7 @@ class ResilientCacheManagerTest {
             calls.incrementAndGet();
             try {
                 Thread.sleep(delayMs);
-            } catch (InterruptedException e) {
+            } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
             }
             if (failing) {
@@ -88,16 +88,16 @@ class ResilientCacheManagerTest {
         ResilientCacheManager manager = new ResilientCacheManager(managerOf(redis), breaker(Duration.ofMinutes(1)));
         Cache cache = manager.getCache("accounts");
 
-        for (int i = 0; i < 5; i++) {
-            assertThat(cache.get("k" + i)).isNull(); // a Redis error is a miss, not an exception
+        for (int attempt = 0; attempt < 5; attempt++) {
+            assertThat(cache.get("k" + attempt)).isNull(); // a Redis error is a miss, not an exception
         }
         assertThat(manager.breaker().getState()).isEqualTo(CircuitBreaker.State.OPEN);
         int callsWhenOpened = redis.calls.get();
 
         long start = System.nanoTime();
-        for (int i = 0; i < 50; i++) {
-            assertThat(cache.get("k" + i)).isNull();
-            cache.put("k" + i, "v");
+        for (int attempt = 0; attempt < 50; attempt++) {
+            assertThat(cache.get("k" + attempt)).isNull();
+            cache.put("k" + attempt, "v");
         }
         long millis = (System.nanoTime() - start) / 1_000_000;
 
@@ -110,7 +110,7 @@ class ResilientCacheManagerTest {
         FlakyCache redis = new FlakyCache(0);
         ResilientCacheManager manager = new ResilientCacheManager(managerOf(redis), breaker(Duration.ofMinutes(1)));
         Cache cache = manager.getCache("accounts");
-        for (int i = 0; i < 5; i++) {
+        for (int attempt = 0; attempt < 5; attempt++) {
             cache.get("k");
         }
         assertThat(manager.breaker().getState()).isEqualTo(CircuitBreaker.State.OPEN);
@@ -126,7 +126,7 @@ class ResilientCacheManagerTest {
         FlakyCache redis = new FlakyCache(0);
         ResilientCacheManager manager = new ResilientCacheManager(managerOf(redis), breaker(Duration.ofMillis(200)));
         Cache cache = manager.getCache("accounts");
-        for (int i = 0; i < 5; i++) {
+        for (int attempt = 0; attempt < 5; attempt++) {
             cache.get("k");
         }
         assertThat(manager.breaker().getState()).isEqualTo(CircuitBreaker.State.OPEN);

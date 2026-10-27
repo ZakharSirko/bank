@@ -90,7 +90,7 @@ class OutboxPublisherTest {
 
         assertThat(publisher.publishBatch(0)).isEqualTo(3);
         assertThat(sent).extracting(ProducerRecord::key).containsExactly("k0", "k1", "k2");
-        assertThat(batch).allMatch(m -> m.publishedAt != null);
+        assertThat(batch).allMatch(message -> message.publishedAt != null);
     }
 
     @Test
@@ -160,10 +160,10 @@ class OutboxPublisherTest {
                 cutoff -> !cutoff.isBefore(before) && cutoff.isBefore(before.plusSeconds(5))));
     }
 
-    private static List<Message> messages(int n) {
+    private static List<Message> messages(int count) {
         List<Message> messages = new ArrayList<>();
-        for (int i = 0; i < n; i++) {
-            messages.add(new Message("k" + i));
+        for (int index = 0; index < count; index++) {
+            messages.add(new Message("k" + index));
         }
         return messages;
     }

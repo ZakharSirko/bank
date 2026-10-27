@@ -58,8 +58,8 @@ public class ResilientCacheManager implements CacheManager {
         if (registry != null) {
             new TaggedCircuitBreakerMetricsPublisher(registry).publishMetrics(breaker);
         }
-        breaker.getEventPublisher().onStateTransition(e ->
-                log.warn("Redis cache circuit breaker: {}", e.getStateTransition()));
+        breaker.getEventPublisher().onStateTransition(event ->
+                log.warn("Redis cache circuit breaker: {}", event.getStateTransition()));
     }
 
     /** The breaker with its defaults: 500 ms counts as a slow call, an open breaker probes Redis again after 30 s. */
@@ -89,8 +89,8 @@ public class ResilientCacheManager implements CacheManager {
 
     @Override
     public Cache getCache(String name) {
-        return caches.computeIfAbsent(name, n -> {
-            Cache target = delegate.getCache(n);
+        return caches.computeIfAbsent(name, cacheName -> {
+            Cache target = delegate.getCache(cacheName);
             return target == null ? null : new ResilientCache(target);
         });
     }
@@ -150,8 +150,8 @@ public class ResilientCacheManager implements CacheManager {
                 T value = valueLoader.call();
                 put(key, value);
                 return value;
-            } catch (Exception e) {
-                throw new ValueRetrievalException(key, valueLoader, e);
+            } catch (Exception exception) {
+                throw new ValueRetrievalException(key, valueLoader, exception);
             }
         }
 
@@ -200,15 +200,15 @@ public class ResilientCacheManager implements CacheManager {
                     breaker.onSuccess(System.nanoTime() - start, TimeUnit.NANOSECONDS);
                 }
                 return result;
-            } catch (RuntimeException e) {
+            } catch (RuntimeException exception) {
                 if (permitted) {
-                    breaker.onError(System.nanoTime() - start, TimeUnit.NANOSECONDS, e);
+                    breaker.onError(System.nanoTime() - start, TimeUnit.NANOSECONDS, exception);
                 }
                 if ("get".equals(operation)) {
                     count("error");
                 }
                 log.warn("Cache '{}' {} failed for key {}, falling back to the database: {}",
-                        target.getName(), operation, key, e.toString());
+                        target.getName(), operation, key, exception.toString());
                 return fallback;
             }
         }

@@ -62,10 +62,10 @@ public class OutboxPublisher {
     private final Duration retention;
     private final List<Lane> lanes = new ArrayList<>();
     /** Delayed wake-ups for messages that only become publishable after not_before. */
-    private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "outbox-publisher-timer");
-        t.setDaemon(true);
-        return t;
+    private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "outbox-publisher-timer");
+        thread.setDaemon(true);
+        return thread;
     });
 
     /** A publishing lane: its own thread and its own "a pass is already scheduled" flag. */
@@ -76,10 +76,10 @@ public class OutboxPublisher {
 
         Lane(int id) {
             this.id = id;
-            this.worker = Executors.newSingleThreadExecutor(r -> {
-                Thread t = new Thread(r, "outbox-publisher-" + id);
-                t.setDaemon(true);
-                return t;
+            this.worker = Executors.newSingleThreadExecutor(task -> {
+                Thread thread = new Thread(task, "outbox-publisher-" + id);
+                thread.setDaemon(true);
+                return thread;
             });
         }
     }
@@ -100,8 +100,8 @@ public class OutboxPublisher {
         this.maxBatchesPerRun = maxBatchesPerRun;
         this.ackTimeout = ackTimeout;
         this.retention = retention;
-        for (int i = 0; i < Math.max(1, lanes); i++) {
-            this.lanes.add(new Lane(i));
+        for (int lane = 0; lane < Math.max(1, lanes); lane++) {
+            this.lanes.add(new Lane(lane));
         }
     }
 
@@ -120,7 +120,7 @@ public class OutboxPublisher {
         if (lane.scheduled.compareAndSet(false, true)) {
             try {
                 lane.worker.execute(() -> drain(lane.id));
-            } catch (RejectedExecutionException e) {
+            } catch (RejectedExecutionException exception) {
                 lane.scheduled.set(false); // shutting down
             }
         }
@@ -133,7 +133,7 @@ public class OutboxPublisher {
         } else {
             try {
                 timer.schedule(this::wakeUp, event.delay().toMillis(), TimeUnit.MILLISECONDS);
-            } catch (RejectedExecutionException e) {
+            } catch (RejectedExecutionException exception) {
                 // shutting down
             }
         }
@@ -149,14 +149,14 @@ public class OutboxPublisher {
         Lane lane = lanes.get(laneId);
         lane.scheduled.set(false); // messages committed during this pass trigger the next one
         try {
-            for (int i = 0; i < maxBatchesPerRun; i++) {
+            for (int batchNumber = 0; batchNumber < maxBatchesPerRun; batchNumber++) {
                 if (publishBatch(laneId) < batchSize) {
                     return;
                 }
             }
             wake(lane);
-        } catch (RuntimeException e) {
-            log.warn("Outbox publishing (lane {}) failed, will retry: {}", laneId, e.toString());
+        } catch (RuntimeException exception) {
+            log.warn("Outbox publishing (lane {}) failed, will retry: {}", laneId, exception.toString());
         }
     }
 
@@ -182,8 +182,8 @@ public class OutboxPublisher {
         record.headers().add("eventType", message.getEventType().getBytes(StandardCharsets.UTF_8));
         try {
             return tracing.inTrace(message.getTraceparent(), message.getEventType(), () -> kafka.send(record));
-        } catch (RuntimeException e) { // the producer refused the record (e.g. no metadata within max.block.ms)
-            return CompletableFuture.failedFuture(e);
+        } catch (RuntimeException exception) { // the producer refused the record (e.g. no metadata within max.block.ms)
+            return CompletableFuture.failedFuture(exception);
         }
     }
 
@@ -192,16 +192,16 @@ public class OutboxPublisher {
                                        List<CompletableFuture<SendResult<String, String>>> acks) {
         long deadline = System.nanoTime() + ackTimeout.toNanos();
         Instant now = Instant.now();
-        for (int i = 0; i < batch.size(); i++) {
+        for (int index = 0; index < batch.size(); index++) {
             try {
-                acks.get(i).get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-                batch.get(i).markPublished(now);
-            } catch (InterruptedException e) {
+                acks.get(index).get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                batch.get(index).markPublished(now);
+            } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
-                return i;
-            } catch (ExecutionException | TimeoutException e) {
-                log.warn("Outbox event {} not published, will retry: {}", batch.get(i).getEventId(), e.toString());
-                return i;
+                return index;
+            } catch (ExecutionException | TimeoutException exception) {
+                log.warn("Outbox event {} not published, will retry: {}", batch.get(index).getEventId(), exception.toString());
+                return index;
             }
         }
         return batch.size();

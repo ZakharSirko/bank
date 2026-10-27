@@ -36,33 +36,33 @@ public class OutboxTracing {
 
     /** @return traceparent of the current span, or null when there is none */
     public String currentTraceparent() {
-        Tracer t = tracer.getIfAvailable();
-        Propagator p = propagator.getIfAvailable();
-        TraceContext context = t == null ? null : t.currentTraceContext().context();
-        if (p == null || context == null) {
+        Tracer currentTracer = tracer.getIfAvailable();
+        Propagator currentPropagator = propagator.getIfAvailable();
+        TraceContext context = currentTracer == null ? null : currentTracer.currentTraceContext().context();
+        if (currentPropagator == null || context == null) {
             return null;
         }
         Map<String, String> carrier = new HashMap<>();
-        p.inject(context, carrier, Map::put);
+        currentPropagator.inject(context, carrier, Map::put);
         return carrier.get(TRACEPARENT);
     }
 
     /** Runs the publish in a span that continues the stored trace; without a traceparent it just runs it. */
     public <T> T inTrace(String traceparent, String eventType, Supplier<T> publish) {
-        Tracer t = tracer.getIfAvailable();
-        Propagator p = propagator.getIfAvailable();
-        if (traceparent == null || t == null || p == null) {
+        Tracer currentTracer = tracer.getIfAvailable();
+        Propagator currentPropagator = propagator.getIfAvailable();
+        if (traceparent == null || currentTracer == null || currentPropagator == null) {
             return publish.get();
         }
-        Span span = p.extract(Map.of(TRACEPARENT, traceparent), Map::get)
+        Span span = currentPropagator.extract(Map.of(TRACEPARENT, traceparent), Map::get)
                 .name("outbox publish " + eventType)
                 .kind(Span.Kind.PRODUCER)
                 .start();
-        try (Tracer.SpanInScope ignored = t.withSpan(span)) {
+        try (Tracer.SpanInScope ignored = currentTracer.withSpan(span)) {
             return publish.get();
-        } catch (RuntimeException e) {
-            span.error(e);
-            throw e;
+        } catch (RuntimeException exception) {
+            span.error(exception);
+            throw exception;
         } finally {
             span.end();
         }

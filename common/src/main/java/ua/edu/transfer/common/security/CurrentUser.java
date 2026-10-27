@@ -18,7 +18,7 @@ public final class CurrentUser {
     public static UUID id(Authentication auth) {
         try {
             return UUID.fromString(auth.getName());
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException exception) {
             throw new AccessDeniedException("Token subject is not a user id");
         }
     }
@@ -26,7 +26,7 @@ public final class CurrentUser {
     /** A bank client works only with its own resources; a token without any known role grants nothing. */
     public static boolean isClient(Authentication auth) {
         return auth != null && auth.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_CLIENT".equals(a.getAuthority()));
+                .anyMatch(authority -> "ROLE_CLIENT".equals(authority.getAuthority()));
     }
 
     /** OPERATOR or ADMIN: may see and serve the resources of all clients. */

@@ -63,8 +63,8 @@ class ApiExceptionHandlerTest {
         return MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new ApiExceptionHandler()).build();
     }
 
-    private ResultActions problem(ResultActions r, int status, String title) throws Exception {
-        return r.andExpect(status().is(status))
+    private ResultActions problem(ResultActions result, int status, String title) throws Exception {
+        return result.andExpect(status().is(status))
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.status").value(status))
                 .andExpect(jsonPath("$.title").value(title));

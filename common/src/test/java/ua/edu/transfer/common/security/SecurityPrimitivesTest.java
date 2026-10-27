@@ -17,10 +17,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class SecurityPrimitivesTest {
 
     private static Jwt jwt(Map<String, Object> claims) {
-        Jwt.Builder b = Jwt.withTokenValue("t").header("alg", "none").issuedAt(Instant.now())
+        Jwt.Builder builder = Jwt.withTokenValue("t").header("alg", "none").issuedAt(Instant.now())
                 .expiresAt(Instant.now().plusSeconds(60)).subject("s");
-        claims.forEach(b::claim);
-        return b.build();
+        claims.forEach(builder::claim);
+        return builder.build();
     }
 
     @Test

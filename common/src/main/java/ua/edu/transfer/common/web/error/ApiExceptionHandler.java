@@ -70,9 +70,9 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(ConstraintViolationException.class)
     public ProblemDetail handleConstraintViolation(ConstraintViolationException ex) {
         Map<String, String> errors = new LinkedHashMap<>();
-        ex.getConstraintViolations().forEach(v -> {
-            String path = v.getPropertyPath().toString();
-            errors.putIfAbsent(path.substring(path.lastIndexOf('.') + 1), v.getMessage());
+        ex.getConstraintViolations().forEach(violation -> {
+            String path = violation.getPropertyPath().toString();
+            errors.putIfAbsent(path.substring(path.lastIndexOf('.') + 1), violation.getMessage());
         });
         ProblemDetail pd = problem(HttpStatus.BAD_REQUEST, "Validation failed", "One or more parameters are invalid");
         pd.setProperty("errors", errors);

@@ -24,10 +24,10 @@ public class OutboxMetrics implements MeterBinder {
     @Override
     public void bindTo(MeterRegistry registry) {
         Gauge.builder("bank.outbox.pending", this,
-                        m -> m.query("SELECT count(*) FROM outbox_events WHERE published_at IS NULL"))
+                        metrics -> metrics.query("SELECT count(*) FROM outbox_events WHERE published_at IS NULL"))
                 .description("Unpublished outbox events")
                 .register(registry);
-        Gauge.builder("bank.outbox.oldest.age", this, m -> m.query(
+        Gauge.builder("bank.outbox.oldest.age", this, metrics -> metrics.query(
                         "SELECT coalesce(extract(epoch FROM now() - min(created_at)), 0) FROM outbox_events WHERE published_at IS NULL"))
                 .description("Age of the oldest unpublished outbox event")
                 .baseUnit("seconds")
@@ -38,7 +38,7 @@ public class OutboxMetrics implements MeterBinder {
         try {
             Number value = jdbc.queryForObject(sql, Number.class);
             return value == null ? 0 : value.doubleValue();
-        } catch (DataAccessException e) {
+        } catch (DataAccessException exception) {
             return Double.NaN; // DB unavailable: "no data" rather than a misleading zero
         }
     }

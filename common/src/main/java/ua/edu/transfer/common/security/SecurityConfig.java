@@ -27,7 +27,7 @@ public class SecurityConfig {
                                     @Value("${management.server.port:-1}") int managementPort) throws Exception {
         ProblemDetailSecurityHandlers handlers = new ProblemDetailSecurityHandlers(mapper);
         http.csrf(AbstractHttpConfigurer::disable)
-                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(PUBLIC).permitAll()
                         // the management port is only reachable inside the docker network and has no gateway route
@@ -39,7 +39,7 @@ public class SecurityConfig {
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter()))
                         .authenticationEntryPoint(handlers)
                         .accessDeniedHandler(handlers))
-                .exceptionHandling(e -> e.authenticationEntryPoint(handlers).accessDeniedHandler(handlers));
+                .exceptionHandling(handling -> handling.authenticationEntryPoint(handlers).accessDeniedHandler(handlers));
         return http.build();
     }
 
