@@ -33,18 +33,19 @@ import java.util.Map;
 import static ua.edu.transfer.history.cache.StatisticsCacheKeys.*;
 
 /**
- * Кеш агрегацій статистики в Redis (cache-aside). Кешуються лише агрегації ($group/$facet по періоду):
- * це найдорожчі запити сервісу, а їхній результат змінюється тільки з новою подією рахунку.
- * Виписки (сторінки з фільтрами) і пошук за id не кешуються: це дешеві індексні запити з безліччю
- * комбінацій параметрів, тож частка влучань була б мала.
+ * Redis cache of statistics aggregations (cache-aside). Only aggregations ($group/$facet over a period) are cached: they
+ * are the most expensive queries of the service and their result changes only with a new account event. Statements
+ * (filtered pages) and lookups by id are not cached: cheap indexed queries with countless parameter combinations, so the
+ * hit rate would be low.
  * <ul>
- *   <li>Інвалідація - версіями рахунку (див. StatisticsCacheKeys), TTL обмежує життя осиротілих записів.</li>
- *   <li>Окремий типізований серіалізатор на кожен кеш: без службових полів класу в JSON.</li>
- *   <li>Збій Redis = промах (ResilientCacheManager): статистика рахується з MongoDB.</li>
- *   <li>Один circuit breaker на весь Redis цього сервісу: і кеш, і читання версії рахунку (StatisticsCacheKeys).
- *       Інакше при «завислому» Redis кеш уже пропускався б, а читання версії й далі чекало б таймаут на кожен запит.</li>
+ *   <li>Invalidation by account versions (see StatisticsCacheKeys); the TTL bounds the life of orphaned entries.</li>
+ *   <li>A typed serializer per cache: no class metadata in the JSON.</li>
+ *   <li>A Redis failure is a miss (ResilientCacheManager): statistics are computed from MongoDB.</li>
+ *   <li>One circuit breaker for all of this service's Redis use: the cache and the account-version reads
+ *       (StatisticsCacheKeys). Otherwise, with a hanging Redis, the cache would already be bypassed while version reads
+ *       still waited for the timeout on every request.</li>
  * </ul>
- * Вимикається app.cache.enabled=false (тоді @Cacheable не діє).
+ * Disabled by app.cache.enabled=false (then @Cacheable has no effect).
  */
 @Configuration
 @EnableCaching
@@ -89,7 +90,7 @@ public class StatisticsCacheConfig {
                 RedisSerializationContext.SerializationPair.fromSerializer(
                         new Jackson2JsonRedisSerializer<>(mapper, type)))));
         RedisCacheManager redisCacheManager = builder.build();
-        redisCacheManager.afterPropertiesSet(); // не бін (його обгортає ResilientCacheManager): кеші створюємо самі
+        redisCacheManager.afterPropertiesSet(); // not a bean (ResilientCacheManager wraps it): create the caches ourselves
         return new ResilientCacheManager(redisCacheManager, redisCacheBreaker, registry.getIfAvailable());
     }
 }

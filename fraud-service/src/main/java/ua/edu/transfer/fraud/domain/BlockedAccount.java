@@ -5,7 +5,7 @@ import jakarta.persistence.*;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Рахунок у чорному списку: переказ з нього або на нього відхиляється. */
+/** A blocklisted account: transfers from or to it are refused. */
 @Entity
 @Table(name = "blocked_accounts")
 public class BlockedAccount {

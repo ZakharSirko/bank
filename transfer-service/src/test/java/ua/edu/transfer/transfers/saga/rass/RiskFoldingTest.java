@@ -7,7 +7,7 @@ import java.util.Random;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 
-/** Пакетне згортання спостережень RiskEstimator дає те саме, що й послідовні оновлення по одному. */
+/** Folding RiskEstimator observations in batches gives the same result as updating them one by one. */
 class RiskFoldingTest {
 
     private static final double A0 = 1;
@@ -24,14 +24,14 @@ class RiskFoldingTest {
             for (int i = 0; i < n; i++) {
                 xs[i] = random.nextDouble() < 0.1;
             }
-            // послідовно: α ← α0 + γ·(α − α0) + x, β ← β0 + γ·(β − β0) + (1 − x)
+            // one by one: alpha <- alpha0 + gamma*(alpha - alpha0) + x, beta <- beta0 + gamma*(beta - beta0) + (1 - x)
             double a = start[0];
             double b = start[1];
             for (boolean x : xs) {
                 a = A0 + G * (a - A0) + (x ? 1 : 0);
                 b = B0 + G * (b - B0) + (x ? 0 : 1);
             }
-            // пачками випадкових розмірів, кожна згорнута окремо, потім пачки згортаються між собою
+            // in batches of random sizes, each folded separately, then the batches folded together
             RiskEstimator.Folded total = RiskEstimator.Folded.EMPTY;
             int i = 0;
             while (i < n) {

@@ -11,9 +11,8 @@ import ua.edu.transfer.account.service.AccountService;
 import java.util.UUID;
 
 /**
- * Правила доступу до рахунків (використовуються в @PreAuthorize). Власник береться з самого рахунку,
- * навіть якщо той прочитано з Redis: кеш за id не обходить перевірку, а ownerId незмінний,
- * тож застарілий запис кешу не може надати чужий доступ.
+ * Account access rules (used from @PreAuthorize). The owner comes from the account itself, even when it was read from
+ * Redis: the cache by id does not bypass the check, and ownerId never changes, so a stale entry cannot grant access.
  */
 @Component("accountAccess")
 public class AccountAccess {
@@ -25,8 +24,8 @@ public class AccountAccess {
     }
 
     /**
-     * Працівник - будь-який рахунок; клієнт - лише свій. Для неіснуючого id повертає true,
-     * щоб контролер відповів 404 (id - випадковий UUID, перебором існування не з'ясувати).
+     * Staff: any account; a client: only its own. For an unknown id returns true so the controller answers 404 (ids are
+     * random UUIDs, existence cannot be probed).
      */
     public boolean canAccess(UUID accountId, Authentication auth) {
         if (CurrentUser.isStaff(auth)) {
@@ -42,13 +41,13 @@ public class AccountAccess {
         }
     }
 
-    /** Клієнт відкриває рахунок лише на себе. */
+    /** A client opens accounts only for itself. */
     public boolean canOpenFor(UUID ownerId, Authentication auth) {
         return CurrentUser.isStaff(auth)
                 || (CurrentUser.isClient(auth) && ownerId != null && ownerId.equals(CurrentUser.id(auth)));
     }
 
-    /** Список рахунків: працівник - з фільтром як є; клієнт - лише власні (чужий ownerId -> 403). */
+    /** Account list: staff get the filter as given; a client only its own accounts (someone else's ownerId -> 403). */
     public AccountFilter restrict(AccountFilter filter, Authentication auth) {
         if (CurrentUser.isStaff(auth)) {
             return filter;

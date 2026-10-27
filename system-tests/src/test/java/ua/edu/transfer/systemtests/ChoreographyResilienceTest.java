@@ -1,6 +1,6 @@
 package ua.edu.transfer.systemtests;
 
-/** Сценарії відмовостійкості для v2 - хореографія. */
+/** Resilience scenarios for v2, choreography. */
 class ChoreographyResilienceTest extends SagaResilienceTest {
 
     @Override

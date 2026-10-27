@@ -12,9 +12,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Замість Keycloak: токен "user.sub.ROLE1~ROLE2" розбирається на JWT з такими sub і realm_access.roles
- * (лише символи, дозволені в Bearer-токені за RFC 6750). Сам рядок токена справжній, тож можна перевірити,
- * що gateway передає заголовок Authorization сервісу без змін.
+ * Instead of Keycloak: the token "user.sub.ROLE1~ROLE2" decodes to a JWT with that sub and realm_access.roles (only
+ * characters allowed in a Bearer token by RFC 6750). The token string itself is real, so the test can check that the
+ * gateway passes the Authorization header to the service unchanged.
  */
 @TestConfiguration
 public class TestTokens {

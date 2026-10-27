@@ -10,7 +10,7 @@ import static ua.edu.transfer.transfers.domain.TransferStatus.*;
 import static ua.edu.transfer.transfers.saga.RassTransitions.*;
 import static ua.edu.transfer.transfers.saga.SagaMessageType.*;
 
-/** Машина станів v3 (RASS) обох режимів: чисті unit-тести без Spring і БД. */
+/** The v3 (RASS) state machine in both modes: plain unit tests, no Spring, no database. */
 class RassTransitionsTest {
 
     private static Step step(TransferStatus status, String fraud, String funds, SagaMessageType m, String reason) {
@@ -27,7 +27,7 @@ class RassTransitionsTest {
     @Test
     void speculative_bothStepsSucceed_inAnyOrder_thenOneAtomicSettlement() {
         Step reservedFirst = step(SCREENING, null, null, FUNDS_RESERVED, null);
-        assertEquals(SCREENING, reservedFirst.status());                    // чекаємо антифрод
+        assertEquals(SCREENING, reservedFirst.status());                    // waiting for the fraud check
         assertTrue(reservedFirst.commands().isEmpty());
         Step settle = step(reservedFirst, FRAUD_APPROVED, null);
         assertEquals(SETTLING, settle.status());
@@ -47,10 +47,10 @@ class RassTransitionsTest {
 
         assertEquals(COMPENSATING, compensating.status());
         assertEquals(List.of(SagaCommand.RELEASE_FUNDS), compensating.commands());
-        assertTrue(compensating.wasted(), "резерв, зроблений спекулятивно, виявився марним");
+        assertTrue(compensating.wasted(), "the speculative reservation turned out wasted");
         Step released = step(compensating, FUNDS_RELEASED, null);
-        assertEquals(REJECTED, released.status(), "відмова антифроду - REJECTED, а не FAILED");
-        assertTrue(released.keepReason(), "лишається причина антифроду");
+        assertEquals(REJECTED, released.status(), "a fraud refusal is REJECTED, not FAILED");
+        assertTrue(released.keepReason(), "the fraud reason is kept");
     }
 
     @Test
@@ -69,7 +69,7 @@ class RassTransitionsTest {
         Step rejected = step(SCREENING, null, null, RESERVE_FAILED, "INSUFFICIENT_FUNDS");
         assertEquals(REJECTED, rejected.status());
         assertEquals("INSUFFICIENT_FUNDS", rejected.reason());
-        assertTrue(rejected.commands().isEmpty(), "резерву немає - компенсувати нічого");
+        assertTrue(rejected.commands().isEmpty(), "no reservation, nothing to compensate");
         assertTrue(RassTransitions.next(new State(REJECTED, null, FAILED_OUTCOME), FRAUD_APPROVED, null).isEmpty());
     }
 
@@ -77,7 +77,7 @@ class RassTransitionsTest {
     void speculative_review_holdsReservation_operatorApprovesOrRejects() {
         Step review = step(step(SCREENING, null, null, FUNDS_RESERVED, null), FRAUD_REVIEW, "FRAUD_REVIEW:LARGE_AMOUNT;score=60");
         assertEquals(MANUAL_REVIEW, review.status());
-        assertEquals(RESERVED, review.funds(), "кошти утримано, поки оператор вирішує");
+        assertEquals(RESERVED, review.funds(), "funds are held while the operator decides");
 
         Step approved = step(review, REVIEW_APPROVED, null);
         assertEquals(SETTLING, approved.status());
@@ -110,7 +110,7 @@ class RassTransitionsTest {
 
         Step review = step(FRAUD_CHECK, null, null, FRAUD_REVIEW, "FRAUD_REVIEW:LARGE_AMOUNT;score=60");
         assertEquals(MANUAL_REVIEW, review.status());
-        assertEquals(RESERVING, step(review, REVIEW_APPROVED, null).status(), "резерв лише після рішення оператора");
+        assertEquals(RESERVING, step(review, REVIEW_APPROVED, null).status(), "the reservation only after the operator's decision");
         assertEquals(REJECTED, step(review, REVIEW_REJECTED, "no").status());
     }
 

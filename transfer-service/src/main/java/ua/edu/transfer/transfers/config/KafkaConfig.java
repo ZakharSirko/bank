@@ -15,8 +15,10 @@ import org.springframework.kafka.support.ExponentialBackOffWithMaxRetries;
 @Configuration
 public class KafkaConfig {
 
-    /** Партицій на топік (app.kafka.partitions): межа паралельності споживачів однієї групи. Ключ запису (transferId /
-     *  accountId) визначає партицію, тож порядок подій одного переказу зберігається за будь-якої кількості. */
+    /**
+     * Partitions per topic (app.kafka.partitions): the parallelism limit of one consumer group. The record key
+     * (transferId / accountId) picks the partition, so the events of one transfer stay ordered with any count.
+     */
     private final int partitions;
 
     public KafkaConfig(@Value("${app.kafka.partitions:12}") int partitions) {
@@ -58,7 +60,7 @@ public class KafkaConfig {
         return topic(t.choreography() + ".DLT");
     }
 
-    /** DLT мусить мати не менше партицій, ніж джерело: за замовчуванням запис іде в ту саму партицію. */
+    /** A DLT needs at least as many partitions as its source: by default a record goes to the same partition. */
     @Bean
     NewTopic fraudEventsDlt(TopicProperties t) {
         return topic(t.fraudEvents() + ".DLT");
@@ -70,9 +72,8 @@ public class KafkaConfig {
     }
 
     /**
-     * Тимчасові збої (БД недоступна, блокування): 4 повтори з експоненційною паузою, потім у DLT.
-     * Отруйні повідомлення (биті JSON, не пройшла валідація): без повторів одразу в DLT,
-     * щоб не блокувати партицію.
+     * Transient failures (database down, lock timeouts): 4 retries with exponential backoff, then the DLT.
+     * Poison messages (broken JSON, failed validation): straight to the DLT without retries, so they do not block the partition.
      */
     @Bean
     DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<Object, Object> template) {

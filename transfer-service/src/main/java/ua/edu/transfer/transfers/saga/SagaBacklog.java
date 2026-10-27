@@ -17,21 +17,20 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
 /**
- * Скільки саг зараз чекають на учасників (усіх інстансів - рахується в БД, раз на refresh-interval). Два запобіжники від
- * перевантаження:
+ * How many sagas are waiting for participants right now (all instances; counted in the database every refresh-interval).
+ * Two overload safeguards:
  * <ul>
- *   <li><b>допуск</b>: коли саг у дорозі не менше за max-in-flight, нові перекази отримують 429 - черга і затримка
- *       обмежені, а не ростуть без кінця;</li>
- *   <li><b>таймаут кроку з урахуванням черги</b>: при великій кількості саг у дорозі відповідь найімовірніше стоїть у
- *       черзі, а не загубилась, тож таймаут кроку подовжується (до ×3 при max-in-flight). Інакше повтори команд лише
- *       додавали б навантаження перевантаженій системі.</li>
+ *   <li><b>admission</b>: with at least max-in-flight sagas in flight new transfers get 429, so the queue and the latency
+ *       stay bounded instead of growing without limit;</li>
+ *   <li><b>queue-aware step timeout</b>: with many sagas in flight a reply is most likely queued, not lost, so the step
+ *       timeout stretches (up to x3 at max-in-flight). Otherwise command retries would only add load to an overloaded system.</li>
  * </ul>
  */
 @Component
 public class SagaBacklog {
 
     private static final Logger log = LoggerFactory.getLogger(SagaBacklog.class);
-    /** Подовження таймауту кроку при повному завантаженні: stepTimeout × (1 + STRETCH). */
+    /** Step-timeout stretch at full load: stepTimeout x (1 + STRETCH). */
     static final double STRETCH = 2.0;
 
     private final JdbcTemplate jdbc;
@@ -46,7 +45,7 @@ public class SagaBacklog {
                 .filter(TransferStatus::isWaitingForParticipant).map(s -> "'" + s.name() + "'")
                 .collect(Collectors.joining(",")) + ")";
         Gauge.builder("bank.saga.in.flight", inFlight, AtomicLong::get)
-                .description("Саги, що чекають на учасників").register(registry);
+                .description("Sagas waiting for participants").register(registry);
     }
 
     @Scheduled(fixedDelayString = "${transfer.saga.backlog-refresh-ms:500}")
@@ -55,7 +54,7 @@ public class SagaBacklog {
             Long n = jdbc.queryForObject(query, Long.class);
             inFlight.set(n == null ? 0 : n);
         } catch (DataAccessException e) {
-            log.debug("Saga backlog not refreshed: {}", e.toString()); // лишаємо останнє відоме значення
+            log.debug("Saga backlog not refreshed: {}", e.toString()); // keep the last known value
         }
     }
 
@@ -63,12 +62,12 @@ public class SagaBacklog {
         return inFlight.get();
     }
 
-    /** Чи приймати новий переказ. max-in-flight = 0 вимикає обмеження. */
+    /** Whether to accept a new transfer. max-in-flight = 0 disables the limit. */
     public boolean saturated() {
         return props.maxInFlight() > 0 && inFlight.get() >= props.maxInFlight();
     }
 
-    /** Таймаут кроку: базовий, подовжений пропорційно заповненню (саги в дорозі / max-in-flight). */
+    /** Step timeout: the base one, stretched in proportion to the load (sagas in flight / max-in-flight). */
     public Duration stepTimeout() {
         return stretch(props.stepTimeout(), inFlight.get(), props.maxInFlight());
     }

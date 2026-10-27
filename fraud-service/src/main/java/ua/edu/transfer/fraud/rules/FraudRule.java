@@ -2,7 +2,7 @@ package ua.edu.transfer.fraud.rules;
 
 import java.util.List;
 
-/** Одне правило антифроду. Повертає спрацювання (зазвичай 0 або 1, правило частоти - до двох). */
+/** One fraud rule. Returns its hits (usually 0 or 1; the velocity rule up to two). */
 public interface FraudRule {
 
     List<RuleHit> evaluate(CheckContext context);

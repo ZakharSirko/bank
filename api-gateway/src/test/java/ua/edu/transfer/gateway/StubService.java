@@ -13,7 +13,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.function.Function;
 
-/** Заглушка сервісу за gateway (вбудований HTTP-сервер JDK): записує запити, відповідає за сценарієм. */
+/** A service stub behind the gateway (the JDK's built-in HTTP server): records requests, answers per scenario. */
 public final class StubService {
 
     public record Recorded(String method, String path, Headers headers) {
@@ -54,14 +54,14 @@ public final class StubService {
             byte[] body = reply.body().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             String requestId = exchange.getRequestHeaders().getFirst("X-Request-Id");
-            if (requestId != null) { // як справжні сервіси: повертають id запиту у відповіді
+            if (requestId != null) { // like the real services: echo the request id in the response
                 exchange.getResponseHeaders().set("X-Request-Id", requestId);
             }
             exchange.sendResponseHeaders(reply.status(), body.length == 0 ? -1 : body.length);
             try (OutputStream out = exchange.getResponseBody()) {
                 out.write(body);
             } catch (IOException ignored) {
-                // клієнт (gateway) уже пішов за таймаутом
+                // the client (gateway) has already given up on a timeout
             }
         });
         server.start();

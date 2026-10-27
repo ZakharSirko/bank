@@ -14,11 +14,11 @@ import ua.edu.transfer.gateway.config.GatewayProperties;
 import java.util.Map;
 
 /**
- * Gateway як OAuth2 Client (BFF) конфіденційного клієнта bank-gateway у Keycloak.
+ * The gateway as an OAuth2 client (BFF) of the confidential Keycloak client bank-gateway.
  * <p>
- * Реєстрація задана явно, а не через issuer-uri: інакше Spring звертався б до Keycloak уже під час старту
- * (discovery), а в docker-мережі браузер і gateway бачать Keycloak за різними адресами:
- * authorization endpoint - публічна адреса (редирект браузера), token/jwks/userinfo - внутрішня.
+ * The registration is explicit rather than via issuer-uri: otherwise Spring would call Keycloak during startup
+ * (discovery), and inside the docker network the browser and the gateway see Keycloak at different addresses: the
+ * authorization endpoint is public (browser redirect), token/jwks/userinfo are internal.
  */
 @Configuration
 public class KeycloakClientConfig {
@@ -42,7 +42,7 @@ public class KeycloakClientConfig {
                 .tokenUri(internalOidc + "/token")
                 .jwkSetUri(internalOidc + "/certs")
                 .userInfoUri(internalOidc + "/userinfo")
-                // ім'я принципала = sub, як і для Bearer-токенів (спільний ключ rate limit, однакові логи)
+                // principal name = sub, as for Bearer tokens (shared rate-limit key, consistent logs)
                 .userNameAttributeName("sub")
                 .issuerUri(kc.publicRealmUrl())
                 .providerConfigurationMetadata(Map.of("end_session_endpoint", publicOidc + "/logout"))
@@ -52,8 +52,8 @@ public class KeycloakClientConfig {
     }
 
     /**
-     * Токени користувача зберігаються в його WebSession (тобто в Redis через Spring Session), а не в пам'яті
-     * інстансу: будь-який інстанс gateway може передати токен сервісам, а рестарт не розлогінює.
+     * A user's tokens are kept in their WebSession (i.e. in Redis via Spring Session), not in instance memory: any gateway
+     * instance can relay the token, and a restart does not log users out.
      */
     @Bean
     ServerOAuth2AuthorizedClientRepository authorizedClientRepository() {

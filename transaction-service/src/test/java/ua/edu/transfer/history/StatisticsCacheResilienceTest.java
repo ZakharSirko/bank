@@ -18,7 +18,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static ua.edu.transfer.history.TestJwt.*;
 
-/** Redis недоступний: запис подій і статистика працюють з MongoDB, кеш лише пропускається. */
+/** Redis unavailable: event ingestion and statistics work from MongoDB, the cache is just skipped. */
 @SpringBootTest(properties = {
         "spring.data.redis.host=localhost", "spring.data.redis.port=1",
         "spring.data.redis.connect-timeout=300ms", "spring.data.redis.timeout=300ms",

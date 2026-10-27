@@ -20,21 +20,21 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Згортає відкладені зарахування (app.credits.mode=DEFERRED) у баланси рахунків: раз на fold-interval-ms один замок на
- * рахунок замість замка на кожен переказ.
+ * Folds deferred credits (app.credits.mode=DEFERRED) into account balances: one lock per account every fold-interval-ms
+ * instead of one per transfer.
  * <p>
- * Прохід - одна транзакція: до fold-batch рахунків з незгорнутими проводками блокуються одним запитом у порядку id
- * ({@code FOR UPDATE SKIP LOCKED}: рахунок, який зараз тримає пачка команд, згорнеться наступним проходом - згортання
- * нікого не чекає й нікого не затримує надовго). Для кожного рахунку його незгорнуті проводки (видимі - лише закомічені)
- * застосовуються в порядку id: balance += сума, кожній проводці - balance_after і applied_at. Рахунок заблоковано, а
- * проводки позначаються умовою {@code applied_at IS NULL} у тій самій транзакції, тож кожна проводка застосовується рівно
- * раз, навіть з кількома інстансами. Падіння до коміту - нічого не застосовано, наступний прохід повторить.
+ * A pass is one transaction: up to fold-batch accounts with unapplied bookings are locked in one query in id order
+ * ({@code FOR UPDATE SKIP LOCKED}: an account held by a command batch is folded on the next pass, so folding never
+ * waits and never holds anyone up for long). Each account's unapplied bookings (only committed ones are visible) are
+ * applied in id order: balance += amount, and each booking gets balance_after and applied_at. The account is locked and
+ * bookings are matched with {@code applied_at IS NULL} in the same transaction, so each booking is applied exactly once,
+ * even with several instances. A crash before the commit applies nothing; the next pass repeats it.
  */
 @Component
 public class CreditFolder {
 
     private static final Logger log = LoggerFactory.getLogger(CreditFolder.class);
-    /** Межа проходів одного виклику: рахунки, які весь час зайняті, не мають крутити цикл. */
+    /** Pass limit per call: accounts that are always busy must not keep the loop spinning. */
     private static final int MAX_PASSES = 1000;
 
     private final JdbcTemplate jdbc;
@@ -68,7 +68,7 @@ public class CreditFolder {
         }
     }
 
-    /** Згортає все, що зараз можна взяти (і для тестів: «згорнути все»). @return скільки проводок застосовано */
+    /** Folds everything that can be taken now (also "fold everything" for tests). @return number of applied bookings */
     public int foldAll() {
         int total = 0;
         for (int pass = 0; pass < MAX_PASSES; pass++) {

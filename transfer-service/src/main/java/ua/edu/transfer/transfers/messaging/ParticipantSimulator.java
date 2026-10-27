@@ -12,22 +12,21 @@ import java.math.BigDecimal;
 import java.util.UUID;
 
 /**
- * ТІЛЬКИ ДЛЯ РОЗРОБКИ ТА ТЕСТІВ (профіль "simulator"). Спільна частина заглушок учасників саги:
- * {@link FraudServiceSimulator} (Fraud Service, якого ще немає) та {@link AccountServiceSimulator}
- * (обробка команд Account Service). Кожну заглушку можна вимкнути окремо:
+ * DEVELOPMENT AND TESTS ONLY (profile "simulator"). Shared part of the saga participant stand-ins:
+ * {@link FraudServiceSimulator} and {@link AccountServiceSimulator}. Each can be switched off on its own:
  * <pre>
- *   simulator.fraud.enabled=false     -> рішення антифроду чекаємо від реального Fraud Service
- *   simulator.account.enabled=false   -> команди account.commands обробляє реальний account-service
+ *   simulator.fraud.enabled=false     -> the fraud decision comes from the real fraud-service
+ *   simulator.account.enabled=false   -> account.commands are handled by the real account-service
  * </pre>
- * Поведінку заглушок керує копійчана частина суми:
+ * The cents of the amount pick the behaviour:
  * <pre>
- *   .13 -> CreditFailed             (шлях компенсації)                [account]
- *   .14 -> ReserveFailed            (брак коштів)                      [account]
- *   .15 -> FraudReview              (ручна перевірка)                  [fraud]
- *   .16 -> FraudRejected                                                [fraud]
- *   .17 -> кожна відповідь двічі    (дублікати доставки)               [обидві]
- *   .18 -> мовчить на CreditBeneficiary (таймаути, повтори, ескалація) [account]
- *   інше -> успішний сценарій
+ *   .13 -> CreditFailed             (compensation path)                [account]
+ *   .14 -> ReserveFailed            (insufficient funds)               [account]
+ *   .15 -> FraudReview              (manual review)                    [fraud]
+ *   .16 -> FraudRejected                                               [fraud]
+ *   .17 -> every reply twice        (duplicate delivery)               [both]
+ *   .18 -> silent on CreditBeneficiary (timeouts, retries, escalation) [account]
+ *   other -> the happy path
  * </pre>
  */
 @Component
@@ -60,7 +59,7 @@ public class ParticipantSimulator {
         String payload = mapper.writeValueAsString(node);
         kafka.send(topic, transferId, payload);
         if (duplicate) {
-            kafka.send(topic, transferId, payload); // той самий eventId: справжня повторна доставка
+            kafka.send(topic, transferId, payload); // the same eventId: a genuine redelivery
         }
     }
 

@@ -28,8 +28,8 @@ import static org.springframework.security.test.web.reactive.server.SecurityMock
 import static ua.edu.transfer.gateway.TestTokens.bearer;
 
 /**
- * Маршрутизація, автентифікація (Bearer і сесія BFF з TokenRelay), CSRF, CORS, X-Request-Id, rate limiting.
- * Сервіси - заглушки на випадкових портах, Redis - Testcontainers (ліміти й сесії).
+ * Routing, authentication (Bearer and BFF session with TokenRelay), CSRF, CORS, X-Request-Id, rate limiting. Services
+ * are stubs on random ports, Redis runs in Testcontainers (limits and sessions).
  */
 @SpringBootTest(properties = {
         "gateway.rate-limits.transfer-create.replenish-rate=1",
@@ -54,8 +54,8 @@ class GatewayRoutingSecurityTest {
         registry.add("gateway.services.fraud", () -> FRAUD.uri().toString());
         registry.add("spring.data.redis.host", redis::getHost);
         registry.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
-        // Тест перевіряє логіку лімітів, а не таймаут: перший виклик Lua-скрипта на холодній JVM через проброс
-        // портів Docker Desktop буває довшим за робочі 200 мс, і limiter тоді пропускає запит (fail-open)
+        // The test checks the limit logic, not the timeout: the first Lua script call on a cold JVM through Docker Desktop's
+        // port forwarding can take longer than the normal 200 ms, and the limiter then lets the request through (fail-open)
         registry.add("spring.data.redis.timeout", () -> "2s");
     }
 
@@ -82,7 +82,7 @@ class GatewayRoutingSecurityTest {
         assertThat(target.last().path()).isEqualTo(path);
     }
 
-    // ---------- маршрутизація ----------
+    // ---------- routing ----------
 
     @Test
     void routes_keepServicePathsAndVersions() {
@@ -132,7 +132,7 @@ class GatewayRoutingSecurityTest {
         assertThat(r.header("X-Request-Id")).isNotBlank();
     }
 
-    // ---------- автентифікація ----------
+    // ---------- authentication ----------
 
     @Test
     void api_withoutToken_returns401ProblemDetail_andNeverReachesService() {
@@ -162,11 +162,11 @@ class GatewayRoutingSecurityTest {
 
     @Test
     void session_tokenRelay_sendsAccessTokenFromSession_toService() {
-        sessionClient() // запит від браузера: лише сесія, без заголовка Authorization
+        sessionClient() // a browser request: session only, no Authorization header
                 .get().uri("/api/v1/accounts").exchange()
                 .expectStatus().isOk();
 
-        // mockOAuth2Login кладе в сесію авторизованого клієнта keycloak з access token "access-token"
+        // mockOAuth2Login puts an authorised keycloak client with access token "access-token" into the session
         assertThat(ACCOUNT.last().header("Authorization")).isEqualTo("Bearer access-token");
     }
 
@@ -190,7 +190,9 @@ class GatewayRoutingSecurityTest {
         assertThat(TRANSFER.requests()).hasSize(2);
     }
 
-    /** Користувач з cookie-сесією BFF: OAuth2 login через реєстрацію keycloak, токени - в авторизованому клієнті. */
+    /**
+     * A user with a BFF cookie session: OAuth2 login via the keycloak registration, tokens in the authorised client.
+     */
     private WebTestClient sessionClient() {
         ClientRegistration keycloak = registrations.findByRegistrationId("keycloak").block();
         return client.mutateWith(mockOAuth2Login().clientRegistration(keycloak)
@@ -234,14 +236,14 @@ class GatewayRoutingSecurityTest {
     void requestId_isKeptWhenValid_generatedOtherwise_andSentBoth_ways() {
         client.get().uri("/api/v1/accounts").header(HttpHeaders.AUTHORIZATION, CLIENT1)
                 .header("X-Request-Id", "req-12345678").exchange()
-                .expectHeader().values("X-Request-Id", v -> assertThat(v).containsExactly("req-12345678")); // без дубліката від сервісу
+                .expectHeader().values("X-Request-Id", v -> assertThat(v).containsExactly("req-12345678")); // no duplicate from the service
         assertThat(ACCOUNT.last().header("X-Request-Id")).isEqualTo("req-12345678");
 
         client.get().uri("/api/v1/accounts").header(HttpHeaders.AUTHORIZATION, CLIENT1)
                 .header("X-Request-Id", "bad id with spaces").exchange()
                 .expectHeader().value("X-Request-Id", id -> assertThat(id).matches("[0-9a-f-]{36}"));
 
-        client.get().uri("/api/v1/accounts").exchange() // відповідь gateway без звернення до сервісу
+        client.get().uri("/api/v1/accounts").exchange() // answered by the gateway without calling the service
                 .expectStatus().isUnauthorized()
                 .expectHeader().exists("X-Request-Id");
     }
@@ -285,13 +287,13 @@ class GatewayRoutingSecurityTest {
                 .isEqualTo(limitedBefore + 1);
 
         client.get().uri("/api/v1/transfers").header(HttpHeaders.AUTHORIZATION, user).exchange()
-                .expectStatus().isOk();                                    // читання - окреме "відро"
+                .expectStatus().isOk();                                    // reads use a separate bucket
         client.post().uri("/api/v1/transfers").header(HttpHeaders.AUTHORIZATION, bearer(UUID.randomUUID().toString(), "CLIENT"))
                 .contentType(MediaType.APPLICATION_JSON).bodyValue("{}").exchange()
-                .expectStatus().isOk();                                    // інший користувач не постраждав
+                .expectStatus().isOk();                                    // another user is unaffected
     }
 
-    // ---------- службові ендпоінти ----------
+    // ---------- management endpoints ----------
 
     @Test
     void actuator_healthIsPublic_restRequiresAdmin() {

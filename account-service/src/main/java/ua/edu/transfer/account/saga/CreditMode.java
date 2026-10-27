@@ -1,13 +1,13 @@
 package ua.edu.transfer.account.saga;
 
 /**
- * Як зараховуються кошти отримувачу переказу (app.credits.mode).
+ * How a transfer credits the beneficiary (app.credits.mode).
  * <ul>
- *   <li>DIRECT - як раніше: рядок рахунку отримувача блокується, баланс змінюється в транзакції кроку саги.</li>
- *   <li>DEFERRED - крок саги лише записує проводку CREDIT (незмінний рядок ledger_entries, applied_at = NULL) під замком
- *       резерву переказу, без замка рахунку отримувача; у баланс проводки згортає {@link CreditFolder}. Зарахування
- *       комутативні (+x не залежить від порядку і не робить баланс від'ємним), тож серіалізувати їх на рядку
- *       отримувача не потрібно. Доступні кошти = balance − reserved: ще не згорнуті зарахування витратити не можна.</li>
+ *   <li>DIRECT: the beneficiary's account row is locked and its balance changes in the saga step's transaction.</li>
+ *   <li>DEFERRED: the step only writes a CREDIT booking (an immutable ledger_entries row, applied_at = NULL) under the
+ *       transfer's reservation lock, without locking the beneficiary; {@link CreditFolder} folds it into the balance.
+ *       Credits commute (+x does not depend on order and never makes a balance negative), so they need no serialisation
+ *       on the beneficiary's row. Available funds = balance - reserved: credits not folded yet cannot be spent.</li>
  * </ul>
  */
 public enum CreditMode {

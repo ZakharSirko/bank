@@ -38,7 +38,7 @@ public class OutboxEvent implements OutboxMessage {
     @Column(name = "traceparent", length = 55)
     private String traceparent;
 
-    /** Не публікувати раніше (штучна затримка рішення антифроду); null - одразу. */
+    /** Do not publish before this time (artificial delay of the fraud decision); null: at once. */
     @Column(name = "not_before", updatable = false)
     private Instant notBefore;
 
@@ -55,7 +55,7 @@ public class OutboxEvent implements OutboxMessage {
         this.createdAt = createdAt;
     }
 
-    /** W3C traceparent span-а, у якому подію записано (OutboxTracing); null - без трасування. */
+    /** W3C traceparent of the span that wrote the event (OutboxTracing); null without tracing. */
     public void setTraceparent(String traceparent) { this.traceparent = traceparent; }
 
     public String getTraceparent() { return traceparent; }

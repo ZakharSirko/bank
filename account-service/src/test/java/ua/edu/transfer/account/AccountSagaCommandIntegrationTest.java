@@ -50,9 +50,9 @@ import java.util.concurrent.ThreadLocalRandom;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Account Service як учасник саги: команди з account.commands -> баланс/резерв/ledger у PostgreSQL ->
- * відповіді в account.replies і проводки в transaction.events через outbox. Формат команд такий самий,
- * як у CommandMessage transfer-service (commandId = UUID(transferId + ":" + тип команди)).
+ * Account service as a saga participant: account.commands -> balance/reservation/ledger in PostgreSQL -> replies on
+ * account.replies and bookings on transaction.events via the outbox. Command format as CommandMessage of transfer-service
+ * (commandId = UUID(transferId + ":" + command type)).
  */
 @SpringBootTest(properties = {"outbox.publisher.poll-interval-ms=100", "app.credits.mode=DIRECT"})
 @Testcontainers
@@ -95,7 +95,7 @@ class AccountSagaCommandIntegrationTest {
         cacheManager.getCache("accounts").clear();
     }
 
-    // ---------- наскрізно через Kafka ----------
+    // ---------- end to end through Kafka ----------
 
     @Test
     void fullSaga_viaKafka_movesMoney_andPublishesBookingsForHistory() throws Exception {
@@ -118,12 +118,12 @@ class AccountSagaCommandIntegrationTest {
         assertEquals(transfer.toString(), JsonPath.read(debited.value(), "$.transferId"));
         assertBalance(source.getId(), "700.00", "0");
 
-        // ledger: дві проводки, по одній на кожен рахунок
+        // ledger: two bookings, one per account
         List<LedgerEntry> entries = ledger.findByTransferIdOrderById(transfer);
         assertEquals(List.of(LedgerEntry.Direction.CREDIT, LedgerEntry.Direction.DEBIT),
                 entries.stream().map(LedgerEntry::getDirection).toList());
 
-        // transaction.events: формат IngestTransactionRequest transaction-service
+        // transaction.events: the IngestTransactionRequest format of transaction-service
         List<ConsumerRecord<String, String>> bookings = awaitRecords(topics.transactionEvents(), transfer, 2);
         ConsumerRecord<String, String> debit = bookings.stream()
                 .filter(r -> "DEBIT".equals(JsonPath.read(r.value(), "$.direction"))).findFirst().orElseThrow();
@@ -135,7 +135,7 @@ class AccountSagaCommandIntegrationTest {
         assertEquals("TRANSFER", JsonPath.read(debit.value(), "$.category"));
         assertEquals(destination.getIban(), JsonPath.read(debit.value(), "$.counterparty.iban"));
         assertEquals(source.getOwnerId().toString(), JsonPath.read(debit.value(), "$.ownerId"),
-                "transaction-service перевіряє доступ клієнта за власником рахунку");
+                "transaction-service checks client access by the account owner");
         assertNotNull(JsonPath.read(debit.value(), "$.eventId"));
         assertNotNull(JsonPath.read(debit.value(), "$.bookedAt"));
     }
@@ -148,16 +148,16 @@ class AccountSagaCommandIntegrationTest {
         String reserve = command(transfer, "ReserveFunds", source.getId(), source, destination, "250.00", "UAH");
 
         send(reserve);
-        send(reserve); // повторна доставка: той самий commandId
+        send(reserve); // redelivery: the same commandId
 
         awaitReplies(transfer, 1);
-        Thread.sleep(2_000); // даємо дублікату шанс бути (помилково) обробленим
+        Thread.sleep(2_000); // give the duplicate a chance to be (wrongly) processed
         assertEquals(1, awaitReplies(transfer, 1).size());
         assertBalance(source.getId(), "1000.00", "250.00");
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM processed_messages", Integer.class));
     }
 
-    // ---------- бізнес-правила (виклик обробника напряму) ----------
+    // ---------- business rules (handler called directly) ----------
 
     @Test
     void reserve_isRejected_whenFundsInsufficient_orAccountInvalid() {
@@ -173,7 +173,7 @@ class AccountSagaCommandIntegrationTest {
         assertRejected(handler.handle(cmd(UUID.randomUUID(), "ReserveFunds", UUID.randomUUID(), "1.00", "UAH")),
                 "ACCOUNT_NOT_FOUND");
 
-        // денний ліміт рахує вже утримані суми
+        // the daily limit counts amounts already held
         assertEquals("FundsReserved", reserve(limited, "150.00", "UAH").reply());
         assertRejected(reserve(limited, "60.00", "UAH"), "DAILY_LIMIT_EXCEEDED");
 
@@ -287,7 +287,7 @@ class AccountSagaCommandIntegrationTest {
         assertBalance(source.getId(), "400.00", "0");
     }
 
-    // ---------- запобіжники для ручного розв'язання (команди нового раунду) ----------
+    // ---------- safeguards for manual resolution (commands of a new round) ----------
 
     @Test
     void credit_withoutActiveReservation_isRefused_soMoneyCannotAppearFromNowhere() {
@@ -314,7 +314,7 @@ class AccountSagaCommandIntegrationTest {
         handler.handle(cmd(transfer, "ReserveFunds", source.getId(), "100.00", "UAH"));
         handler.handle(cmd(transfer, "CreditBeneficiary", destination.getId(), "100.00", "UAH"));
 
-        // новий раунд після ручного розв'язання: інший commandId
+        // a new round after manual resolution: another commandId
         CommandResult again = handler.handle(new AccountCommand(UUID.randomUUID(), "CreditBeneficiary", transfer,
                 destination.getId(), null, null, new AccountCommand.Amount(new BigDecimal("100.00"), CurrencyCode.UAH),
                 0, Instant.now(), null));
@@ -353,7 +353,7 @@ class AccountSagaCommandIntegrationTest {
         assertBalance(destination.getId(), "100.00", "0");
     }
 
-    // ---------- v3: атомарний розрахунок; v2: відповідь подією хореографії ----------
+    // ---------- v3: atomic settlement; v2: reply as a choreography event ----------
 
     private static AccountCommand settle(UUID transfer, Account source, Account destination, String amount, UUID commandId) {
         return new AccountCommand(commandId, "SettleTransfer", transfer, source.getId(), source.getId(), destination.getId(),
@@ -371,7 +371,7 @@ class AccountSagaCommandIntegrationTest {
         CommandResult again = handler.handle(settle(transfer, source, destination, "120.00", UUID.randomUUID()));
 
         assertEquals("Settled", settled.reply());
-        assertEquals("Settled", again.reply(), "повтор з новим commandId (ручне завершення) нічого не задвоює");
+        assertEquals("Settled", again.reply(), "a retry with a new commandId (manual completion) doubles nothing");
         assertBalance(source.getId(), "380.00", "0");
         assertBalance(destination.getId(), "120.00", "0");
         assertEquals(List.of(LedgerEntry.Direction.CREDIT, LedgerEntry.Direction.DEBIT),
@@ -393,7 +393,7 @@ class AccountSagaCommandIntegrationTest {
 
         assertEquals("SettleFailed", blocked.reply());
         assertEquals("BENEFICIARY_NOT_ACTIVE", blocked.reason());
-        assertBalance(source.getId(), "500.00", "50.00");          // резерв лишився: його зніме компенсація
+        assertBalance(source.getId(), "500.00", "50.00");          // the reservation stays: compensation releases it
         assertEquals("FundsReleased", handler.handle(cmd(transfer, "ReleaseFunds", source.getId(), "50.00", "UAH")).reply());
         assertBalance(source.getId(), "500.00", "0");
     }
@@ -409,7 +409,7 @@ class AccountSagaCommandIntegrationTest {
                 0, Instant.now(), null), AccountCommandHandler.Channel.CHOREOGRAPHY);
 
         assertEquals("FundsReserved", result.reply());
-        assertTrue(replyTypesInOutbox().isEmpty(), "у хореографії немає відповіді оркестратору");
+        assertTrue(replyTypesInOutbox().isEmpty(), "choreography has no reply to an orchestrator");
         String payload = jdbc.queryForObject(
                 "SELECT payload FROM outbox_events WHERE topic = 'transfer.choreography'", String.class);
         assertEquals("FundsReserved", JsonPath.read(payload, "$.eventType"));
@@ -424,7 +424,7 @@ class AccountSagaCommandIntegrationTest {
         jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '8 days')", old);
         jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '1 day')", fresh);
 
-        assertEquals(1, cleanup.purge()); // retention за замовчуванням - 7 днів
+        assertEquals(1, cleanup.purge()); // default retention: 7 days
         assertEquals(List.of(fresh), jdbc.queryForList(
                 "SELECT message_id FROM processed_messages WHERE consumer = 'test'", UUID.class));
     }
@@ -432,7 +432,7 @@ class AccountSagaCommandIntegrationTest {
     @Test
     void balanceChange_evictsCachedAccount() {
         Account source = account(CurrencyCode.UAH, "500.00", null);
-        accountService.get(source.getId()); // кешуємо
+        accountService.get(source.getId()); // cache it
         Cache cache = cacheManager.getCache("accounts");
         assertNotNull(cache.get(source.getId()));
 
@@ -442,14 +442,14 @@ class AccountSagaCommandIntegrationTest {
         assertEquals(0, new BigDecimal("120.00").compareTo(accountService.get(source.getId()).getReserved()));
     }
 
-    // ---------- допоміжне ----------
+    // ---------- helpers ----------
 
     private Account account(CurrencyCode currency, String balance, String dailyLimit) {
         String iban = "UA" + ThreadLocalRandom.current().ints(27, 0, 10)
                 .collect(StringBuilder::new, StringBuilder::append, StringBuilder::append);
         Account a = accounts.save(Account.open(UUID.randomUUID(), iban, currency, "acc",
                 dailyLimit == null ? null : new BigDecimal(dailyLimit)));
-        // поповнення API ще немає: баланс задаємо напряму
+        // no deposit in this test: set the balance directly
         jdbc.update("UPDATE accounts SET balance = ? WHERE id = ?", new BigDecimal(balance), a.getId());
         return a;
     }
@@ -467,7 +467,7 @@ class AccountSagaCommandIntegrationTest {
         return UUID.nameUUIDFromBytes((transfer + ":" + type).getBytes(StandardCharsets.UTF_8));
     }
 
-    /** JSON у форматі CommandMessage transfer-service. */
+    /** JSON in the CommandMessage format of transfer-service. */
     private static String command(UUID transfer, String type, UUID accountId, Account source, Account destination,
                                   String amount, String currency) {
         return """
@@ -504,7 +504,7 @@ class AccountSagaCommandIntegrationTest {
         return awaitRecords(topics.accountReplies(), transfer, count);
     }
 
-    /** Читає топік з початку, доки не набереться count записів цього переказу (або минуть 30 с). */
+    /** Reads the topic from the beginning until count records of this transfer arrive (or 30 s pass). */
     private List<ConsumerRecord<String, String>> awaitRecords(String topic, UUID transfer, int count) {
         Map<String, Object> props = Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
@@ -523,7 +523,7 @@ class AccountSagaCommandIntegrationTest {
                     }
                 }
             }
-            // ще трохи читаємо, щоб помітити зайві (дубльовані) записи
+            // keep reading a little to notice extra (duplicated) records
             for (ConsumerRecord<String, String> r : consumer.poll(Duration.ofMillis(1_000))) {
                 if (transfer.toString().equals(JsonPath.read(r.value(), "$.transferId"))) {
                     found.add(r);

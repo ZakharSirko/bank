@@ -27,7 +27,7 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-/** Наскрізні тести: HTTP -> контролер -> сервіс -> JPA -> реальний PostgreSQL (Testcontainers) + Flyway. */
+/** End to end: HTTP -> controller -> service -> JPA -> real PostgreSQL (Testcontainers) + Flyway. */
 @SpringBootTest(properties = {"outbox.publisher.enabled=false", "spring.kafka.admin.auto-create=false",
         "app.kafka.saga-listener.enabled=false"})
 @AutoConfigureMockMvc
@@ -38,7 +38,7 @@ class AccountApiIntegrationTest {
     @ServiceConnection
     static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:latest");
 
-    /** Кеш рахунків у Redis: без нього тест залежав би від локального Redis на 6379. */
+    /** Redis for the account cache, so the test does not depend on a local Redis on 6379. */
     @Container
     static GenericContainer<?> redis = new GenericContainer<>(DockerImageName.parse("redis:7-alpine"))
             .withExposedPorts(6379);
@@ -52,7 +52,7 @@ class AccountApiIntegrationTest {
     @Autowired WebApplicationContext context;
     MockMvc mvc;
 
-    /** Ці тести перевіряють функціональність, а не доступ: усі запити - від імені оператора банку. */
+    /** These tests check functionality, not access: every request is made as a bank operator. */
     @BeforeEach
     void authenticateAsOperator() {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())

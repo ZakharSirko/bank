@@ -6,7 +6,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Map;
 
-/** Результати сценаріїв для звіту порівняння: target/resilience-results.csv (дописується кожним класом). */
+/** Scenario results for the comparison report: target/resilience-results.csv (each test class appends). */
 final class ResilienceResults {
 
     private static final Path FILE = Path.of("target", "resilience-results.csv");

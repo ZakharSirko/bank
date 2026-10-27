@@ -5,7 +5,7 @@ import jakarta.persistence.*;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Аудит ручного розв'язання переказу в ACTION_REQUIRED. */
+/** Audit of a manual resolution of a transfer in ACTION_REQUIRED. */
 @Entity
 @Table(name = "transfer_resolutions")
 public class TransferResolution {

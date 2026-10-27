@@ -17,7 +17,7 @@ import java.util.List;
 @Configuration
 public class OpenApiConfig {
 
-    /** Дві рівноправні схеми: вхід через Keycloak у Swagger UI або вставлений вручну Bearer-токен. */
+    /** Two equivalent schemes: Keycloak login from Swagger UI, or a Bearer token pasted by hand. */
     @Bean
     OpenAPI accountServiceOpenApi(@Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri}") String issuer) {
         return new OpenAPI().info(new Info()

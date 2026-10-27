@@ -27,7 +27,7 @@ import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@SpringBootTest(properties = "app.cache.enabled=false") // без Redis: перевіряємо лише споживання з Kafka
+@SpringBootTest(properties = "app.cache.enabled=false") // no Redis: only Kafka consumption is checked
 @Testcontainers
 class TransactionKafkaIntegrationTest {
 
@@ -56,7 +56,7 @@ class TransactionKafkaIntegrationTest {
     }
 
     private void send(UUID account, String payload) throws Exception {
-        // однаковий ключ -> та сама партиція -> порядок обробки відповідає порядку відправки
+        // same key -> same partition -> processing order matches sending order
         kafkaTemplate.send(topic, account.toString(), payload).get();
     }
 
@@ -79,15 +79,15 @@ class TransactionKafkaIntegrationTest {
         String payload = event(duplicated, account, "100.00");
 
         send(account, payload);
-        send(account, payload);                       // повторна доставка
-        send(account, event(marker, account, "5.00")); // маркер: коли він з'явився, дублі вже оброблені
+        send(account, payload);                       // redelivery
+        send(account, event(marker, account, "5.00")); // marker: once it appears, the duplicates have been processed
 
         await().atMost(Duration.ofSeconds(30))
                 .untilAsserted(() -> assertTrue(repository.findByEventId(marker).isPresent()));
-        assertEquals(2, repository.count(), "дубль не повинен створити другий документ");
+        assertEquals(2, repository.count(), "a duplicate must not create a second document");
     }
 
-    /** Контракт з account-service: саме такий JSON (TransactionBookedEvent) публікує його outbox. */
+    /** Contract with account-service: exactly the JSON (TransactionBookedEvent) its outbox publishes. */
     @Test
     void consumesBookingEvent_inAccountServiceFormat() throws Exception {
         UUID eventId = UUID.randomUUID();
@@ -102,7 +102,7 @@ class TransactionKafkaIntegrationTest {
                 """.formatted(eventId, transfer, account);
 
         send(account, booking);
-        send(account, booking); // повтор з outbox (at-least-once)
+        send(account, booking); // a re-send from the outbox (at-least-once)
 
         await().atMost(Duration.ofSeconds(30))
                 .untilAsserted(() -> assertTrue(repository.findByEventId(eventId).isPresent()));

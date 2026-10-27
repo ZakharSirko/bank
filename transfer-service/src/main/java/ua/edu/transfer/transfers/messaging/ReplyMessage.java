@@ -5,7 +5,7 @@ import jakarta.validation.constraints.NotNull;
 
 import java.util.UUID;
 
-/** Контракт відповіді учасника (fraud.events, account.replies). Невідомі поля ігноруються. */
+/** Participant reply contract (fraud.events, account.replies). Unknown fields are ignored. */
 public record ReplyMessage(
         @NotNull UUID eventId,
         @NotBlank String eventType,

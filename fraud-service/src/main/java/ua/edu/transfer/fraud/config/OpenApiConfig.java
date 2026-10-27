@@ -16,13 +16,13 @@ import java.util.List;
 @Configuration
 public class OpenApiConfig {
 
-    /** Дві рівноправні схеми: вхід через Keycloak у Swagger UI або вставлений вручну Bearer-токен. */
+    /** Two equivalent schemes: Keycloak login from Swagger UI, or a Bearer token pasted by hand. */
     @Bean
     OpenAPI fraudServiceOpenApi(@Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri}") String issuer) {
         return new OpenAPI().info(new Info()
                         .title("Fraud Service API")
-                        .description("Антифрод: оцінка ризику переказів (правила з вагами), перевірки й чорний список. "
-                                + "Ролі: OPERATOR / ADMIN (перегляд), ADMIN (чорний список)")
+                        .description("Fraud prevention: transfer risk scoring (weighted rules), checks and the blocklist. "
+                                + "Roles: OPERATOR / ADMIN (read), ADMIN (blocklist)")
                         .version("0.1.0"))
                 .components(new Components()
                         .addSecuritySchemes("keycloak", new SecurityScheme().type(SecurityScheme.Type.OAUTH2)

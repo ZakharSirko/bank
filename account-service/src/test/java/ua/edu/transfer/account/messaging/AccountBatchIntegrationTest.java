@@ -45,8 +45,8 @@ import static ua.edu.transfer.account.TestJwt.CLIENT2;
 import static ua.edu.transfer.account.TestJwt.operator;
 
 /**
- * Пакетна обробка команд саги (пачка - одна транзакція) на справжньому PostgreSQL: кілька команд одного рахунку в одній
- * пачці, отруйний запис, повторна доставка пачки і відсутність взаємоблокувань між пачками різних партицій.
+ * Batch processing of saga commands (one transaction per batch) on real PostgreSQL: several commands of one account in a
+ * batch, a poison record, redelivery of a batch, and no deadlocks between batches of different partitions.
  */
 @SpringBootTest(properties = {"outbox.publisher.enabled=false", "spring.kafka.admin.auto-create=false",
         "app.kafka.saga-listener.enabled=false", "app.credits.mode=DIRECT", "app.saga.batch.max-distinct-accounts=0"})
@@ -101,28 +101,28 @@ class AccountBatchIntegrationTest {
         listener.onCommands(List.of(
                 record(command("ReserveFunds", t1, source, beneficiary)),
                 record(command("ReserveFunds", t2, source, beneficiary)),
-                record(command("SettleTransfer", t1, source, beneficiary)),       // v3: розрахунок T1
-                record(command("ReleaseFunds", t2, source, beneficiary)),         // компенсація T2
+                record(command("SettleTransfer", t1, source, beneficiary)),       // v3: settle T1
+                record(command("ReleaseFunds", t2, source, beneficiary)),         // compensate T2
                 record(command("ReserveFunds", t3, source, beneficiary2)),
-                record(command("CreditBeneficiary", t3, beneficiary2, beneficiary2)), // v1: T3 до кінця
+                record(command("CreditBeneficiary", t3, beneficiary2, beneficiary2)), // v1: T3 to the end
                 record(command("ConfirmDebit", t3, source, beneficiary2))));
 
         assertThat(replies()).containsExactly("FundsReserved", "FundsReserved", "Settled", "FundsReleased",
                 "FundsReserved", "Credited", "Debited");
-        folder.foldAll();                                 // DEFERRED: зарахування - у баланс (DIRECT: нічого згортати)
+        folder.foldAll();                                 // DEFERRED: fold the credits into balances (DIRECT: nothing to fold)
         assertThat(balance(source)).isEqualByComparingTo("800.00");
         assertThat(reserved(source)).isEqualByComparingTo("0");
         assertThat(balance(beneficiary)).isEqualByComparingTo("100.00");
         assertThat(balance(beneficiary2)).isEqualByComparingTo("100.00");
         assertThat(jdbc.queryForList("SELECT status FROM fund_reservations ORDER BY created_at", String.class))
                 .containsExactly("CONFIRMED", "RELEASED", "CONFIRMED");
-        // усі записи пачки - одна транзакція (один коміт), з бюджетом рахунків - стільки, скільки під-пачок
+        // all records of the batch in one transaction (one commit); with an account budget, one per sub-batch
         assertThat(jdbc.queryForObject("SELECT count(DISTINCT xmin::text) FROM processed_messages", Integer.class))
                 .isEqualTo(expectedTransactionsOfTheMixedBatch());
         assertThat(jdbc.queryForObject("SELECT count(*) FROM processed_messages", Integer.class)).isEqualTo(7);
     }
 
-    /** Скільки транзакцій дає пачка з тесту вище: без бюджету рахунків - одна. */
+    /** How many transactions the batch above takes: one without an account budget. */
     int expectedTransactionsOfTheMixedBatch() {
         return 1;
     }
@@ -153,7 +153,7 @@ class AccountBatchIntegrationTest {
                 record(command("SettleTransfer", t1, source, beneficiary)));
 
         listener.onCommands(records);
-        listener.onCommands(records);                     // повторна доставка після збою до коміту офсетів
+        listener.onCommands(records);                     // redelivery after a failure before the offset commit
         folder.foldAll();
 
         assertThat(balance(source)).isEqualByComparingTo("900.00");
@@ -162,22 +162,22 @@ class AccountBatchIntegrationTest {
     }
 
     /**
-     * Пачка зарахувань (партиція рахунків отримувачів) і пачка знять резерву (партиція рахунку відправника) з тими самими
-     * переказами у зворотному порядку. Обидві тримають перший рядок і йдуть по другий: з наперед заблокованими рахунками й
-     * резервами пачки чекають одна одну, а не взаємоблокуються.
+     * A batch of credits (beneficiary partition) and a batch of releases (sender partition) with the same transfers in
+     * reverse order. Both hold the first row and go for the second: with rows locked up front the batches wait for each
+     * other instead of deadlocking.
      */
     @Test
     void creditAndReleaseBatches_withTheSameTransfers_doNotDeadlock() throws Exception {
         int handled = crossBatches(listener::lockRows);
-        assertThat(handled).as("кожен запис оброблено рівно раз: жодна пачка не відкотилась").isEqualTo(4);
+        assertThat(handled).as("each record processed exactly once: no batch rolled back").isEqualTo(4);
         assertConsistent();
     }
 
-    /** Контроль: без попереднього блокування ті самі пачки взаємоблокуються, і PostgreSQL відкочує одну з них. */
+    /** Control: without up-front locking the same batches deadlock and PostgreSQL rolls one back. */
     @Test
     void withoutOrderedPreLocking_theSameBatchesDeadlock() throws Exception {
         int handled = crossBatches(records -> { });
-        assertThat(handled).as("одну пачку відкочено (deadlock) і повторено поодинці").isGreaterThan(4);
+        assertThat(handled).as("one batch rolled back (deadlock) and retried record by record").isGreaterThan(4);
         assertConsistent();
     }
 
@@ -210,7 +210,7 @@ class AccountBatchIntegrationTest {
         return handled.get();
     }
 
-    /** Жоден переказ не отримав і зарахування, і зняття резерву; гроші не з'явились і не зникли. */
+    /** No transfer got both a credit and a release; no money appeared or disappeared. */
     private void assertConsistent() {
         for (UUID t : jdbc.queryForList("SELECT transfer_id FROM fund_reservations", UUID.class)) {
             boolean credited = jdbc.queryForObject("SELECT count(*) FROM ledger_entries WHERE transfer_id = ? AND direction = 'CREDIT'",

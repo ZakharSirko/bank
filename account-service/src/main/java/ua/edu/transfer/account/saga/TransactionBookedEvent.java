@@ -8,10 +8,10 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Контракт transaction.events: одна проводка ledger = одна подія для read-моделі історії.
- * Формат збігається з IngestTransactionRequest transaction-service. eventId детермінований
- * (переказ + рахунок + напрямок), тож повтор події не створить другого запису в історії.
- * ownerId - власник рахунку: transaction-service за ним перевіряє доступ клієнта до історії.
+ * Contract of transaction.events: one ledger booking = one event for the history read model, in the format of
+ * transaction-service's IngestTransactionRequest. eventId is deterministic (transfer + account + direction), so a
+ * redelivered event creates no second history row. ownerId (account owner) is what transaction-service checks client
+ * access against.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record TransactionBookedEvent(

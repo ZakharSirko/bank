@@ -11,7 +11,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Заглушки антифроду й Account Service вмикаються незалежно (без Kafka й БД). */
+/** The fraud and account stand-ins can be switched on independently (no Kafka or database). */
 class SimulatorToggleTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()

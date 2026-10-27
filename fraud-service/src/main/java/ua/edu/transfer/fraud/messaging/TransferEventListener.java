@@ -14,8 +14,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Вчиться на результатах саги: після TransferCompleted (transfer.events) отримувач стає "відомим" для
- * ініціатора, і правило NEW_RECIPIENT для нього більше не спрацьовує. Обробка ідемпотентна сама собою.
+ * Learns from saga outcomes: after TransferCompleted (transfer.events) the beneficiary becomes "known" to the initiator,
+ * and NEW_RECIPIENT no longer fires for it. Idempotent by nature.
  */
 @Component
 public class TransferEventListener {

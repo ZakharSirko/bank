@@ -21,9 +21,9 @@ import java.net.URI;
 import java.util.UUID;
 
 /**
- * Доступ: CLIENT читає історію лише своїх рахунків (власник - з події account-service);
- * OPERATOR/ADMIN читають усе і можуть записувати події вручну (POST /transactions, напр. для дозавантаження).
- * Правила - в {@link ua.edu.transfer.history.security.HistoryAccess}.
+ * Access: a CLIENT reads the history of its own accounts only (the owner comes from the account-service event);
+ * OPERATOR/ADMIN read everything and may write events by hand (POST /transactions, e.g. for a backfill).
+ * Rules: {@link ua.edu.transfer.history.security.HistoryAccess}.
  */
 @RestController
 @RequestMapping("/api/v1")

@@ -38,8 +38,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-/** Наскрізні тести: HTTP -> сервіс -> Spring Data MongoDB -> реальний MongoDB 7 (Testcontainers). */
-// кеш статистики вимкнено: тут перевіряється коректність запитів; кеш - у StatisticsCacheIntegrationTest
+/** End to end: HTTP -> service -> Spring Data MongoDB -> real MongoDB 7 (Testcontainers). */
+// statistics cache off: this test checks query correctness; the cache is covered by StatisticsCacheIntegrationTest
 @SpringBootTest(properties = {"spring.kafka.listener.auto-startup=false", "spring.kafka.admin.auto-create=false",
         "app.cache.enabled=false"})
 @AutoConfigureMockMvc
@@ -53,7 +53,7 @@ class TransactionApiIntegrationTest {
     @Autowired WebApplicationContext context;
     MockMvc mvc;
 
-    /** Тести функціональності, а не доступу: запити від оператора (запис подій вручну дозволено лише йому). */
+    /** Functional tests, not access tests: requests come from an operator (only staff may write events by hand). */
     @BeforeEach
     void authenticateAsOperator() {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
@@ -121,7 +121,7 @@ class TransactionApiIntegrationTest {
                 .andExpect(status().isBadRequest());
     }
 
-    /** Гонка: той самий eventId одночасно з багатьох потоків. Рівно один запис, рівно один created=true. */
+    /** Race: the same eventId from many threads at once. Exactly one record, exactly one created=true. */
     @Test
     void concurrentDuplicates_createExactlyOneDocument() throws Exception {
         int threads = 16;
@@ -182,14 +182,14 @@ class TransactionApiIntegrationTest {
         ingest(account, "DEBIT", "20.00", "UAH", "PAYMENT", "UA2", "2026-10-02T10:00:00Z");
         ingest(account, "CREDIT", "30.00", "UAH", "TRANSFER", "UA3", "2026-10-03T10:00:00Z");
         ingest(account, "DEBIT", "40.00", "USD", "TRANSFER", "UA4", "2026-10-04T10:00:00Z");
-        ingest(UUID.randomUUID(), "DEBIT", "50.00", "UAH", "TRANSFER", "UA5", "2026-10-05T10:00:00Z"); // чужий рахунок
+        ingest(UUID.randomUUID(), "DEBIT", "50.00", "UAH", "TRANSFER", "UA5", "2026-10-05T10:00:00Z"); // another account
 
         mvc.perform(get("/api/v1/accounts/{a}/transactions?size=2&page=0", account))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(4))
                 .andExpect(jsonPath("$.totalPages").value(2))
                 .andExpect(jsonPath("$.content.length()").value(2))
-                .andExpect(jsonPath("$.content[0].counterparty.iban").value("UA4")); // за замовчуванням bookedAt desc
+                .andExpect(jsonPath("$.content[0].counterparty.iban").value("UA4")); // default bookedAt desc
 
         mvc.perform(get("/api/v1/accounts/{a}/transactions?direction=DEBIT&currency=UAH", account))
                 .andExpect(jsonPath("$.totalElements").value(2));
@@ -199,7 +199,7 @@ class TransactionApiIntegrationTest {
                 .andExpect(jsonPath("$.content[0].amount.value").value(20.0))
                 .andExpect(jsonPath("$.content[1].amount.value").value(30.0));
 
-        // [from, to): права межа виключена
+        // [from, to): the upper bound is excluded
         mvc.perform(get("/api/v1/accounts/{a}/transactions?from=2026-10-02T00:00:00Z&to=2026-10-03T10:00:00Z", account))
                 .andExpect(jsonPath("$.totalElements").value(1));
     }
@@ -223,12 +223,12 @@ class TransactionApiIntegrationTest {
     @Test
     void aggregations_computeCorrectTotals() throws Exception {
         UUID account = UUID.randomUUID();
-        // день 1: дебет 100 (X, TRANSFER) + 50 (X, PAYMENT), кредит 300 (Y); день 2: дебет 25 (Z, TRANSFER)
+        // day 1: debit 100 (X, TRANSFER) + 50 (X, PAYMENT), credit 300 (Y); day 2: debit 25 (Z, TRANSFER)
         ingest(account, "DEBIT", "100.00", "UAH", "TRANSFER", "UA-X", "2026-10-01T09:00:00Z");
         ingest(account, "DEBIT", "50.00", "UAH", "PAYMENT", "UA-X", "2026-10-01T12:00:00Z");
         ingest(account, "CREDIT", "300.00", "UAH", "TRANSFER", "UA-Y", "2026-10-01T15:00:00Z");
         ingest(account, "DEBIT", "25.00", "UAH", "TRANSFER", "UA-Z", "2026-10-02T09:00:00Z");
-        // шум, який не повинен потрапити у відповіді: інша валюта, інший рахунок, поза періодом
+        // noise that must not reach the answers: another currency, another account, outside the period
         ingest(account, "DEBIT", "999.00", "USD", "TRANSFER", "UA-X", "2026-10-01T09:00:00Z");
         ingest(UUID.randomUUID(), "DEBIT", "999.00", "UAH", "TRANSFER", "UA-X", "2026-10-01T09:00:00Z");
         ingest(account, "DEBIT", "999.00", "UAH", "TRANSFER", "UA-X", "2026-11-01T09:00:00Z");

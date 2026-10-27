@@ -10,7 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Усі вихідні повідомлення йдуть через outbox, тобто в тій самій транзакції, що й зміна переказу. */
+/** All outgoing messages go through the outbox, i.e. in the same transaction as the transfer change. */
 @Component
 public class SagaMessenger {
 
@@ -24,20 +24,20 @@ public class SagaMessenger {
         this.metrics = metrics;
     }
 
-    /** Відправляє команду, що відповідає поточному стану. Для станів без очікування нічого не робить. */
+    /** Sends the command of the current state; does nothing for states that wait for nothing. */
     public void sendCommandFor(Transfer t, int attempt) {
         SagaCommand.forStatus(t.getStatus()).ifPresent(command -> sendCommand(t, command, attempt));
     }
 
-    /** Відправляє конкретну команду (v3 надсилає дві команди одночасно). */
+    /** Sends a given command (v3 sends two at once). */
     public void sendCommand(Transfer t, SagaCommand command, int attempt) {
         boolean toFraud = command == SagaCommand.CHECK_FRAUD;
         UUID accountId = command == SagaCommand.CREDIT_BENEFICIARY
                 ? t.getDestinationAccountId() : t.getSourceAccountId();
         String topic = toFraud ? topics.fraudCommands() : topics.accountCommands();
-        // ключ = рахунок: операції над одним рахунком впорядковані в межах партиції
+        // key = account: operations on one account stay ordered within a partition
         String key = toFraud ? t.getId().toString() : accountId.toString();
-        // той самий commandId для повторів одного кроку (учасник дедуплікує); новий раунд - нові id
+        // the same commandId for retries of one step (the participant deduplicates); a new round gets new ids
         String round = t.getCommandRound() == 0 ? "" : ":r" + t.getCommandRound();
         UUID commandId = UUID.nameUUIDFromBytes(
                 (t.getId() + ":" + command.wireName() + round).getBytes(StandardCharsets.UTF_8));
@@ -49,7 +49,7 @@ public class SagaMessenger {
         metrics.message(t, command.wireName());
     }
 
-    /** v2: подія хореографії з повними даними переказу (кожен учасник має все, щоб зробити свій крок). */
+    /** v2: a choreography event with the whole transfer (each participant has everything for its step). */
     public void publishChoreography(Transfer t, String eventType, String reason) {
         UUID eventId = UUID.randomUUID();
         ChoreographyEvent event = new ChoreographyEvent(eventId, eventType, t.getId(), t.getSourceAccountId(),
@@ -63,7 +63,7 @@ public class SagaMessenger {
         publish(t, "TransferCreated");
     }
 
-    /** Подія про кінцевий результат (для історії та сповіщень). Для проміжних станів нічого не відправляє. */
+    /** An event about the final outcome (history, notifications); nothing for intermediate states. */
     public void publishOutcome(Transfer t) {
         String type = switch (t.getStatus()) {
             case COMPLETED -> "TransferCompleted";

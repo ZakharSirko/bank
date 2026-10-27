@@ -7,8 +7,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Резерв коштів під переказ. Життєвий цикл: RESERVED -> CONFIRMED (списано) або RESERVED -> RELEASED (знято).
- * Запис RELEASED без попереднього RESERVED - "надгробок" для запізнілої ReserveFunds.
+ * A hold for a transfer. Lifecycle: RESERVED -> CONFIRMED (debited) or RESERVED -> RELEASED (released).
+ * A RELEASED row without a prior RESERVED is a tombstone that stops a late ReserveFunds.
  */
 @Entity
 @Table(name = "fund_reservations")
@@ -40,7 +40,7 @@ public class FundReservation {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
-    /** Оптимістичний замок: зміна резерву за застарілою копією завершується помилкою, а не тихим перезаписом. */
+    /** Optimistic lock: changing the reservation from a stale copy fails instead of silently overwriting it. */
     @Version
     private Long version;
 

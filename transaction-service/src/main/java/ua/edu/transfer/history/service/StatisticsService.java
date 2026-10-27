@@ -29,7 +29,7 @@ public class StatisticsService {
         this.aggregation = new StatisticsAggregationHelper(mongo);
     }
 
-    /** Обороти по днях (UTC): дебет, кредит, кількість операцій. */
+    /** Daily turnover (UTC): debit, credit, number of operations. */
     @Cacheable(cacheNames = StatisticsCacheKeys.DAILY, key = "@statisticsCacheKeys.key(#accountId, #currency, #from, #to)")
     public List<DailyTurnover> dailyTurnover(UUID accountId, String currency, Instant from, Instant to) {
         aggregation.validate(currency, from, to);
@@ -54,7 +54,7 @@ public class StatisticsService {
         return result;
     }
 
-    /** Топ контрагентів за сумою в заданому напрямку. */
+    /** Top counterparties by amount in the given direction. */
     @Cacheable(cacheNames = StatisticsCacheKeys.TOP_COUNTERPARTIES,
             key = "@statisticsCacheKeys.key(#accountId, #currency, #from, #to, #direction, #limit)")
     public List<CounterpartyTotal> topCounterparties(UUID accountId, String currency, Instant from, Instant to,
@@ -86,7 +86,7 @@ public class StatisticsService {
         return result;
     }
 
-    /** Структура операцій за категоріями (за замовчуванням витрати = DEBIT). */
+    /** Breakdown of operations by category (default: spending = DEBIT). */
     @Cacheable(cacheNames = StatisticsCacheKeys.BY_CATEGORY,
             key = "@statisticsCacheKeys.key(#accountId, #currency, #from, #to, #direction)")
     public List<CategoryTotal> byCategory(UUID accountId, String currency, Instant from, Instant to,
@@ -98,7 +98,7 @@ public class StatisticsService {
                 aggregation.doc("$sort", aggregation.doc("total", -1, "_id", 1))));
     }
 
-    /** Зведення виписки одним запитом: підсумки, структура витрат і найбільші операції ($facet). */
+    /** A statement summary in one query: totals, spending breakdown and the largest operations ($facet). */
     @Cacheable(cacheNames = StatisticsCacheKeys.SUMMARY, key = "@statisticsCacheKeys.key(#accountId, #currency, #from, #to)")
     public StatementSummary summary(UUID accountId, String currency, Instant from, Instant to) {
         aggregation.validate(currency, from, to);

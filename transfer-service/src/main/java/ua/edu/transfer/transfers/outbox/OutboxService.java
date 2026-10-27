@@ -29,8 +29,8 @@ public class OutboxService {
     }
 
     /**
-     * MANDATORY: виклик поза транзакцією зміни стану кидає виняток. Це і є гарантія патерну Outbox:
-     * зміна переказу й повідомлення про неї фіксуються або відкочуються разом.
+     * MANDATORY: calling this outside the transaction of the state change throws. That is the outbox guarantee: the transfer
+     * change and the message about it commit or roll back together.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void enqueue(UUID eventId, String topic, String key, String eventType, Object payload) {
@@ -39,7 +39,7 @@ public class OutboxService {
                     mapper.writeValueAsString(payload), Instant.now());
             event.setTraceparent(tracing.currentTraceparent());
             repository.save(event);
-            events.publishEvent(OutboxEnqueued.INSTANCE); // publisher прокинеться після коміту
+            events.publishEvent(OutboxEnqueued.INSTANCE); // the publisher wakes up after the commit
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Cannot serialize " + eventType, e);
         }

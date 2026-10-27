@@ -1,24 +1,24 @@
 package ua.edu.transfer.transfers.domain;
 
 /**
- * Стан = на що саме чекає сага зараз. Кожен стан очікування має рівно одну "вихідну" команду,
- * яку можна безпечно відправити повторно (див. SagaCommand.forStatus).
+ * A state is what the saga is waiting for. Each waiting state has exactly one outgoing command that can safely be
+ * re-sent (see SagaCommand.forStatus).
  */
 public enum TransferStatus {
-    FRAUD_CHECK,      // чекаємо рішення антифроду
-    MANUAL_REVIEW,    // чекаємо рішення оператора
-    RESERVING,        // чекаємо підтвердження резерву коштів
-    CREDITING,        // чекаємо підтвердження зарахування отримувачу
-    COMPLETING,       // чекаємо фіналізації списання
-    COMPENSATING,     // чекаємо зняття резерву (компенсація)
-    SCREENING,        // v3: чекаємо антифрод і резерв, надіслані одночасно
-    SETTLING,         // v3: чекаємо атомарного розрахунку (зарахування + списання однією транзакцією)
-    COMPLETED,        // кінцевий: успіх
-    REJECTED,         // кінцевий: відхилено до будь-яких змін балансів (антифрод, брак коштів)
-    FAILED,           // кінцевий: збій, компенсація виконана
-    ACTION_REQUIRED;  // кінцевий для саги: результат невідомий, потрібне втручання оператора / звірка
+    FRAUD_CHECK,      // waiting for the fraud decision
+    MANUAL_REVIEW,    // waiting for the operator's decision
+    RESERVING,        // waiting for the reservation
+    CREDITING,        // waiting for the beneficiary credit
+    COMPLETING,       // waiting for the debit to be finalised
+    COMPENSATING,     // waiting for the reservation release (compensation)
+    SCREENING,        // v3: waiting for the fraud check and the reservation, sent together
+    SETTLING,         // v3: waiting for the atomic settlement (credit + debit in one transaction)
+    COMPLETED,        // terminal: success
+    REJECTED,         // terminal: refused before any balance changed (fraud, insufficient funds)
+    FAILED,           // terminal: failed, compensation done
+    ACTION_REQUIRED;  // terminal for the saga: outcome unknown, an operator must reconcile
 
-    /** Чекаємо відповіді від іншого сервісу (для таких станів діє таймаут і повтор команди). */
+    /** Waiting for another service's reply (these states have a timeout and command retries). */
     public boolean isWaitingForParticipant() {
         return switch (this) {
             case FRAUD_CHECK, RESERVING, CREDITING, COMPLETING, COMPENSATING, SCREENING, SETTLING -> true;

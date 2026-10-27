@@ -16,13 +16,13 @@ import java.util.List;
 @Configuration
 public class OpenApiConfig {
 
-    /** Дві рівноправні схеми: вхід через Keycloak у Swagger UI або вставлений вручну Bearer-токен. */
+    /** Two equivalent schemes: Keycloak login from Swagger UI, or a Bearer token pasted by hand. */
     @Bean
     OpenAPI transferServiceOpenApi(@Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri}") String issuer) {
         return new OpenAPI().info(new Info()
                         .title("Transfer Service API")
-                        .description("Приймання переказів та оркестрація саги (резерв, зарахування, компенсація). "
-                                + "Ролі: CLIENT (власні перекази), OPERATOR / ADMIN (усі перекази, ручна перевірка)")
+                        .description("Transfer intake and saga orchestration (reservation, credit, compensation). "
+                                + "Roles: CLIENT (own transfers), OPERATOR / ADMIN (all transfers, manual review)")
                         .version("0.1.0"))
                 .components(new Components()
                         .addSecuritySchemes("keycloak", new SecurityScheme().type(SecurityScheme.Type.OAUTH2)

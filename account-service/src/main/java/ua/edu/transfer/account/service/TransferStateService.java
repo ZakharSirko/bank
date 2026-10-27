@@ -12,8 +12,8 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Що реально сталося з грошима переказу на боці рахунків: резерв і проводки. Для звірки оператором
- * переказу в ACTION_REQUIRED перед ручним завершенням або відкатом у transfer-service.
+ * What actually happened to a transfer's money on the account side: reservation and bookings. Used by an operator to
+ * reconcile a transfer in ACTION_REQUIRED before completing or rolling it back in transfer-service.
  */
 @Service
 public class TransferStateService {
@@ -37,22 +37,22 @@ public class TransferStateService {
         String assessment;
         String suggestion;
         if (status == null && entries.isEmpty()) {
-            assessment = "NOTHING_BOOKED";            // гроші не чіпали
+            assessment = "NOTHING_BOOKED";            // money untouched
             suggestion = "ROLLBACK";
         } else if (status == FundReservation.Status.RELEASED && entries.isEmpty()) {
-            assessment = "RESERVATION_RELEASED";      // резерв знято, гроші на місці
+            assessment = "RESERVATION_RELEASED";      // reservation released, money in place
             suggestion = "ROLLBACK";
         } else if (status == FundReservation.Status.RESERVED && entries.isEmpty()) {
-            assessment = "RESERVED_ONLY";             // утримано, отримувачу не зараховано
+            assessment = "RESERVED_ONLY";             // held, beneficiary not credited
             suggestion = "ROLLBACK";
         } else if (status == FundReservation.Status.RESERVED && credited && !debited) {
-            assessment = "CREDITED_NOT_DEBITED";      // отримувач отримав, списання не завершене
+            assessment = "CREDITED_NOT_DEBITED";      // beneficiary credited, debit not finished
             suggestion = "COMPLETE";
         } else if (status == FundReservation.Status.CONFIRMED && credited && debited) {
-            assessment = "COMPLETED";                 // гроші переміщено повністю
+            assessment = "COMPLETED";                 // money fully moved
             suggestion = "COMPLETE";
         } else {
-            assessment = "INCONSISTENT";              // автоматично не виправити: ручне коригування
+            assessment = "INCONSISTENT";              // no automatic fix: manual correction
             suggestion = "NONE";
         }
         TransferStateResponse.Reservation reservation = r == null ? null : new TransferStateResponse.Reservation(

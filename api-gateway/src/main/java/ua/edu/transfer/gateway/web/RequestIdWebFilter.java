@@ -19,12 +19,11 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * Кореляційний id запиту. Gateway приймає X-Request-Id від клієнта, якщо він схожий на ідентифікатор,
- * інакше генерує новий; повертає його клієнту і передає сервісу (той пише його в кожен рядок логу).
- * WebFilter стоїть першим, тож id є навіть у відповідях 401/429/503, які до сервісу не доходять.
- * Запит до сервісу доповнює {@link Propagation} (GlobalFilter): змінювати запит уже у WebFilter не можна,
- * бо далі фільтри gateway мутують його заголовки.
- * Рядок журналу доступу: id, метод, шлях, статус, тривалість, користувач.
+ * Request correlation id. The gateway accepts the client's X-Request-Id if it looks like an id, otherwise generates one;
+ * returns it to the client and passes it to the service (which writes it into every log line). The WebFilter runs
+ * first, so the id is present even on 401/429/503 answers that never reach a service. The service request is completed by
+ * {@link Propagation} (a GlobalFilter): the request cannot be changed in the WebFilter because later gateway filters
+ * mutate its headers. Access log line: id, method, path, status, duration, user.
  */
 @Component
 public class RequestIdWebFilter implements WebFilter, Ordered {
@@ -54,7 +53,7 @@ public class RequestIdWebFilter implements WebFilter, Ordered {
                 exchange.getAttributeOrDefault(USER_ATTRIBUTE, "-")));
     }
 
-    /** Після фільтрів безпеки запам'ятовує ім'я користувача (sub) для журналу доступу. */
+    /** After the security filters, remembers the user name (sub) for the access log. */
     @Component
     static class PrincipalCapture implements WebFilter, Ordered {
 
@@ -73,9 +72,9 @@ public class RequestIdWebFilter implements WebFilter, Ordered {
     }
 
     /**
-     * Додає X-Request-Id до запиту, що йде в сервіс (замінюючи будь-яке значення від клієнта).
-     * Заголовки вхідного запиту можуть бути read-only, тому запит загортається з власною копією заголовків:
-     * її можуть змінювати і наступні фільтри маршруту (RemoveRequestHeader, TokenRelay).
+     * Adds X-Request-Id to the service request (replacing any value from the client). The incoming headers may be read-only,
+     * so the request is wrapped with its own copy of the headers, which later route filters (RemoveRequestHeader,
+     * TokenRelay) may change too.
      */
     @Component
     static class Propagation implements GlobalFilter, Ordered {

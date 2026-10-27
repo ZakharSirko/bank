@@ -7,7 +7,7 @@ import ua.edu.transfer.fraud.rules.RuleHit;
 import java.util.Arrays;
 import java.util.List;
 
-/** Відновлює Assessment зі збереженої перевірки ("LARGE_AMOUNT:60,NEW_RECIPIENT:30"). */
+/** Rebuilds an Assessment from a stored check ("LARGE_AMOUNT:60,NEW_RECIPIENT:30"). */
 public final class AssessmentView {
 
     private AssessmentView() {

@@ -24,10 +24,10 @@ public class OutboxService {
     private final Duration extraLatency;
 
     /**
-     * @param extraLatency штучна затримка рішення (fraud.extra-latency, змінна FRAUD_EXTRA_LATENCY_MS): модель повільного
-     *                     скорингу (виклик ML-моделі, зовнішній провайдер). Рішення фіксується одразу, а відповідь стає
-     *                     доступною для публікації пізніше; потоки обробки при цьому не блокуються, тож пропускна здатність
-     *                     антифроду не обмежується кількістю споживачів. 0 - без затримки.
+     * @param extraLatency artificial decision delay (fraud.extra-latency / FRAUD_EXTRA_LATENCY_MS), modelling slow scoring
+     *                     (an ML model, an external provider). The decision commits at once and the reply only becomes
+     *                     publishable later, so no consumer thread is blocked and fraud throughput is not limited by the
+     *                     number of consumers. 0: no delay.
      */
     public OutboxService(OutboxEventRepository repository, ObjectMapper mapper, OutboxTracing tracing,
                          ApplicationEventPublisher events, @Value("${fraud.extra-latency:0ms}") Duration extraLatency) {
@@ -39,8 +39,8 @@ public class OutboxService {
     }
 
     /**
-     * MANDATORY: виклик поза транзакцією зміни стану кидає виняток. Це і є гарантія патерну Outbox:
-     * результат перевірки й відповідь про нього фіксуються або відкочуються разом.
+     * MANDATORY: calling this outside the transaction of the state change throws. That is the outbox guarantee: the check
+     * result and the reply about it commit or roll back together.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void enqueue(UUID eventId, String topic, String key, String eventType, Object payload) {
@@ -52,7 +52,7 @@ public class OutboxService {
                 event.setNotBefore(now.plus(extraLatency));
             }
             repository.save(event);
-            // publisher прокинеться після коміту (або тоді, коли подія стане доступною)
+            // the publisher wakes up after the commit (or when the event becomes available)
             events.publishEvent(extraLatency.isZero() ? OutboxEnqueued.INSTANCE : new OutboxEnqueued(extraLatency));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Cannot serialize " + eventType, e);

@@ -4,14 +4,14 @@ import ua.edu.transfer.transfers.domain.TransferStatus;
 
 import java.util.Optional;
 
-/** Команда, яку оркестратор відправляє учаснику. Для кожного стану очікування рівно одна. */
+/** A command the orchestrator sends to a participant; exactly one per waiting state. */
 public enum SagaCommand {
     CHECK_FRAUD("CheckFraud"),
     RESERVE_FUNDS("ReserveFunds"),
     CREDIT_BENEFICIARY("CreditBeneficiary"),
     CONFIRM_DEBIT("ConfirmDebit"),
     RELEASE_FUNDS("ReleaseFunds"),
-    // v3: зарахування отримувачу і списання з резерву відправника однією локальною транзакцією account-service
+    // v3: credit the beneficiary and debit the sender's reservation in one local transaction of account-service
     SETTLE_TRANSFER("SettleTransfer");
 
     private final String wireName;

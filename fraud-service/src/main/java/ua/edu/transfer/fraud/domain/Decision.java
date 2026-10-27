@@ -1,6 +1,6 @@
 package ua.edu.transfer.fraud.domain;
 
-/** Рішення антифроду. Назви подій - як у SagaMessageType transfer-service. */
+/** Fraud decision. Event names as in transfer-service's SagaMessageType. */
 public enum Decision {
     APPROVE("FraudApproved"),
     REVIEW("FraudReview"),

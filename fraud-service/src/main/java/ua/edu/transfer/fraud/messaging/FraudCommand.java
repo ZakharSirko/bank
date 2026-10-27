@@ -11,9 +11,9 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Команда з fraud.commands - дзеркало CommandMessage з transfer-service (commandType = "CheckFraud").
- * commandId однаковий у всіх повторах команди: за ним дедуплікуємо. initiatorId може бути відсутнім
- * у старих повідомленнях - тоді частота рахується за рахунком-відправником. Невідомі поля ігноруються.
+ * A command from fraud.commands; mirrors CommandMessage of transfer-service (commandType = "CheckFraud"). commandId is
+ * the same in every retry: deduplication key. initiatorId may be missing in old messages; velocity is then counted per
+ * source account. Unknown fields are ignored.
  */
 public record FraudCommand(
         @NotNull UUID commandId,
@@ -32,7 +32,7 @@ public record FraudCommand(
     public record Amount(@NotNull @Positive BigDecimal value, @NotNull CurrencyCode currency) {
     }
 
-    /** Чиї перекази рахуємо разом (частота, відомі отримувачі). */
+    /** Whose transfers are counted together (velocity, known recipients). */
     public UUID initiatorKey() {
         return initiatorId != null ? initiatorId : sourceAccountId;
     }

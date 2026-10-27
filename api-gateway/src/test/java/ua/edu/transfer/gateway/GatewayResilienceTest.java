@@ -27,8 +27,8 @@ import static org.springframework.security.test.web.reactive.server.SecurityMock
 import static ua.edu.transfer.gateway.TestTokens.bearer;
 
 /**
- * Circuit breaker і retry. Пороги зменшено, щоб breaker відкривався за кілька запитів, таймаут - 1 с.
- * Кожен сценарій використовує свій сервіс: breaker-и незалежні (по одному на сервіс).
+ * Circuit breaker and retry. Thresholds are lowered so the breaker opens after a few requests; the timeout is 1 s. Each
+ * scenario uses its own service: the breakers are independent (one per service).
  */
 @SpringBootTest(properties = {
         "resilience4j.timelimiter.configs.default.timeout-duration=1s",
@@ -50,7 +50,7 @@ class GatewayResilienceTest {
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("gateway.services.account", () -> ACCOUNT.uri().toString());
         registry.add("gateway.services.transfer", () -> TRANSFER.uri().toString());
-        registry.add("gateway.services.transaction", () -> "http://127.0.0.1:" + CLOSED_PORT); // ніхто не слухає
+        registry.add("gateway.services.transaction", () -> "http://127.0.0.1:" + CLOSED_PORT); // nobody listening
         registry.add("spring.data.redis.host", redis::getHost);
         registry.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
     }
@@ -120,7 +120,7 @@ class GatewayResilienceTest {
     void failingService_opensCircuit_thenRequestsAreRejectedWithoutReachingIt() {
         TRANSFER.respond(r -> new StubService.Reply(503, "", 0));
 
-        for (int i = 0; i < 4; i++) { // POST: без retry, кожен запит - один виклик і одна помилка
+        for (int i = 0; i < 4; i++) { // POST: no retry, each request is one call and one error
             client.post().uri("/api/v1/transfers").header(HttpHeaders.AUTHORIZATION, USER)
                     .contentType(MediaType.APPLICATION_JSON).bodyValue("{}").exchange()
                     .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);

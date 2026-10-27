@@ -18,23 +18,23 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Пакетна обробка команд саги: усі записи пачки - в одній транзакції (один commit і fsync WAL замість N). Ідемпотентність
- * кожного запису лишається як була: processed_messages у тій самій транзакції.
+ * Batch processing of saga commands: all records of a batch in one transaction (one commit and WAL fsync instead of N).
+ * Per-record idempotency is unchanged: processed_messages is written in the same transaction.
  * <p>
- * Транзакція пачки спершу блокує все, що зачеплять її записи ({@link BatchLock}): рахунки одним запитом у порядку id,
- * потім резерви переказів у порядку id. Пачки різних партицій (зарахування - за рахунком отримувача, зняття резерву - за
- * рахунком відправника) інакше брали б ті самі рахунки й резерви в різному порядку і взаємоблокувалися б. Записи всередині
- * пачки нових замків уже не чекають: усі потрібні рядки взято наперед.
+ * The batch transaction first locks everything its records will touch ({@link BatchLock}): accounts in one query in id
+ * order, then the reservations in transfer-id order. Batches of different partitions (credits keyed by beneficiary,
+ * releases by sender) would otherwise take the same accounts and reservations in different orders and deadlock. Records
+ * inside the batch never wait for new locks: every row they need is already held.
  * <p>
- * <b>Бюджет рахунків</b> (app.saga.batch.max-distinct-accounts, 0 - без обмеження): отримана пачка ділиться на під-пачки,
- * у кожній не більше стількох різних рахунків, і кожна під-пачка - окрема транзакція. Замки рахунків тримаються лише до
- * коміту своєї під-пачки, тож пачки інших партицій чекають на спільних (гарячих) рахунках коротше - ціною більшої
- * кількості комітів. Порядок записів зберігається: під-пачки йдуть послідовно в тому самому потоці.
+ * <b>Account budget</b> (app.saga.batch.max-distinct-accounts, 0 = unlimited): the batch is split into sub-batches with at
+ * most that many distinct accounts, each in its own transaction. Account locks are held only until the sub-batch commits,
+ * so batches of other partitions wait less on shared (hot) accounts, at the cost of more commits. Record order is kept:
+ * sub-batches run one after another on the same thread.
  * <p>
- * Якщо хоч один запис падає, транзакція (під-)пачки відкочується повністю, і її записи обробляються поодинці, кожен у
- * власній транзакції (як до пакетної обробки). Успішні фіксуються, а на першому збійному кидається
- * {@link BatchListenerFailedException} з його індексом у всій отриманій пачці: обробник помилок фіксує офсети до нього, а
- * повторює (чи відправляє в DLT) лише його.
+ * If any record fails, the (sub-)batch transaction rolls back completely and its records are processed one by one, each
+ * in its own transaction. Successful ones commit; the first failing one throws {@link BatchListenerFailedException} with
+ * its index in the whole received batch, so the error handler commits offsets before it and retries (or dead-letters)
+ * only that record.
  */
 @Component
 public class BatchProcessing {
@@ -60,13 +60,13 @@ public class BatchProcessing {
         void handle(ConsumerRecord<String, String> record) throws Exception;
     }
 
-    /** Блокує рядки, які зачеплять записи пачки, у сталому порядку - до першого запису, у транзакції пачки. */
+    /** Locks the rows the batch will touch, in a stable order, before the first record, in the batch transaction. */
     @FunctionalInterface
     public interface BatchLock {
         void lock(List<ConsumerRecord<String, String>> records);
     }
 
-    /** Рахунки, які заблокує запис (для бюджету під-пачок); запис, що не розбирається, - порожньо. */
+    /** Accounts the record will lock (for the sub-batch budget); empty for a record that does not parse. */
     @FunctionalInterface
     public interface RecordAccounts {
         Collection<UUID> of(ConsumerRecord<String, String> record);
@@ -85,7 +85,9 @@ public class BatchProcessing {
         }
     }
 
-    /** Під-пачки в порядку записів: нова починається, коли наступний запис вивів би кількість рахунків за бюджет. */
+    /**
+     * Sub-batches in record order: a new one starts when the next record would push the account count over the budget.
+     */
     List<List<ConsumerRecord<String, String>>> split(List<ConsumerRecord<String, String>> records, RecordAccounts accounts) {
         if (maxDistinctAccounts <= 0 || records.size() <= 1) {
             return List.of(records);
@@ -148,7 +150,9 @@ public class BatchProcessing {
         return e instanceof RecordFailedException ? e.getCause() : e;
     }
 
-    /** Перевірений виняток обробника запису (напр. JsonProcessingException) - причина зберігається для класифікації. */
+    /**
+     * A checked exception of the record handler (e.g. JsonProcessingException); kept as the cause for classification.
+     */
     static final class RecordFailedException extends RuntimeException {
         RecordFailedException(Exception cause) {
             super(cause);

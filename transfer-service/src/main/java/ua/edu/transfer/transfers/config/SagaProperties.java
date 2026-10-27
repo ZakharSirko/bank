@@ -11,9 +11,9 @@ public record SagaProperties(
         @DefaultValue("5") int maxAttempts,
         @DefaultValue("2m") Duration maxBackoff,
         @DefaultValue("50") int scanBatchSize,
-        // v2: скільки переказ може «мовчати» в одному стані, перш ніж watchdog позначить його ACTION_REQUIRED
+        // v2: how long a transfer may stay silent in one state before the watchdog marks it ACTION_REQUIRED
         @DefaultValue("60s") Duration choreographyStallTimeout,
-        // допуск: скільки саг можуть одночасно чекати на учасників; більше - нові перекази отримують 429 (0 - без обмеження)
+        // admission: how many sagas may wait for participants at once; beyond that new transfers get 429 (0 = unlimited)
         @DefaultValue("500") int maxInFlight
 ) {
 }

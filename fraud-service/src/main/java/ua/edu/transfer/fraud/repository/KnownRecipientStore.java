@@ -7,7 +7,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Отримувачі, яким ініціатор уже успішно переказував. Запис ідемпотентний (ON CONFLICT DO NOTHING). */
+/** Recipients the initiator has already transferred to successfully. Writes are idempotent (ON CONFLICT DO NOTHING). */
 @Component
 public class KnownRecipientStore {
 
@@ -24,7 +24,7 @@ public class KnownRecipientStore {
         return Boolean.TRUE.equals(known);
     }
 
-    /** @return true, якщо отримувач з'явився вперше */
+    /** @return true when the recipient appears for the first time */
     public boolean remember(UUID initiatorKey, UUID destination, Instant completedAt) {
         return jdbc.update("""
                 INSERT INTO known_recipients (initiator_key, destination_account_id, first_completed_at)

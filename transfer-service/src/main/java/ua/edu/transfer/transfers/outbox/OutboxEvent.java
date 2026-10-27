@@ -51,7 +51,7 @@ public class OutboxEvent implements OutboxMessage {
         this.createdAt = createdAt;
     }
 
-    /** W3C traceparent span-а, у якому подію записано (OutboxTracing); null - без трасування. */
+    /** W3C traceparent of the span that wrote the event (OutboxTracing); null without tracing. */
     public void setTraceparent(String traceparent) { this.traceparent = traceparent; }
 
     public String getTraceparent() { return traceparent; }

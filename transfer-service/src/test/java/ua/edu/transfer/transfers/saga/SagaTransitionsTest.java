@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static ua.edu.transfer.transfers.domain.TransferStatus.*;
 import static ua.edu.transfer.transfers.saga.SagaMessageType.*;
 
-/** Чисті unit-тести машини станів: без Spring, БД і Kafka. */
+/** Plain unit tests of the state machine: no Spring, database or Kafka. */
 class SagaTransitionsTest {
 
     private static TransferStatus apply(TransferStatus from, SagaMessageType message) {
@@ -42,7 +42,7 @@ class SagaTransitionsTest {
     void participantRefusalToDebitOrRelease_goesToOperator() {
         assertEquals(ACTION_REQUIRED, apply(COMPLETING, DEBIT_FAILED));
         assertEquals(ACTION_REQUIRED, apply(COMPENSATING, RELEASE_FAILED));
-        assertTrue(SagaTransitions.next(CREDITING, DEBIT_FAILED).isEmpty());     // не на тому кроці
+        assertTrue(SagaTransitions.next(CREDITING, DEBIT_FAILED).isEmpty());     // wrong step
         assertTrue(SagaTransitions.next(COMPLETING, RELEASE_FAILED).isEmpty());
         assertEquals(Optional.of(DEBIT_FAILED), SagaMessageType.fromParticipantWire("DebitFailed"));
         assertEquals(Optional.of(RELEASE_FAILED), SagaMessageType.fromParticipantWire("ReleaseFailed"));
@@ -75,8 +75,8 @@ class SagaTransitionsTest {
 
     @Test
     void manualResolution_isAcceptedOnlyInActionRequired_andOnlyFromOperator() {
-        assertEquals(CREDITING, apply(ACTION_REQUIRED, MANUAL_COMPLETE));      // знову зарахування (ідемпотентне) і списання
-        assertEquals(COMPENSATING, apply(ACTION_REQUIRED, MANUAL_ROLLBACK));   // зняття резерву
+        assertEquals(CREDITING, apply(ACTION_REQUIRED, MANUAL_COMPLETE));      // credit again (idempotent) and debit
+        assertEquals(COMPENSATING, apply(ACTION_REQUIRED, MANUAL_ROLLBACK));   // release the reservation
         for (TransferStatus status : TransferStatus.values()) {
             if (status == ACTION_REQUIRED) continue;
             assertTrue(SagaTransitions.next(status, MANUAL_COMPLETE).isEmpty(), status + " + MANUAL_COMPLETE");
@@ -99,13 +99,13 @@ class SagaTransitionsTest {
     void staleOrUnexpectedMessages_areIgnored() {
         assertTrue(SagaTransitions.next(CREDITING, DEBITED).isEmpty());
         assertTrue(SagaTransitions.next(RESERVING, CREDITED).isEmpty());
-        assertTrue(SagaTransitions.next(COMPLETING, FUNDS_RESERVED).isEmpty()); // запізніла відповідь
+        assertTrue(SagaTransitions.next(COMPLETING, FUNDS_RESERVED).isEmpty()); // a late reply
         assertTrue(SagaTransitions.next(FRAUD_CHECK, FUNDS_RESERVED).isEmpty());
     }
 
     @Test
     void everyMessageTypeIsUsedInSomeTransition() {
-        // v1 (оркестрація, і проєкція v2) або v3 (RASS: Settled / SettleFailed є лише там)
+        // v1 (orchestration, and the v2 projection) or v3 (RASS: Settled / SettleFailed exist only there)
         for (SagaMessageType message : SagaMessageType.values()) {
             boolean used = Arrays.stream(TransferStatus.values())
                     .anyMatch(status -> SagaTransitions.next(status, message).isPresent()
@@ -119,7 +119,7 @@ class SagaTransitionsTest {
     void everyWaitingStatusHasACommand_andOnlyWaitingStatuses() {
         for (TransferStatus status : TransferStatus.values()) {
             if (status == SCREENING) {
-                // v3: чекає ДВОХ відповідей (антифрод і резерв) - команди обирає RassSaga, а не forStatus
+                // v3 waits for TWO replies (fraud and reservation): RassSaga picks the commands, not forStatus
                 assertTrue(status.isWaitingForParticipant());
                 assertTrue(SagaCommand.forStatus(status).isEmpty());
                 continue;

@@ -22,7 +22,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static ua.edu.transfer.history.TestJwt.*;
 
-/** Матриця доступу до історії: клієнт бачить лише рахунки, власником яких його вказала подія account-service. */
+/** History access matrix: a client sees only accounts whose owner, per the account-service event, it is. */
 @SpringBootTest(properties = {"spring.kafka.listener.auto-startup=false", "spring.kafka.admin.auto-create=false",
         "app.cache.enabled=false"})
 @AutoConfigureMockMvc
@@ -43,7 +43,7 @@ class TransactionSecurityIntegrationTest {
         repository.deleteAll();
     }
 
-    /** Запис від імені оператора (так само, як із події account-service): власник рахунку - owner. */
+    /** Written as an operator (as from an account-service event): the account owner is owner. */
     private String ingest(UUID account, UUID owner) throws Exception {
         String body = mvc.perform(post("/api/v1/transactions").with(operator()).contentType(MediaType.APPLICATION_JSON)
                         .content("""

@@ -8,7 +8,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static ua.edu.transfer.fraud.rules.RulesFixture.*;
 
-/** Агрегація score з усіх правил і рішення за порогами 50 / 100. */
+/** Score aggregation over all rules and the decision at thresholds 50 / 100. */
 class RiskEngineTest {
 
     final FraudProperties props = properties();

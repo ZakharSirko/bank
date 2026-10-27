@@ -25,8 +25,8 @@ import java.net.URI;
 import java.util.UUID;
 
 /**
- * Доступ: CLIENT - лише власні рахунки (ownerId = sub токена); OPERATOR/ADMIN - усі рахунки,
- * зміна статусу (блокування) - лише вони. Правила - в {@link AccountAccess}.
+ * Access: CLIENT only its own accounts (ownerId = token sub); OPERATOR/ADMIN all accounts, and only they change the
+ * status (blocking). Rules: {@link AccountAccess}.
  */
 @RestController
 @RequestMapping("/api/v1/accounts")
@@ -72,7 +72,7 @@ public class AccountControllerV1 {
             @ParameterObject @PageableDefault(size = 20, sort = "createdAt",
                     direction = Sort.Direction.DESC) Pageable pageable,
             Authentication authentication) {
-        AccountFilter visible = access.restrict(filter, authentication); // клієнт бачить лише свої
+        AccountFilter visible = access.restrict(filter, authentication); // a client sees only its own
         return PageResponse.from(service.search(visible, pageable).map(AccountMapper::toV1));
     }
 

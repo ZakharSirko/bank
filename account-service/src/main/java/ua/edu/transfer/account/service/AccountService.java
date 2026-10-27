@@ -107,9 +107,9 @@ public class AccountService {
     public void close(UUID id) {lockForStatusChange(id).changeStatus(AccountStatus.CLOSED);}
 
     /**
-     * Зміна статусу: рядок рахунку, потім ексклюзивний advisory-замок - чекає на відкладені зарахування в дорозі (вони
-     * перевіряють статус без замка рядка), після нього сума незгорнутих зарахувань уже остаточна (закрити рахунок можна
-     * лише без них).
+     * Status change: the account row, then the exclusive advisory lock, which waits for deferred credits in flight (they
+     * check the status without the row lock); after it the sum of unapplied credits is final (an account can only be
+     * closed without any).
      */
     private Account lockForStatusChange(UUID id) {
         Account account = repository.lockById(id).orElseThrow(() -> new AccountNotFoundException(id));

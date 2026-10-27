@@ -17,15 +17,17 @@ import org.springframework.kafka.support.ExponentialBackOffWithMaxRetries;
 @EnableConfigurationProperties(TopicProperties.class)
 public class KafkaConfig {
 
-    /** Партицій на топік (app.kafka.partitions): межа паралельності споживачів однієї групи. Ключ запису (transferId /
-     *  accountId) визначає партицію, тож порядок подій одного переказу зберігається за будь-якої кількості. */
+    /**
+     * Partitions per topic (app.kafka.partitions): the parallelism limit of one consumer group. The record key
+     * (transferId / accountId) picks the partition, so the events of one transfer stay ordered with any count.
+     */
     private final int partitions;
 
     public KafkaConfig(@Value("${app.kafka.partitions:12}") int partitions) {
         this.partitions = partitions;
     }
 
-    // Ті самі топіки оголошує transfer-service; створення ідемпотентне, хто стартує першим, той і створює.
+    // transfer-service declares the same topics; creation is idempotent, whoever starts first creates them.
     @Bean
     NewTopic accountCommandsTopic(TopicProperties t) {
         return topic(t.accountCommands());
@@ -36,7 +38,7 @@ public class KafkaConfig {
         return topic(t.accountReplies());
     }
 
-    /** v2 (хореографія): події саги переказу (створює й transfer-service; оголошення ідемпотентне). */
+    /** v2 (choreography): saga events of a transfer (also declared by transfer-service, idempotently). */
     @Bean
     NewTopic choreographyTopic(TopicProperties t) {
         return topic(t.choreography());
@@ -47,16 +49,16 @@ public class KafkaConfig {
         return topic(t.transactionEvents());
     }
 
-    /** DLT мусить мати не менше партицій, ніж джерело: за замовчуванням запис іде в ту саму партицію. */
+    /** A DLT needs at least as many partitions as its source: by default a record goes to the same partition. */
     @Bean
     NewTopic accountCommandsDlt(TopicProperties t) {
         return topic(t.accountCommands() + ".DLT");
     }
 
     /**
-     * Тимчасові збої (БД недоступна, блокування): 4 повтори з експоненційною паузою, потім у DLT.
-     * Отруйні повідомлення (биті JSON, не пройшла валідація): без повторів одразу в DLT.
-     * Бізнес-відмови (брак коштів тощо) не є винятками: це відповіді оркестратору.
+     * Transient failures (database down, lock timeouts): 4 retries with exponential backoff, then the DLT.
+     * Poison messages (broken JSON, failed validation): straight to the DLT, no retries.
+     * Business refusals (insufficient funds etc.) are not exceptions: they are replies to the orchestrator.
      */
     @Bean
     DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<Object, Object> template) {

@@ -4,9 +4,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Контракт відповіді в account.replies. transfer-service читає {eventId, eventType, transferId, reason};
- * accountId та occurredAt потрібні для діагностики. eventId детермінований від commandId,
- * тож повторна відправка тієї самої відповіді дедуплікується оркестратором.
+ * Contract of account.replies. transfer-service reads {eventId, eventType, transferId, reason}; accountId and occurredAt
+ * are for diagnostics. eventId derives from commandId, so a re-sent reply is deduplicated by the orchestrator.
  */
 public record SagaReply(
         UUID eventId,

@@ -23,12 +23,12 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Оркестратор саги переказу.
+ * Transfer saga orchestrator.
  * <ul>
- *   <li>Кожен метод - одна транзакція: зміна стану, запис в історію, запис у outbox і (для відповідей)
- *       відмітка "повідомлення оброблено" фіксуються разом.</li>
- *   <li>Переказ блокується (SELECT ... FOR UPDATE), тому відповіді, дублікати й сканер таймаутів
- *       для одного переказу виконуються послідовно.</li>
+ *   <li>Each method is one transaction: the state change, the history entry, the outbox messages and (for replies) the
+ *       "processed" mark commit together.</li>
+ *   <li>The transfer row is locked (SELECT ... FOR UPDATE), so replies, duplicates and the timeout scanner for one
+ *       transfer run one at a time.</li>
  * </ul>
  */
 @Service
@@ -64,7 +64,7 @@ public class TransferSagaService {
         this.backlog = backlog;
     }
 
-    /** Обробка відповіді учасника (з Kafka). Безпечна до повторної доставки й до запізнілих відповідей. */
+    /** Handles a participant reply (from Kafka). Safe against redelivery and late replies. */
     @Transactional
     public HandleResult handle(UUID messageId, UUID transferId, SagaMessageType type, String reason) {
         Optional<Transfer> found = transfers.lockById(transferId);
@@ -95,7 +95,7 @@ public class TransferSagaService {
         return HandleResult.APPLIED;
     }
 
-    /** Рішення оператора для переказу в MANUAL_REVIEW. */
+    /** Operator decision for a transfer in MANUAL_REVIEW. */
     @Transactional
     public Transfer review(UUID transferId, ReviewDecision decision, String comment) {
         Transfer t = transfers.lockById(transferId).orElseThrow(() -> new TransferNotFoundException(transferId));
@@ -116,7 +116,7 @@ public class TransferSagaService {
         return t;
     }
 
-    /** v2: подія учасника хореографії -> статус переказу (проєкція). */
+    /** v2: a choreography participant event -> transfer status (projection). */
     @Transactional
     public HandleResult handleChoreography(UUID eventId, UUID transferId, SagaMessageType type, String reason) {
         Optional<Transfer> found = transfers.lockById(transferId);
@@ -131,8 +131,8 @@ public class TransferSagaService {
     }
 
     /**
-     * Ручне розв'язання переказу в ACTION_REQUIRED (оператор після звірки стану на боці рахунків).
-     * Новий раунд команд (нові commandId), запис аудиту і перехід: COMPLETE -> CREDITING, ROLLBACK -> COMPENSATING.
+     * Manual resolution of a transfer in ACTION_REQUIRED (by an operator, after checking the account side).
+     * A new command round (new commandIds), an audit row and the transition: COMPLETE -> CREDITING, ROLLBACK -> COMPENSATING.
      */
     @Transactional
     public Transfer resolve(UUID transferId, TransferResolution.Action action, String comment, UUID operatorId) {
@@ -142,7 +142,7 @@ public class TransferSagaService {
                     + "; manual resolution is possible only in ACTION_REQUIRED");
         }
         if (t.getSagaVersion() == SagaVersion.CHOREOGRAPHY) {
-            // у хореографії немає координатора, який повторив би кроки: лише звірка й виправлення вручну
+            // choreography has no coordinator to repeat steps: only manual reconciliation and correction
             throw new ConflictException("Manual resolution is not available for v2 (choreography) transfers");
         }
         SagaMessageType type = action == TransferResolution.Action.COMPLETE
@@ -164,9 +164,9 @@ public class TransferSagaService {
     }
 
     /**
-     * Сканер таймаутів: учасник не відповів вчасно. Спершу повторюємо команду (вона ідемпотентна за commandId),
-     * після вичерпання спроб ескалюємо за правилами {@link #escalate}.
-     * @return скільки переказів оброблено
+     * Timeout scanner: a participant did not reply in time. The command is re-sent first (idempotent by commandId); once the
+     * attempts are exhausted it escalates by the rules of {@link #escalate}.
+     * @return number of transfers handled
      */
     @Transactional
     public int retryDueTransfers() {
@@ -195,18 +195,18 @@ public class TransferSagaService {
     }
 
     /**
-     * Що робити, коли відповіді немає навіть після повторів. Правило: автоматично відкочуємо лише те,
-     * що безпечно відкотити; коли результат невідомий, не вгадуємо, а віддаємо оператору.
+     * What to do when there is still no reply after the retries. Rule: roll back automatically only what is safe to roll
+     * back; when the outcome is unknown, do not guess, hand the transfer to an operator.
      */
     private void escalate(Transfer t) {
         log.error("Transfer {} stuck in {} after {} attempts", t.getId(), t.getStatus(), t.getAttempts());
         switch (t.getStatus()) {
-            // Антифрод недоступний: fallback-політика "на ручну перевірку" (NFR-05), гроші ще не чіпали.
+            // Fraud check unavailable: fallback policy "manual review" (NFR-05); no money has moved yet.
             case FRAUD_CHECK -> transition(t, TransferStatus.MANUAL_REVIEW, "FRAUD_UNAVAILABLE");
-            // Резерв міг пройти, а відповідь загубилась: знімаємо резерв (ReleaseFunds ідемпотентна).
+            // The reservation may have succeeded with the reply lost: release it (ReleaseFunds is idempotent).
             case RESERVING -> transition(t, TransferStatus.COMPENSATING, "RESERVE_TIMEOUT");
-            // Зарахування / фіналізація / зняття резерву: стан на боці учасника невідомий.
-            // Відкат може задвоїти гроші, тому саму сагу зупиняємо й віддаємо на звірку.
+            // Credit / debit / release: the participant's state is unknown.
+            // A rollback could double the money, so the saga stops here and goes to reconciliation.
             case CREDITING, COMPLETING, COMPENSATING ->
                     transition(t, TransferStatus.ACTION_REQUIRED, t.getStatus().name() + "_UNCONFIRMED");
             default -> { }
@@ -220,20 +220,20 @@ public class TransferSagaService {
 
     static String effectiveReason(Transfer t, SagaMessageType type, TransferStatus to, String reason) {
         if (to == TransferStatus.ACTION_REQUIRED) {
-            // оператору видно і що не вдалося, і чому: DEBIT_FAILED:NO_RESERVATION
+            // the operator sees both what failed and why: DEBIT_FAILED:NO_RESERVATION
             return reason == null || reason.isBlank() ? type.name() : type.name() + ":" + reason;
         }
         if (reason != null && !reason.isBlank()) {
             return reason;
         }
         return switch (to) {
-            case FAILED -> t.getReason(); // причина збою, збережена при переході в COMPENSATING
+            case FAILED -> t.getReason(); // the failure reason saved when entering COMPENSATING
             case REJECTED, COMPENSATING, MANUAL_REVIEW -> type.name();
             default -> null;
         };
     }
 
-    /** Експоненційна пауза між повторами: stepTimeout * 2^attempt, але не більше maxBackoff. */
+    /** Exponential backoff between retries: stepTimeout * 2^attempt, capped at maxBackoff. */
     private Duration backoff(int attempt) {
         Duration d = backlog.stepTimeout().multipliedBy(1L << Math.min(attempt, 16));
         return d.compareTo(props.maxBackoff()) > 0 ? props.maxBackoff() : d;

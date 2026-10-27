@@ -43,9 +43,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static ua.edu.transfer.transfers.saga.SagaMessageType.*;
 
 /**
- * v2 (хореографія) і v3 (RASS) на реальному PostgreSQL. Kafka вимкнена: відповіді/події учасників подаємо напряму,
- * надіслане читаємо з outbox. ε-greedy з ε = 0 - режим v3 визначається лише моделлю (детерміновано; Thompson sampling
- * перевіряється в RassModelTest із генератором із зерном).
+ * v2 (choreography) and v3 (RASS) on real PostgreSQL. Kafka is off: participant replies/events are fed in directly and
+ * the sent messages are read from the outbox. Epsilon-greedy with epsilon = 0, so the v3 mode comes from the model alone
+ * (deterministic; Thompson sampling is covered by RassModelTest with a seeded generator).
  */
 @SpringBootTest(properties = {
         "outbox.publisher.enabled=false",
@@ -72,10 +72,10 @@ class SagaVersionsIntegrationTest {
 
     @BeforeEach
     void clean() {
-        risk.reset();   // статистика ризику записується пачками: нічого з попереднього тесту не запишеться після TRUNCATE
+        risk.reset();   // risk statistics are written in batches: nothing from the previous test gets written after TRUNCATE
         jdbc.execute("TRUNCATE processed_messages, outbox_events, transfer_history, transfer_resolutions, transfers, saga_risk_stats CASCADE");
         risk.reset();
-        costs.reset(); // ΔL і C_comp - початкові (у тестах учасники «відповідають» за мілісекунди)
+        costs.reset(); // dL and C_comp at their initial values (participants "reply" within milliseconds in tests)
     }
 
     private UUID create(SagaVersion version, String amount) {
@@ -100,14 +100,14 @@ class SagaVersionsIntegrationTest {
         return jdbc.queryForList("SELECT event_type FROM outbox_events WHERE topic = ? ORDER BY id", String.class, topic);
     }
 
-    // ============================== v2: хореографія ==============================
+    // ============================== v2: choreography ==============================
 
     @Test
     void v2_publishesTransferRequested_noCommands_statusIsAProjectionOfEvents() {
         UUID id = create(SagaVersion.CHOREOGRAPHY, "300.00");
 
         assertEquals(List.of("TransferRequested"), outbox("transfer.choreography"));
-        assertTrue(outbox("fraud.commands").isEmpty() && outbox("account.commands").isEmpty(), "координатора немає");
+        assertTrue(outbox("fraud.commands").isEmpty() && outbox("account.commands").isEmpty(), "there is no coordinator");
         assertEquals(TransferStatus.FRAUD_CHECK, get(id).getStatus());
 
         event(id, FRAUD_APPROVED, null);
@@ -119,8 +119,8 @@ class SagaVersionsIntegrationTest {
         Transfer t = get(id);
         assertEquals(TransferStatus.COMPLETED, t.getStatus());
         assertNotNull(t.getCompletedAt());
-        assertTrue(outbox("account.commands").isEmpty(), "transfer-service нічого не наказував учасникам");
-        assertTrue(outbox("transfer.events").contains("TransferCompleted"), "fraud-service дізнається про відомого отримувача");
+        assertTrue(outbox("account.commands").isEmpty(), "transfer-service gave the participants no commands");
+        assertTrue(outbox("transfer.events").contains("TransferCompleted"), "fraud-service learns about the known recipient");
     }
 
     @Test
@@ -143,9 +143,9 @@ class SagaVersionsIntegrationTest {
         assertEquals(1, saga.retryDueTransfers());
         assertEquals(TransferStatus.ACTION_REQUIRED, get(id).getStatus());
         assertEquals("STALLED_IN_FRAUD_CHECK", get(id).getReason());
-        assertTrue(outbox("fraud.commands").isEmpty(), "watchdog нічого не повторює");
+        assertTrue(outbox("fraud.commands").isEmpty(), "the watchdog repeats nothing");
 
-        event(id, FRAUD_APPROVED, null);                    // fraud-service відновився: подія прийшла пізно
+        event(id, FRAUD_APPROVED, null);                    // fraud-service recovered: the event arrived late
         assertEquals(TransferStatus.RESERVING, get(id).getStatus());
     }
 
@@ -160,7 +160,7 @@ class SagaVersionsIntegrationTest {
         assertEquals(List.of("TransferRequested", "ReviewApproved"), outbox("transfer.choreography"));
 
         assertEquals(HandleResult.IGNORED, saga.handle(UUID.randomUUID(), id, FRAUD_APPROVED, null),
-                "відповіді на командні топіки v2 не стосуються");
+                "replies on command topics do not concern v2");
         jdbc.update("UPDATE transfers SET status = 'ACTION_REQUIRED' WHERE id = ?", id);
         assertThrows(ConflictException.class,
                 () -> saga.resolve(id, TransferResolution.Action.COMPLETE, "x", TestJwt.OPERATOR));
@@ -170,7 +170,7 @@ class SagaVersionsIntegrationTest {
 
     @Test
     void v3_lowRisk_speculates_fraudAndReserveTogether_thenOneAtomicSettlement() {
-        UUID id = create(SagaVersion.PARALLEL, "1000.00");      // апріорі p̂ = 0.1 < p* -> SPECULATIVE
+        UUID id = create(SagaVersion.PARALLEL, "1000.00");      // prior p-hat = 0.1 < p* -> SPECULATIVE
 
         Transfer t = get(id);
         assertEquals("SPECULATIVE", t.getSagaMode());
@@ -178,7 +178,7 @@ class SagaVersionsIntegrationTest {
         assertEquals("1k-10k|new", t.getRiskBucket());
         assertEquals(0, new BigDecimal("0.10000").compareTo(t.getRiskEstimate()));
         assertEquals(List.of("CheckFraud"), outbox("fraud.commands"));
-        assertEquals(List.of("ReserveFunds"), outbox("account.commands"), "резерв - одночасно з антифродом");
+        assertEquals(List.of("ReserveFunds"), outbox("account.commands"), "the reservation goes out together with the fraud check");
 
         reply(id, FUNDS_RESERVED, null);
         assertEquals(TransferStatus.SCREENING, get(id).getStatus());
@@ -188,10 +188,10 @@ class SagaVersionsIntegrationTest {
         reply(id, SETTLED, null);
 
         assertEquals(TransferStatus.COMPLETED, get(id).getStatus());
-        risk.flush();   // спостереження записуються пачками (saga.v3.stats-flush-ms)
+        risk.flush();   // observations are written in batches (saga.v3.stats-flush-ms)
         Map<String, Object> stats = jdbc.queryForMap("SELECT alpha, beta, observations FROM saga_risk_stats WHERE bucket = '1k-10k|new'");
         assertEquals(1.0, (Double) stats.get("alpha"), 1e-9);
-        assertEquals(10.0, (Double) stats.get("beta"), 1e-9, "успіх: β0 + γ·0 + 1");
+        assertEquals(10.0, (Double) stats.get("beta"), 1e-9, "success: β0 + γ·0 + 1");
     }
 
     @Test
@@ -207,7 +207,7 @@ class SagaVersionsIntegrationTest {
         Transfer t = get(id);
         assertEquals(TransferStatus.REJECTED, t.getStatus());
         assertEquals("FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100", t.getReason());
-        assertTrue(risk.estimate("1k-10k|new") > 0.1, "невдача: α зростає -> p̂ вище за апріорну");
+        assertTrue(risk.estimate("1k-10k|new") > 0.1, "failure: α grows -> p̂ above the prior");
     }
 
     @Test
@@ -218,11 +218,11 @@ class SagaVersionsIntegrationTest {
         Transfer t = get(id);
         assertEquals("CONSERVATIVE", t.getSagaMode());
         assertEquals(TransferStatus.FRAUD_CHECK, t.getStatus());
-        assertTrue(outbox("account.commands").isEmpty(), "резерв - лише після рішення антифроду");
+        assertTrue(outbox("account.commands").isEmpty(), "the reservation only after the fraud decision");
 
         reply(id, FRAUD_REJECTED, "FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100");
         assertEquals(TransferStatus.REJECTED, get(id).getStatus());
-        assertTrue(outbox("account.commands").isEmpty(), "нічого компенсувати");
+        assertTrue(outbox("account.commands").isEmpty(), "nothing to compensate");
     }
 
     @Test
@@ -233,7 +233,7 @@ class SagaVersionsIntegrationTest {
 
         Transfer t = get(id);
         assertEquals(TransferStatus.MANUAL_REVIEW, t.getStatus());
-        assertNotNull(t.getNextRetryAt(), "резерв утримується не довше review-hold-timeout");
+        assertNotNull(t.getNextRetryAt(), "the reservation is held no longer than review-hold-timeout");
         assertTrue(t.getNextRetryAt().isAfter(Instant.now().plus(Duration.ofHours(23))));
 
         saga.review(id, ReviewDecision.APPROVE, "checked");
@@ -246,7 +246,7 @@ class SagaVersionsIntegrationTest {
         risk.observe("ge50k|new", true);   // α = 1 + 1, β = 9 + 0
         risk.observe("ge50k|new", true);   // α = 1 + 0.99·(2 − 1) + 1 = 2.99, β = 9 + 0.99·0 = 9
         risk.observe("ge50k|new", false);  // α = 1 + 0.99·1.99 = 2.9701, β = 9 + 0 + 1 = 10
-        assertEquals(2.9701 / 12.9701, risk.estimate("ge50k|new"), 1e-9, "рішення бачать спостереження одразу, до запису");
+        assertEquals(2.9701 / 12.9701, risk.estimate("ge50k|new"), 1e-9, "decisions see observations at once, before they are written");
 
         risk.flush();
         Map<String, Object> s = jdbc.queryForMap("SELECT alpha, beta, observations FROM saga_risk_stats WHERE bucket = 'ge50k|new'");
@@ -256,7 +256,7 @@ class SagaVersionsIntegrationTest {
         assertEquals(2.9701 / 12.9701, risk.estimate("ge50k|new"), 1e-9);
     }
 
-    // ============================== ендпоінти версій ==============================
+    // ============================== version endpoints ==============================
 
     @Test
     void endpoints_createTransfersOfEachVersion_readThemViaV1() throws Exception {
@@ -277,7 +277,7 @@ class SagaVersionsIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON).content("""
                         {"sourceAccountId":"%s","destinationAccountId":"%s","amount":{"value":10.00,"currency":"UAH"}}
                         """.formatted(UUID.randomUUID(), UUID.randomUUID()))).andExpect(status().isForbidden());
-        // той самий ключ для іншої версії - інший запит
+        // the same key for another version is another request
         mvc.perform(post("/api/v2/transfers").with(TestJwt.client(TestJwt.CLIENT1)).header("Idempotency-Key", "k-v1")
                 .contentType(MediaType.APPLICATION_JSON).content("""
                         {"sourceAccountId":"%s","destinationAccountId":"%s","amount":{"value":10.00,"currency":"UAH"}}

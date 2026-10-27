@@ -23,9 +23,9 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Споживач команд саги. At-least-once: офсети пачки комітяться після повернення методу;
- * повторна доставка безпечна завдяки processed_messages (дедуплікація за commandId).
- * Пачка (до max-poll-records) - одна транзакція ({@link BatchProcessing}) з наперед заблокованими рахунками й резервами.
+ * Saga command consumer, at-least-once: batch offsets commit after the method returns, and redelivery is safe because of
+ * processed_messages (deduplication by commandId). A batch (up to max-poll-records) is one transaction
+ * ({@link BatchProcessing}) with its accounts and reservations locked up front.
  */
 @Component
 public class AccountCommandListener {
@@ -53,7 +53,7 @@ public class AccountCommandListener {
         batch.process(records, this::accountsOf, this::lockRows, this::onCommand);
     }
 
-    /** Рахунки, які заблокує запис (бюджет під-пачок); запис, що не розбирається, - порожньо. */
+    /** Accounts the record will lock (sub-batch budget); empty for a record that does not parse. */
     Collection<UUID> accountsOf(ConsumerRecord<String, String> record) {
         try {
             return locks.accountsOf(mapper.readValue(record.value(), AccountCommand.class));
@@ -62,14 +62,14 @@ public class AccountCommandListener {
         }
     }
 
-    /** Рядки всіх команд пачки - наперед; запис, що не розбирається, тут пропускається (його відхилить onCommand). */
+    /** Rows of all commands in the batch, up front; unparseable records are skipped here (onCommand rejects them). */
     void lockRows(List<ConsumerRecord<String, String>> records) {
         List<AccountCommand> commands = new ArrayList<>(records.size());
         for (ConsumerRecord<String, String> record : records) {
             try {
                 commands.add(mapper.readValue(record.value(), AccountCommand.class));
             } catch (JsonProcessingException | RuntimeException e) {
-                // отруйний запис: пачка відкотиться на ньому і піде поодинці
+                // poison record: the batch rolls back on it and is retried record by record
             }
         }
         locks.lockFor(commands);
@@ -80,7 +80,7 @@ public class AccountCommandListener {
 
         Set<ConstraintViolation<AccountCommand>> violations = validator.validate(command);
         if (!violations.isEmpty()) {
-            throw new ConstraintViolationException(violations); // отруйне повідомлення -> одразу в DLT
+            throw new ConstraintViolationException(violations); // poison message -> straight to the DLT
         }
 
         CommandResult result = handler.handle(command);

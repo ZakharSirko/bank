@@ -23,11 +23,11 @@ import java.util.random.RandomGenerator;
 import static ua.edu.transfer.transfers.saga.RassTransitions.*;
 
 /**
- * v3 - Risk-Adaptive Speculative Saga (RASS). Для кожного переказу в момент створення обирає режим:
- * SPECULATIVE (антифрод і резерв паралельно, потім атомарний розрахунок) або CONSERVATIVE (послідовно:
- * антифрод, резерв, розрахунок) - за онлайн-оцінкою ризику ({@link RiskEstimator}), виміряними витратами
- * ({@link CostModel}) і правилом {@link ModePolicy}. Після завершення результат переказу оновлює оцінку ризику.
- * Методи викликаються з транзакцій {@link TransferSagaService}.
+ * v3, Risk-Adaptive Speculative Saga (RASS). When a transfer is created it picks a mode: SPECULATIVE (fraud check and
+ * reservation in parallel, then the atomic settlement) or CONSERVATIVE (fraud check, reservation, settlement in sequence),
+ * from the online risk estimate ({@link RiskEstimator}), the measured costs ({@link CostModel}) and the rule
+ * {@link ModePolicy}. The outcome of a finished transfer updates the risk estimate. Called from the transactions of
+ * {@link TransferSagaService}.
  */
 @Component
 public class RassSaga {
@@ -55,17 +55,17 @@ public class RassSaga {
         this.costs = costs;
     }
 
-    /** Для тестів: детермінований генератор (ε-дослідження). */
+    /** For tests: a deterministic generator (epsilon exploration). */
     void random(DoubleSupplier random) {
         this.random = random;
     }
 
-    /** Для тестів: генератор із зерном (Thompson sampling). */
+    /** For tests: a seeded generator (Thompson sampling). */
     void rng(RandomGenerator rng) {
         this.rng = () -> rng;
     }
 
-    /** Рішення про режим для нового переказу (до збереження): режим, p̂, кошик і причина. */
+    /** Mode decision for a new transfer (before it is saved): mode, p-hat, bucket and reason. */
     public Choice choose(BigDecimal amount, ua.edu.transfer.transfers.domain.CurrencyCode currency, boolean knownRecipient) {
         String bucket = risk.bucket(amount, currency, knownRecipient);
         double[] ab = risk.posterior(bucket);
@@ -86,7 +86,7 @@ public class RassSaga {
         }
     }
 
-    /** Перші команди: SPECULATIVE - CheckFraud і ReserveFunds одночасно, CONSERVATIVE - лише CheckFraud. */
+    /** First commands: SPECULATIVE sends CheckFraud and ReserveFunds together, CONSERVATIVE only CheckFraud. */
     void start(Transfer t) {
         messenger.publishCreated(t);
         messenger.sendCommand(t, SagaCommand.CHECK_FRAUD, 0);
@@ -108,7 +108,7 @@ public class RassSaga {
             costs.observeFraudLatency(Duration.between(t.getCreatedAt(), Instant.now()));
         }
         if (type == SagaMessageType.FUNDS_RESERVED && t.getFundsOutcome() == null) {
-            // спекулятивно резерв стартує разом із переказом, послідовно - після рішення антифроду (вхід у RESERVING)
+            // speculative: the reservation starts with the transfer; conservative: after the fraud decision (entering RESERVING)
             Instant started = before == TransferStatus.SCREENING ? t.getCreatedAt() : t.getUpdatedAt();
             costs.observeReserveLatency(Duration.between(started, Instant.now()));
         }
@@ -124,7 +124,7 @@ public class RassSaga {
                 || type == SagaMessageType.FRAUD_REJECTED;
     }
 
-    /** Рішення оператора (MANUAL_REVIEW) або ручне розв'язання (ACTION_REQUIRED). */
+    /** Operator decision (MANUAL_REVIEW) or manual resolution (ACTION_REQUIRED). */
     void operator(Transfer t, SagaMessageType type, String reason) {
         apply(t, next(new State(t.getStatus(), t.getFraudOutcome(), t.getFundsOutcome()), type, reason).orElseThrow());
     }
@@ -133,7 +133,7 @@ public class RassSaga {
         t.recordOutcomes(step.fraud(), step.funds());
         if (step.status() == t.getStatus()) {
             if (!step.keepReason()) {
-                t.noteReason(step.reason());       // SCREENING: один крок відповів, чекаємо другого
+                t.noteReason(step.reason());       // SCREENING: one step replied, waiting for the other
             }
             return;
         }
@@ -151,11 +151,11 @@ public class RassSaga {
         if (status.isWaitingForParticipant()) {
             return now.plus(backlog.stepTimeout());
         }
-        // ручна перевірка зі спекулятивним резервом: кошти утримуються не довше review-hold-timeout
+        // manual review with a speculative reservation: the funds are held no longer than review-hold-timeout
         return status == TransferStatus.MANUAL_REVIEW && RESERVED.equals(funds) ? now.plus(props.reviewHoldTimeout()) : null;
     }
 
-    /** Результат переказу - спостереження для оцінки ризику (рівно один раз на переказ). */
+    /** The transfer's outcome as an observation for the risk estimate (exactly once per transfer). */
     private void observeRisk(Transfer t) {
         if (t.getRiskBucket() == null) {
             return;
@@ -172,11 +172,11 @@ public class RassSaga {
         }
     }
 
-    /** Сканер таймаутів: повтор команд поточного кроку, після вичерпання спроб - ескалація. */
+    /** Timeout scanner: re-sends the current step's commands, escalates once the attempts are exhausted. */
     void retryOrEscalate(Transfer t, int maxAttempts, Duration backoff) {
         Instant now = Instant.now();
         if (t.getStatus() == TransferStatus.MANUAL_REVIEW) {
-            // спекулятивний резерв на ручній перевірці: оператор не вирішив вчасно - звільняємо кошти клієнта
+            // speculative reservation in manual review: the operator did not decide in time, release the client's funds
             apply(t, new Step(TransferStatus.COMPENSATING, REJECTED_OUTCOME, t.getFundsOutcome(),
                     List.of(SagaCommand.RELEASE_FUNDS), "REVIEW_TIMEOUT", false, true));
             return;
@@ -191,10 +191,10 @@ public class RassSaga {
         log.error("Transfer {} [v3] stuck in {} after {} attempts", t.getId(), t.getStatus(), t.getAttempts());
         switch (t.getStatus()) {
             case SCREENING -> {
-                if (t.getFundsOutcome() == null) {      // резерв невідомий: знімаємо (ReleaseFunds ідемпотентна)
+                if (t.getFundsOutcome() == null) {      // reservation state unknown: release it (ReleaseFunds is idempotent)
                     apply(t, new Step(TransferStatus.COMPENSATING, t.getFraudOutcome(), null,
                             List.of(SagaCommand.RELEASE_FUNDS), "RESERVE_TIMEOUT", false, false));
-                } else {                                // резерв є, антифрод мовчить: ручна перевірка, кошти утримано
+                } else {                                // reservation held, fraud check silent: manual review with the funds held
                     apply(t, new Step(TransferStatus.MANUAL_REVIEW, REVIEW, t.getFundsOutcome(), List.of(),
                             "FRAUD_UNAVAILABLE", false, false));
                 }

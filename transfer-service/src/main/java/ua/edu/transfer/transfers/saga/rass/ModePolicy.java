@@ -6,16 +6,16 @@ import java.util.function.DoubleSupplier;
 import java.util.random.RandomGenerator;
 
 /**
- * Правило рішення RASS (чиста функція, детермінована при ε = 0):
+ * The RASS decision rule (a pure function, deterministic for epsilon = 0):
  * <pre>
- *   спекулювати  ⇔  p̂ · C_comp &lt; λ · ΔL
+ *   speculate  &lt;=&gt;  p-hat * C_comp &lt; lambda * dL
  * </pre>
- * очікувана вартість марної спекуляції менша за зважений виграш у затримці. Поріг перемикання p* = λ·ΔL / C_comp.
- * Дослідження, щоб обидва режими отримували спостереження:
+ * i.e. the expected cost of a wasted speculation is below the weighted latency gain. Switching threshold
+ * p* = lambda * dL / C_comp. Exploration, so both modes keep getting observations:
  * <ul>
- *   <li>EPSILON - правило до p̂, а з імовірністю ε рішення випадкове (стала ціна дослідження);</li>
- *   <li>THOMPSON - правило до p̃ ~ Beta(α, β) кошика: «неправильний» режим обирається з імовірністю P(p̃ по інший бік p*),
- *       яка згасає, коли апостеріорний розподіл концентрується і коли p далеко від порогу.</li>
+ *   <li>EPSILON: the rule on p-hat, and with probability epsilon a random decision (a constant exploration cost);</li>
+ *   <li>THOMPSON: the rule on p~ ~ Beta(alpha, beta) of the bucket; the "wrong" mode is chosen with probability
+ *       P(p~ on the other side of p*), which fades as the posterior concentrates and when p is far from the threshold.</li>
  * </ul>
  */
 public final class ModePolicy {
@@ -29,7 +29,7 @@ public final class ModePolicy {
     private ModePolicy() {
     }
 
-    /** Thompson sampling: правило рішення до p̃, взятого з апостеріорного Beta(α, β) кошика. */
+    /** Thompson sampling: the decision rule on p~ drawn from the bucket's posterior Beta(alpha, beta). */
     public static Decision decideThompson(RassProperties.Mode mode, double alpha, double beta, double compensationCostMs,
                                           double latencyGainMs, double lambda, RandomGenerator rng) {
         switch (mode) {
@@ -48,14 +48,14 @@ public final class ModePolicy {
         return new Decision(expectedLoss < gain ? SPECULATIVE : CONSERVATIVE, "THOMPSON " + detail);
     }
 
-    /** Beta(a, b) як X / (X + Y), X ~ Gamma(a), Y ~ Gamma(b). */
+    /** Beta(a, b) as X / (X + Y), X ~ Gamma(a), Y ~ Gamma(b). */
     static double sampleBeta(double a, double b, RandomGenerator rng) {
         double x = sampleGamma(a, rng);
         double y = sampleGamma(b, rng);
         return x / (x + y);
     }
 
-    /** Gamma(k, 1) методом Marsaglia-Tsang; для k &lt; 1 - через Gamma(k + 1) · U^(1/k). */
+    /** Gamma(k, 1) by Marsaglia-Tsang; for k &lt; 1 via Gamma(k + 1) * U^(1/k). */
     static double sampleGamma(double k, RandomGenerator rng) {
         if (k < 1) {
             return sampleGamma(k + 1, rng) * Math.pow(rng.nextDouble(), 1 / k);

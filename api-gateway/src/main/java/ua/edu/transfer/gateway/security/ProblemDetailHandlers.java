@@ -17,8 +17,8 @@ import reactor.core.publisher.Mono;
 import java.net.URI;
 
 /**
- * 401 / 403 від gateway у тому самому форматі RFC 7807, що й у сервісів, тож клієнту байдуже,
- * хто саме відмовив. 401 містить WWW-Authenticate: Bearer (RFC 6750).
+ * Gateway 401/403 in the same RFC 7807 format as the services, so a client does not care who refused.
+ * The 401 carries WWW-Authenticate: Bearer (RFC 6750).
  */
 public class ProblemDetailHandlers implements ServerAuthenticationEntryPoint, ServerAccessDeniedHandler {
 

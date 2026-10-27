@@ -21,8 +21,8 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Споживач відповідей учасників. At-least-once: офсет комітиться після повернення методу;
- * повторна доставка безпечна завдяки таблиці processed_messages та охоронцям станів у SagaTransitions.
+ * Consumer of participant replies, at-least-once: the offset commits after the method returns; redelivery is safe
+ * because of processed_messages and the state guards in SagaTransitions.
  */
 @Component
 public class SagaReplyListener {
@@ -41,7 +41,7 @@ public class SagaReplyListener {
         this.batch = batch;
     }
 
-    // пачки: відповіді різних переказів не змагаються за рядки, тож пачка - одна транзакція (BatchProcessing)
+    // batches: replies of different transfers do not compete for rows, so a batch is one transaction (BatchProcessing)
     @KafkaListener(topics = "${app.kafka.topics.fraud-events}", containerFactory = KafkaBatchConfig.BATCH_FACTORY)
     public void onFraudEvents(List<ConsumerRecord<String, String>> records) {
         batch.process(records, this::process);
@@ -57,7 +57,9 @@ public class SagaReplyListener {
         batch.process(records, this::onChoreographyEvent);
     }
 
-    /** v2: події учасників хореографії (свої події transfer-service - TransferRequested, Review* - пропускаються). */
+    /**
+     * v2: choreography participant events (transfer-service's own events, TransferRequested and Review*, are skipped).
+     */
     private void onChoreographyEvent(ConsumerRecord<String, String> record) throws JsonProcessingException {
         ChoreographyEvent event = mapper.readValue(record.value(), ChoreographyEvent.class);
         if (event.eventId() == null || event.transferId() == null || event.eventType() == null) {
@@ -65,7 +67,7 @@ public class SagaReplyListener {
         }
         Optional<SagaMessageType> type = SagaMessageType.fromParticipantWire(event.eventType());
         if (type.isEmpty()) {
-            return; // TransferRequested, ReviewApproved, ReviewRejected - наші власні події
+            return; // TransferRequested, ReviewApproved, ReviewRejected are our own events
         }
         HandleResult result = saga.handleChoreography(event.eventId(), event.transferId(), type.get(), event.reason());
         log.debug("{} {} for transfer {} -> {}", record.topic(), event.eventType(), event.transferId(), result);
@@ -76,7 +78,7 @@ public class SagaReplyListener {
 
         Set<ConstraintViolation<ReplyMessage>> violations = validator.validate(message);
         if (!violations.isEmpty()) {
-            throw new ConstraintViolationException(violations); // отруйне повідомлення -> одразу в DLT
+            throw new ConstraintViolationException(violations); // poison message -> straight to the DLT
         }
 
         Optional<SagaMessageType> type = SagaMessageType.fromParticipantWire(message.eventType());

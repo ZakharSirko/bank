@@ -27,7 +27,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static ua.edu.transfer.transfers.TestJwt.*;
 
-/** Матриця доступу transfer-service і передача ініціатора в команди саги. Kafka не потрібна. */
+/** transfer-service access matrix and how the initiator reaches the saga commands. No Kafka needed. */
 @SpringBootTest(properties = {
         "outbox.publisher.enabled=false",
         "transfer.saga.scanner.enabled=false",
@@ -90,7 +90,7 @@ class TransferSecurityIntegrationTest {
         mvc.perform(get("/actuator/health/readiness")).andExpect(status().isOk());
         mvc.perform(get("/actuator/prometheus")).andExpect(status().isUnauthorized());
         mvc.perform(get("/actuator/prometheus").with(client(CLIENT1))).andExpect(status().isForbidden());
-        // у тестах реєстр Prometheus вимкнений (Spring Boot test), тож вміст метрики - через /actuator/metrics
+        // the Prometheus registry is off in Spring Boot tests, so the metric is read via /actuator/metrics
         mvc.perform(get("/actuator/metrics/bank.outbox.pending").with(admin())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.name").value("bank.outbox.pending"));
     }
@@ -126,7 +126,7 @@ class TransferSecurityIntegrationTest {
     @Test
     void idempotencyKey_isScopedPerUser_soForeignTransferIsNeverReplayed() throws Exception {
         String first = submit(client(CLIENT1), "same-key");
-        String second = submit(client(CLIENT2), "same-key"); // 202, а не 200 з чужим переказом
+        String second = submit(client(CLIENT2), "same-key"); // 202, not 200 with someone else's transfer
 
         assertNotEquals(first, second);
     }
@@ -140,7 +140,7 @@ class TransferSecurityIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON).content(approve)).andExpect(status().isForbidden());
         mvc.perform(post("/api/v1/transfers/{id}/review", id).with(operator())
                         .contentType(MediaType.APPLICATION_JSON).content(approve))
-                .andExpect(status().isConflict()); // доступ є, але переказ не в MANUAL_REVIEW
+                .andExpect(status().isConflict()); // access granted, but the transfer is not in MANUAL_REVIEW
     }
 
     @Test

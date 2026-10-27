@@ -5,9 +5,9 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Відповідь у fraud.events. transfer-service (ReplyMessage) читає {eventId, eventType, transferId, reason};
- * decision, score і rules - розширення для діагностики й інших споживачів (невідомі поля там ігноруються).
- * reason: "FRAUD_REVIEW:LARGE_AMOUNT,NEW_RECIPIENT;score=90" - потрапляє в Transfer.reason.
+ * Reply on fraud.events. transfer-service (ReplyMessage) reads {eventId, eventType, transferId, reason}; decision, score
+ * and rules are extensions for diagnostics and other consumers (unknown fields are ignored there).
+ * reason looks like "FRAUD_REVIEW:LARGE_AMOUNT,NEW_RECIPIENT;score=90" and ends up in Transfer.reason.
  */
 public record FraudReply(
         UUID eventId,

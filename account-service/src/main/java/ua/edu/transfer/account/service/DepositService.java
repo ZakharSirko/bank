@@ -24,10 +24,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Поповнення рахунку (OPERATOR/ADMIN). Одна транзакція: баланс, запис поповнення, проводка CREDIT,
- * подія історії (категорія DEPOSIT) в outbox; рахунок вилучається з кешу після коміту.
- * Ідемпотентність як у переказів: той самий Idempotency-Key того самого оператора з тим самим тілом
- * повертає вже створене поповнення, з іншим тілом - 409.
+ * Deposits (OPERATOR/ADMIN). One transaction: balance, deposit row, CREDIT booking and the history event (category
+ * DEPOSIT) in the outbox; the account is evicted from the cache after the commit. Idempotent like transfers: the same
+ * Idempotency-Key of the same operator with the same body returns the existing deposit, with another body 409.
  */
 @Service
 public class DepositService {

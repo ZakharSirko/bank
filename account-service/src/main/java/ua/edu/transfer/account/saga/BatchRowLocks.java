@@ -13,10 +13,10 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Рядки, які зачепить пачка команд саги, блокуються наперед і в сталому порядку: спершу всі рахунки (у порядку id), потім
- * усі наявні резерви (у порядку id переказу) - той самий порядок «рахунки, потім резерв», що й в окремій команді.
- * Рахунки команди ({@link #accountsOf}): її рахунок, а для розрахунку v3 - обидва рахунки переказу. У режимі
- * {@link CreditMode#DEFERRED} рахунок отримувача не блокується (зарахування - лише проводка під замком резерву).
+ * The rows a batch of saga commands will touch are locked up front and in a stable order: all accounts (id order), then
+ * all existing reservations (transfer-id order), the same "accounts, then reservation" order as a single command.
+ * Accounts of a command ({@link #accountsOf}): its account, and for the v3 settlement both accounts of the transfer. In
+ * {@link CreditMode#DEFERRED} the beneficiary account is not locked (a credit is just a booking under the reservation lock).
  */
 @Component
 public class BatchRowLocks {
@@ -32,7 +32,7 @@ public class BatchRowLocks {
         this.creditMode = creditMode;
     }
 
-    /** Рахунки, рядки яких заблокує команда. */
+    /** Accounts whose rows the command will lock. */
     public Set<UUID> accountsOf(AccountCommand c) {
         Set<UUID> ids = new HashSet<>();
         SagaCommandType type = SagaCommandType.fromWire(c.commandType()).orElse(null);
@@ -58,7 +58,7 @@ public class BatchRowLocks {
             transferIds.add(c.transferId());
         }
         transferIds.remove(null);
-        // порядок замків задає ORDER BY запиту; множини лише прибирають повтори
+        // the lock order comes from the query's ORDER BY; the sets only remove duplicates
         if (!accountIds.isEmpty()) {
             accounts.lockAllInIdOrder(accountIds);
         }

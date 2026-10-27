@@ -9,14 +9,14 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.UUID;
 
 /**
- * Відкладене зарахування (app.credits.mode=DEFERRED) не блокує рядок рахунку отримувача, тож статус рахунку (активний,
- * валюта) воно перевіряє звичайним читанням. Щоб рахунок не закрили чи не заблокували між цією перевіркою і комітом
- * зарахування, обидві сторони беруть advisory-замок рахунку до кінця транзакції: зарахування - спільний (зарахування на
- * той самий рахунок не чекають одне одного), зміна статусу - ексклюзивний (чекає на зарахування в дорозі; ті, що прийдуть
- * після, побачать новий статус).
+ * A deferred credit (app.credits.mode=DEFERRED) does not lock the beneficiary's row, so it checks the account status
+ * (active, currency) with a plain read. To keep the account from being closed or blocked between that check and the
+ * credit's commit, both sides take an advisory lock on the account until the end of the transaction: credits a shared
+ * one (credits to the same account do not wait for each other), status changes an exclusive one (waits for credits in
+ * flight; later credits see the new status).
  * <p>
- * Порядок замків: спершу рядки (рахунки, резерви), потім advisory - так само в транзакції пачки команд і в зміні статусу,
- * тож циклів очікування немає.
+ * Lock order: rows first (accounts, reservations), then the advisory lock, both in command batches and in status
+ * changes, so there are no wait cycles.
  */
 @Component
 public class AccountStatusGuard {

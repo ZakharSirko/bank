@@ -25,9 +25,7 @@ import java.util.UUID;
 @Transactional(readOnly = true)
 public class TransferQueryService {
 
-    /** Жорсткий ліміт розміру сторінки: правило сервісу, не залежить від конфігурації веб-шару. */
-
-    /** Білий список полів сортування. */
+    /** Allowed sort fields. */
     static final Set<String> SORTABLE = Set.of("createdAt", "amount", "status");
 
     private final TransferRepository transfers;
@@ -49,7 +47,7 @@ public class TransferQueryService {
         return history.findByTransferIdOrderByIdAsc(id);
     }
 
-    /** @param initiatorId null - усі перекази (працівник банку); інакше лише перекази цього користувача */
+    /** @param initiatorId null: all transfers (staff); otherwise only this user's transfers */
     public Page<Transfer> search(TransferFilter filter, UUID initiatorId, Pageable pageable) {
         if (filter.from() != null && filter.to() != null && !filter.from().isBefore(filter.to())) {
             throw new InvalidRequestException("'from' must be before 'to'");
@@ -65,7 +63,7 @@ public class TransferQueryService {
         if (orders.isEmpty()) {
             orders.add(Sort.Order.desc("createdAt"));
         }
-        orders.add(Sort.Order.desc("id")); // tie-breaker: стабільний порядок між сторінками
+        orders.add(Sort.Order.desc("id")); // tie-breaker: a stable order across pages
 
         Pageable bounded = PageRequest.of(pageable.getPageNumber(),
                 Math.min(pageable.getPageSize(), PageResponse.MAX_PAGE_SIZE), Sort.by(orders));

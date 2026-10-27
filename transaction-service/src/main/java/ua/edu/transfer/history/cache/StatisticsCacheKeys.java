@@ -14,19 +14,19 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 /**
- * Ключі кешу статистики з версією рахунку ("generational keys").
+ * Statistics cache keys with an account version ("generational keys").
  * <p>
- * Ключ = accountId + версія + параметри запиту. Нова подія для рахунку збільшує його версію (Redis INCR),
- * і всі закешовані агрегації цього рахунку одразу перестають читатися: перебирати чи видаляти ключі
- * не потрібно, старі записи зникнуть за TTL. Інші рахунки не зачіпаються.
+ * Key = accountId + version + query parameters. A new event of the account increments its version (Redis INCR), so all
+ * cached aggregations of that account stop being read at once: no key scans or deletes, old entries expire with the TTL.
+ * Other accounts are untouched.
  * <p>
- * Чому застарілі дані не потрапляють у кеш під новою версією: версія читається ДО обчислення агрегації,
- * а збільшується ПІСЛЯ запису в MongoDB. Запит, що побачив нову версію, почався після запису і бачить його.
- * Запит зі старою версією може покласти результат лише під старий ключ, який уже ніхто не читає.
+ * Why stale data never lands under a new version: the version is read BEFORE the aggregation is computed and incremented
+ * AFTER the MongoDB write. A request that sees the new version started after the write and sees it; a request with the
+ * old version can only store its result under the old key, which nobody reads any more.
  * <p>
- * Звернення до Redis проходять через той самий circuit breaker, що й кеш (бін redisCacheBreaker): коли він
- * відкритий, версія не читається (унікальний ключ = промах, без очікування таймауту), а збільшення версії
- * виконується завжди, як і evict у кеші, - пропущена інвалідація лишила б застарілу статистику до кінця TTL.
+ * Redis calls go through the cache's circuit breaker (bean redisCacheBreaker): while it is open the version is not read
+ * (a unique key = a miss without waiting for a timeout), but the increment always runs, like an evict in the cache: a
+ * skipped invalidation would leave stale statistics until the TTL.
  */
 @Component("statisticsCacheKeys")
 public class StatisticsCacheKeys {
@@ -51,13 +51,13 @@ public class StatisticsCacheKeys {
         this.enabled = enabled;
     }
 
-    /** Використовується в @Cacheable(key = "@statisticsCacheKeys.key(...)"). */
+    /** Used from @Cacheable(key = "@statisticsCacheKeys.key(...)"). */
     public String key(UUID accountId, Object... params) {
         return accountId + ":v" + version(accountId) + ":"
                 + Arrays.stream(params).map(String::valueOf).collect(Collectors.joining(":"));
     }
 
-    /** Викликається після запису нової операції рахунку. */
+    /** Called after a new operation of the account is written. */
     public void invalidate(UUID accountId) {
         if (!enabled) {
             return;
@@ -74,7 +74,7 @@ public class StatisticsCacheKeys {
             if (cb != null && permitted) {
                 cb.onError(System.nanoTime() - start, TimeUnit.NANOSECONDS, e);
             }
-            // Redis недоступний: старі агрегації можуть віддаватися до кінця TTL.
+            // Redis unavailable: old aggregations may be served until the TTL.
             log.warn("Statistics cache of account {} not invalidated, may be stale up to TTL: {}", accountId, e.toString());
         }
     }
@@ -82,7 +82,7 @@ public class StatisticsCacheKeys {
     private String version(UUID accountId) {
         CircuitBreaker cb = breaker.getIfAvailable();
         if (cb != null && !cb.tryAcquirePermission()) {
-            return unknownVersion(); // breaker відкритий: Redis не чекаємо
+            return unknownVersion(); // breaker open: do not wait for Redis
         }
         long start = System.nanoTime();
         try {
@@ -99,7 +99,7 @@ public class StatisticsCacheKeys {
         }
     }
 
-    /** Версія невідома: унікальний ключ гарантує, що не буде прочитано застарілий запис. */
+    /** Unknown version: a unique key guarantees no stale entry is read. */
     private static String unknownVersion() {
         return "x" + UUID.randomUUID();
     }

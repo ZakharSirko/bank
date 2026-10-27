@@ -1,6 +1,6 @@
 package ua.edu.transfer.account.saga;
 
-/** Відповіді оркестратору (назви як у SagaMessageType transfer-service). */
+/** Replies to the orchestrator (names as in transfer-service's SagaMessageType). */
 public enum SagaReplyType {
     FUNDS_RESERVED("FundsReserved"),
     RESERVE_FAILED("ReserveFailed"),

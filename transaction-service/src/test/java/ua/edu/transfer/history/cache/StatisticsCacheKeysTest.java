@@ -17,8 +17,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 /**
- * Версія рахунку читається через той самий circuit breaker, що й кеш: коли Redis «висить», після серії збоїв
- * ключ будується без звернення до Redis (промах без очікування), а інвалідація однаково виконується.
+ * The account version is read through the cache's circuit breaker: when Redis hangs, after a series of failures the key
+ * is built without calling Redis (a miss without waiting), while invalidation still runs.
  */
 class StatisticsCacheKeysTest {
 
@@ -54,7 +54,7 @@ class StatisticsCacheKeysTest {
         when(ops.get(anyString())).thenThrow(new RedisConnectionFailureException("Redis command timed out"));
 
         for (int i = 0; i < 5; i++) {
-            assertThat(keys.key(account, "UAH")).contains(":vx"); // невідома версія -> унікальний ключ
+            assertThat(keys.key(account, "UAH")).contains(":vx"); // unknown version -> unique key
         }
         assertThat(breaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);
         clearInvocations(ops);

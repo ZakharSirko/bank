@@ -1,5 +1,7 @@
 package ua.edu.transfer.fraud.rules;
 
-/** Спрацювання правила: код (іде в причину рішення), вага (додається до score) і пояснення для оператора. */
+/**
+ * A rule hit: code (goes into the decision reason), weight (added to the score) and an explanation for the operator.
+ */
 public record RuleHit(String code, int weight, String detail) {
 }

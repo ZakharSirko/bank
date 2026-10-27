@@ -8,12 +8,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Частота: багато переказів або велика сумарна сума від одного ініціатора за ковзне вікно (типово 10 хв) -
- * характерна ознака захопленого акаунта, коли кошти виводять серією дрібних переказів.
- * Поточний переказ теж рахується: з maxCount = 10 одинадцятий переказ у вікні вже спрацьовує.
+ * Velocity: many transfers, or a large total, from one initiator within the sliding window (10 min by default), the
+ * typical sign of a taken-over account drained by a series of small transfers. The current transfer counts too: with
+ * maxCount = 10 the eleventh transfer in the window fires.
  */
 @Component
-@Order(2) // порядок правил = порядок кодів у причині рішення
+@Order(2) // rule order = order of the codes in the decision reason
 public class VelocityRule implements FraudRule {
 
     static final String FREQUENCY = "HIGH_FREQUENCY";

@@ -12,10 +12,10 @@ import java.util.Random;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 
-/** Правило рішення і модель витрат RASS: детерміновані unit-тести (ε = 0, якщо не сказано інше). */
+/** RASS decision rule and cost model: deterministic unit tests (epsilon = 0 unless stated otherwise). */
 class RassModelTest {
 
-    /** Модель витрат без калібрування холодного старту (початкові значення змішуються з вимірами через EWMA). */
+    /** Cost model without cold-start calibration (initial values blend with measurements through the EWMA). */
     static RassProperties props(RassProperties.Mode mode, double lambda, double epsilon) {
         return props(mode, lambda, epsilon, false);
     }
@@ -49,17 +49,19 @@ class RassModelTest {
 
     @Test
     void epsilonExploration_isUsedOnlyWithItsProbability() {
-        double[] draws = {0.01, 0.7};                         // перше < ε -> дослідження, друге >= 0.5 -> CONSERVATIVE
+        double[] draws = {0.01, 0.7};                         // first draw < epsilon -> explore, second >= 0.5 -> CONSERVATIVE
         int[] i = {0};
         var explored = ModePolicy.decide(RassProperties.Mode.ADAPTIVE, 0.0, 1600, 800, 0.2, 0.05, () -> draws[i[0]++]);
         assertThat(explored.reason()).isEqualTo("EXPLORATION");
-        assertThat(explored.mode()).isEqualTo(ModePolicy.CONSERVATIVE); // правило дало б SPECULATIVE (p = 0)
+        assertThat(explored.mode()).isEqualTo(ModePolicy.CONSERVATIVE); // the rule would say SPECULATIVE (p = 0)
 
         var exploited = ModePolicy.decide(RassProperties.Mode.ADAPTIVE, 0.0, 1600, 800, 0.2, 0.05, () -> 0.06);
         assertThat(exploited.reason()).startsWith("RULE");
     }
 
-    /** Частка спекулятивних рішень Thompson sampling за n незалежних рішень (C_comp = 1600, ΔL = 800, λ = 0.2: p* = 0.1). */
+    /**
+     * Share of speculative Thompson-sampling decisions over n independent decisions (C_comp = 1600, dL = 800, lambda = 0.2: p* = 0.1).
+     */
     private static double speculativeShare(double alpha, double beta, int n, long seed) {
         Random rng = new Random(seed);
         int speculative = 0;
@@ -89,11 +91,11 @@ class RassModelTest {
 
     @Test
     void thompson_explorationShrinksAsThePosteriorConcentrates() {
-        // справжнє p = 0.3 (спекуляція невигідна); після n спостережень з апріорним Beta(1, 9): α = 1 + 0.3n, β = 9 + 0.7n
+        // true p = 0.3 (speculation does not pay); after n observations from the prior Beta(1, 9): alpha = 1 + 0.3n, beta = 9 + 0.7n
         double afterFew = speculativeShare(1 + 0.3 * 5, 9 + 0.7 * 5, 4000, 3);
         double afterMany = speculativeShare(1 + 0.3 * 100, 9 + 0.7 * 100, 4000, 4);
-        assertThat(afterFew).isGreaterThan(0.1);   // мало даних: «помилковий» режим ще часто
-        assertThat(afterMany).isLessThan(0.005);   // ε-greedy з ε = 0.05 помилявся б у 2.5 % незалежно від даних
+        assertThat(afterFew).isGreaterThan(0.1);   // little data: the "wrong" mode is still frequent
+        assertThat(afterMany).isLessThan(0.005);   // epsilon-greedy with epsilon = 0.05 would be wrong 2.5 % of the time regardless of the data
     }
 
     @Test
@@ -104,7 +106,7 @@ class RassModelTest {
             sum += ModePolicy.sampleBeta(2, 8, rng);
         }
         assertThat(sum / 20_000).isCloseTo(0.2, within(0.005));
-        assertThat(ModePolicy.sampleBeta(0.5, 0.5, rng)).isBetween(0.0, 1.0);   // форма < 1 - через Gamma(k + 1)
+        assertThat(ModePolicy.sampleBeta(0.5, 0.5, rng)).isBetween(0.0, 1.0);   // shape < 1 goes through Gamma(k + 1)
     }
 
     @Test
@@ -129,29 +131,29 @@ class RassModelTest {
 
     @Test
     void latencyGain_isTheShorterOfTheTwoParallelSteps() {
-        // послідовно F + R, паралельно max(F, R): виграш = min(F, R). Повільний антифрод при швидкому резерві майже нічого
-        // не виграє від паралельності - саме цей випадок перша версія моделі (ΔL = F) переоцінювала
+        // in sequence F + R, in parallel max(F, R): the gain is min(F, R). A slow fraud check with a fast reservation gains
+        // almost nothing from parallelism, exactly the case the first model (dL = F) overestimated
         CostModel costs = new CostModel(props(RassProperties.Mode.ADAPTIVE, 0.2, 0), new SimpleMeterRegistry());
         for (int i = 0; i < 200; i++) {
             costs.observeFraudLatency(Duration.ofMillis(300));
             costs.observeReserveLatency(Duration.ofMillis(10));
         }
         assertThat(costs.latencyGainMs()).isCloseTo(10, within(0.01));
-        // марний резерв утримується, доки не прийде відмова антифроду: у C_comp - затримка антифроду, не резерву
+        // a wasted reservation is held until the fraud refusal arrives: C_comp contains the fraud latency, not the reserve latency
         assertThat(costs.compensationCostMs()).isCloseTo(700 + 300 + 20, within(0.01));
     }
 
     @Test
     void coldStartCalibration_firstMeasurementReplacesThePrior() {
         CostModel costs = new CostModel(props(RassProperties.Mode.ADAPTIVE, 0.2, 0, true), new SimpleMeterRegistry());
-        assertThat(costs.latencyGainMs()).isEqualTo(800);             // до вимірів - початкові значення
+        assertThat(costs.latencyGainMs()).isEqualTo(800);             // before any measurement: the initial values
         assertThat(costs.compensationCostMs()).isEqualTo(700 + 800 + 20);
 
-        costs.observeFraudLatency(Duration.ofMillis(120));             // перший вимір замінює 800, а не дає 0.9·800 + 0.1·120
+        costs.observeFraudLatency(Duration.ofMillis(120));             // the first measurement replaces 800 instead of giving 0.9*800 + 0.1*120
         costs.observeReserveLatency(Duration.ofMillis(60));
         assertThat(costs.latencyGainMs()).isEqualTo(60);
-        costs.observeFraudLatency(Duration.ofMillis(220));             // далі - звичайна EWMA: 0.9·120 + 0.1·220 = 130
-        assertThat(costs.compensationCostMs()).isCloseTo(60 + 130 + 20, within(1e-9)); // зняття ≈ резерв, доки не виміряне
+        costs.observeFraudLatency(Duration.ofMillis(220));             // then the ordinary EWMA: 0.9*120 + 0.1*220 = 130
+        assertThat(costs.compensationCostMs()).isCloseTo(60 + 130 + 20, within(1e-9)); // release ~ reservation until it is measured
     }
 
     @Test
@@ -161,19 +163,19 @@ class RassModelTest {
         costs.observeReserveLatency(Duration.ofMillis(50));
         assertThat(costs.compensationCostMs()).isEqualTo(50 + 100 + 20);
 
-        costs.observeReleaseLatency(Duration.ofMillis(90));            // перша компенсація: власна оцінка зняття
-        costs.observeReserveLatency(Duration.ofMillis(10));            // резерв далі на неї не впливає
+        costs.observeReleaseLatency(Duration.ofMillis(90));            // first compensation: release gets its own estimate
+        costs.observeReserveLatency(Duration.ofMillis(10));            // the reservation no longer affects it
         assertThat(costs.compensationCostMs()).isCloseTo(90 + 100 + 20, within(1e-9));
 
-        costs.reset();                                                 // чистий старт - знову початкові значення
+        costs.reset();                                                 // clean start: the initial values again
         assertThat(costs.compensationCostMs()).isEqualTo(700 + 800 + 20);
     }
 
     @Test
     void coldStartCalibration_makesTheRuleSpeculateFromTheFirstMeasurements() {
-        // p = 2 %, λ = 0.2. Без калібрування: ΔL = min(0.9·800 + 0.1·100, 0.9·800 + 0.1·50) = 725, C_comp = 700 + 730 + 20
-        // -> p* ≈ 0.1; з калібруванням: ΔL = 50, C_comp = 50 + 100 + 20 = 170 -> p* ≈ 0.06. Правило рішення те саме, змінюється
-        // лише оцінка витрат: обидві дають спекуляцію при p = 2 %, але калібрована відповідає виміряним, а не початковим
+        // p = 2 %, lambda = 0.2. Without calibration: dL = min(0.9*800 + 0.1*100, 0.9*800 + 0.1*50) = 725, C_comp = 700 + 730 + 20
+        // -> p* ~ 0.1; with calibration: dL = 50, C_comp = 50 + 100 + 20 = 170 -> p* ~ 0.06. The decision rule is the same, only
+        // the cost estimate differs: both speculate at p = 2 %, but the calibrated one matches the measurements, not the priors
         CostModel calibrated = new CostModel(props(RassProperties.Mode.ADAPTIVE, 0.2, 0, true), new SimpleMeterRegistry());
         CostModel prior = new CostModel(props(RassProperties.Mode.ADAPTIVE, 0.2, 0, false), new SimpleMeterRegistry());
         for (CostModel c : List.of(calibrated, prior)) {

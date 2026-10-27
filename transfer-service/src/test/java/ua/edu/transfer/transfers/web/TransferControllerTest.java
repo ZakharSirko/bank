@@ -40,7 +40,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-/** Slice-тест веб-шару: сервіси замокано, перевіряємо HTTP-контракт, валідацію й формат помилок. */
+/** Web-layer slice test: the services are mocked; checks the HTTP contract, validation and error format. */
 @WebMvcTest(TransferController.class)
 @Import({SecurityConfig.class, TransferAccess.class})
 class TransferControllerTest {
@@ -48,7 +48,9 @@ class TransferControllerTest {
     @Autowired WebApplicationContext context;
     MockMvc mvc;
 
-    /** Перекази створює клієнт: усі запити - від CLIENT1, рішення оператора - явно від operator(). */
+    /**
+     * Transfers are created by a client: every request comes from CLIENT1, operator decisions explicitly from operator().
+     */
     @BeforeEach
     void authenticate() {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
@@ -57,7 +59,7 @@ class TransferControllerTest {
     @MockBean TransferCommandService commands;
     @MockBean TransferQueryService queries;
     @MockBean TransferSagaService saga;
-    @MockBean TransferRepository transfers; // для TransferAccess (порожній Optional -> 404)
+    @MockBean TransferRepository transfers; // for TransferAccess (empty Optional -> 404)
 
     private static Transfer sample() {
         Instant now = Instant.now();

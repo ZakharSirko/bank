@@ -11,13 +11,13 @@ import java.time.Duration;
 import java.time.Instant;
 
 /**
- * Бізнес-метрики саги з мітками saga_version (v1/v2/v3) і saga_mode (для v3: speculative/conservative, інакше none):
+ * Saga business metrics tagged saga_version (v1/v2/v3) and saga_mode (v3: speculative/conservative, otherwise none):
  * <ul>
- *   <li>{@code bank.transfer.transitions{from,to,...}} - переходи станів;</li>
- *   <li>{@code bank.transfer.saga.duration{status,...}} - від створення до кінцевого стану (гістограма для p95);</li>
- *   <li>{@code bank.transfer.compensations{...}} - входи в компенсацію (зняття резерву);</li>
- *   <li>{@code bank.transfer.wasted.reservations} - v3: резерв, зроблений спекулятивно і знятий (антифрод відмовив);</li>
- *   <li>{@code bank.saga.messages{type,...}} - Kafka-повідомлення саги, надіслані transfer-service.</li>
+ *   <li>{@code bank.transfer.transitions{from,to,...}}: state transitions;</li>
+ *   <li>{@code bank.transfer.saga.duration{status,...}}: creation to terminal state (histogram for p95);</li>
+ *   <li>{@code bank.transfer.compensations{...}}: entries into compensation (reservation release);</li>
+ *   <li>{@code bank.transfer.wasted.reservations}: v3, a speculative reservation that was released (fraud refused);</li>
+ *   <li>{@code bank.saga.messages{type,...}}: saga Kafka messages sent by transfer-service.</li>
  * </ul>
  */
 @Component
@@ -39,7 +39,7 @@ public class SagaMetrics {
 
     void transition(Transfer t, TransferStatus from, TransferStatus to, Instant at) {
         Counter.builder("bank.transfer.transitions")
-                .description("Переходи станів саги переказу")
+                .description("State transitions of the transfer saga")
                 .tag("from", from == null ? "NEW" : from.name())
                 .tag("to", to.name())
                 .tag("saga_version", version(t))
@@ -47,12 +47,12 @@ public class SagaMetrics {
                 .register(registry)
                 .increment();
         if (to == TransferStatus.COMPENSATING) {
-            Counter.builder("bank.transfer.compensations").description("Входи в компенсацію (зняття резерву)")
+            Counter.builder("bank.transfer.compensations").description("Entries into compensation (reservation release)")
                     .tag("saga_version", version(t)).tag("saga_mode", mode(t)).register(registry).increment();
         }
         if (to.isTerminal() && t.getCreatedAt() != null && t.getCompletedAt() != null && t.getCompletedAt().equals(at)) {
             Timer.builder("bank.transfer.saga.duration")
-                    .description("Тривалість саги від створення переказу до кінцевого стану")
+                    .description("Saga duration from transfer creation to a terminal state")
                     .tag("status", to.name())
                     .tag("saga_version", version(t))
                     .tag("saga_mode", mode(t))
@@ -63,18 +63,18 @@ public class SagaMetrics {
 
     void wastedReservation(Transfer t) {
         Counter.builder("bank.transfer.wasted.reservations")
-                .description("v3: спекулятивний резерв, знятий через відмову або перевірку антифроду")
+                .description("v3: a speculative reservation released because of a fraud refusal or review")
                 .tag("saga_version", version(t)).tag("saga_mode", mode(t)).register(registry).increment();
     }
 
     void message(Transfer t, String type) {
-        Counter.builder("bank.saga.messages").description("Kafka-повідомлення саги, надіслані transfer-service")
+        Counter.builder("bank.saga.messages").description("Saga Kafka messages sent by transfer-service")
                 .tag("type", type).tag("saga_version", version(t)).tag("saga_mode", mode(t))
                 .register(registry).increment();
     }
 
     void decision(String mode, String reason) {
-        Counter.builder("bank.rass.decisions").description("v3: рішення про режим саги")
+        Counter.builder("bank.rass.decisions").description("v3: saga mode decisions")
                 .tag("saga_mode", mode.toLowerCase()).tag("reason", reason).register(registry).increment();
     }
 }

@@ -41,8 +41,8 @@ import static ua.edu.transfer.account.TestJwt.CLIENT2;
 import static ua.edu.transfer.account.TestJwt.operator;
 
 /**
- * Кроки одного переказу над різними рахунками, виконані одночасно (різні ключі Kafka - різні потоки споживачів).
- * Перебіг відтворено детерміновано: одна транзакція тримається відкритою, поки друга виконується між її кроками.
+ * Steps of one transfer on different accounts running concurrently (different Kafka keys, different consumer threads).
+ * The interleaving is deterministic: one transaction is held open while the other runs between its steps.
  */
 @SpringBootTest(properties = {"outbox.publisher.enabled=false", "spring.kafka.admin.auto-create=false",
         "app.kafka.saga-listener.enabled=false", "app.credits.mode=DIRECT"})
@@ -84,9 +84,9 @@ class AccountConcurrencyIntegrationTest {
     }
 
     /**
-     * CreditBeneficiary (блокує рахунок отримувача) і ReleaseFunds (блокує рахунок відправника) одного переказу.
-     * Кожен перевіряє стан іншого (активний резерв / ще не зараховано) звичайним читанням: без спільного замка обидва
-     * бачать стан до коміту іншого, і отримувач отримує гроші, а відправник - назад свій резерв (гроші з нічого).
+     * CreditBeneficiary (locks the beneficiary) and ReleaseFunds (locks the sender) of one transfer. Each checks the other's
+     * state (active reservation / not credited yet) with a plain read: without a common lock both see the state before the
+     * other commits, the beneficiary gets the money and the sender gets the reservation back (money from nowhere).
      */
     @Test
     void creditAndReleaseOfTheSameTransfer_neverBothSucceed() throws Exception {
@@ -99,7 +99,7 @@ class AccountConcurrencyIntegrationTest {
                 new TransactionTemplate(transactionManager).execute(status -> {
                     CommandResult r = handler.handle(command("CreditBeneficiary", transfer, beneficiary));
                     creditDone.countDown();
-                    await(releaseDone, 2);            // транзакція зарахування ще не зафіксована
+                    await(releaseDone, 2);            // the credit transaction has not committed yet
                     return r;
                 }));
         await(creditDone, 10);
@@ -118,30 +118,30 @@ class AccountConcurrencyIntegrationTest {
                 .as("credit %s + release %s: credited=%s, reservation=%s", creditResult, releaseResult, credited, reservation)
                 .isFalse();
         if (credited) {
-            // зарахування виграло: резерв цілий, і сага завершується звичайним списанням
+            // the credit won: the reservation is intact and the saga finishes with an ordinary debit
             assertThat(handler.handle(command("ConfirmDebit", transfer, source)).reply()).isEqualTo("Debited");
         }
         assertMoneyBalanced();
     }
 
     /**
-     * SettleTransfer (v3) читав резерв до того, як заблокувати рахунки. ReleaseFunds того самого переказу тим часом
-     * тримає рахунок відправника і знімає резерв; після його коміту розрахунок працював зі старою копією резерву
-     * (RESERVED): зараховував отримувачу і списував з резерву відправника, що належить іншому переказу.
+     * SettleTransfer (v3) used to read the reservation before locking the accounts. Meanwhile ReleaseFunds of the same
+     * transfer holds the sender's account and releases the reservation; after its commit the settlement worked with the
+     * stale RESERVED copy: credited the beneficiary and debited a sender reservation that belongs to another transfer.
      */
     @Test
     void settleAfterAConcurrentRelease_doesNotUseTheStaleReservation() throws Exception {
         UUID released = UUID.randomUUID();
         UUID other = UUID.randomUUID();
         handler.handle(command("ReserveFunds", released, source));
-        handler.handle(command("ReserveFunds", other, source));          // резерв іншого переказу на тому самому рахунку
+        handler.handle(command("ReserveFunds", other, source));          // a reservation of another transfer on the same account
 
         CountDownLatch releaseHoldsTheAccount = new CountDownLatch(1);
         CompletableFuture<CommandResult> release = CompletableFuture.supplyAsync(() ->
                 new TransactionTemplate(transactionManager).execute(status -> {
                     CommandResult r = handler.handle(command("ReleaseFunds", released, source));
                     releaseHoldsTheAccount.countDown();
-                    sleep(700);                                          // розрахунок тим часом читає резерв і чекає замка
+                    sleep(700);                                          // meanwhile the settlement reads the reservation and waits for the lock
                     return r;
                 }));
         await(releaseHoldsTheAccount, 10);
@@ -158,8 +158,8 @@ class AccountConcurrencyIntegrationTest {
     }
 
     /**
-     * Гроші не з'являються і не зникають (баланси плюс ще не згорнуті зарахування режиму DEFERRED дорівнюють депозитам);
-     * резерв рахунку дорівнює сумі його активних резервів.
+     * No money appears or disappears (balances plus credits not yet folded in DEFERRED mode equal deposits); an account's
+     * reserved amount equals the sum of its active reservations.
      */
     void assertMoneyBalanced() {
         BigDecimal balances = jdbc.queryForObject("SELECT (SELECT coalesce(sum(balance), 0) FROM accounts)"

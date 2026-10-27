@@ -11,16 +11,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.util.List;
 
 /**
- * Пакетна обробка записів Kafka: усі записи пачки - в одній транзакції (один commit і fsync замість N).
- * Ідемпотентність кожного запису лишається як була: processed_messages у тій самій транзакції.
+ * Batch processing of Kafka records: all records of a batch in one transaction (one commit and fsync instead of N).
+ * Per-record idempotency is unchanged: processed_messages is written in the same transaction.
  * <p>
- * Якщо хоч один запис падає, транзакція пачки відкочується повністю, і записи обробляються поодинці, кожен у власній
- * транзакції. Успішні фіксуються, а на першому збійному кидається {@link BatchListenerFailedException} з його індексом:
- * обробник помилок фіксує офсети до нього, а повторює (чи відправляє в DLT) лише його. Отруйний запис не блокує і не
- * відкочує решту.
+ * If any record fails, the batch transaction rolls back completely and the records are processed one by one, each in its
+ * own transaction. Successful ones commit; the first failing one throws {@link BatchListenerFailedException} with its
+ * index, so the error handler commits offsets before it and retries (or dead-letters) only that record. A poison record
+ * neither blocks nor rolls back the rest.
  * <p>
- * Лише для слухачів, чиї записи не змагаються за ті самі рядки (стан переказу, перевірка антифроду). В account-service
- * пакет тримав би блокування спільних рахунків до кінця пачки, тож там лишається транзакція на запис.
+ * Only for listeners whose records do not compete for the same rows (transfer state, fraud checks).
  */
 @Component
 public class BatchProcessing {
@@ -73,7 +72,9 @@ public class BatchProcessing {
         return e instanceof RecordFailedException ? e.getCause() : e;
     }
 
-    /** Перевірений виняток обробника запису (напр. JsonProcessingException) - причина зберігається для класифікації. */
+    /**
+     * A checked exception of the record handler (e.g. JsonProcessingException); kept as the cause for classification.
+     */
     static final class RecordFailedException extends RuntimeException {
         RecordFailedException(Exception cause) {
             super(cause);

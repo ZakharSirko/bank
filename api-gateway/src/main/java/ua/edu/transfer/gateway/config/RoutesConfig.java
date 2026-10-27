@@ -19,22 +19,22 @@ import java.time.Duration;
 import java.util.concurrent.TimeoutException;
 
 /**
- * Маршрути: шляхи API сервісів проходять без змін (/api/v1/..., /api/v2/accounts/...), тож версіонування
- * account-service зберігається, а клієнт змінює лише хост.
+ * Routes: service API paths pass through unchanged (/api/v1/..., /api/v2/accounts/...), so account-service versioning
+ * is kept and a client only changes the host.
  * <pre>
  *   /api/v1/transactions/**, /api/v1/accounts/{id}/transactions, /api/v1/accounts/{id}/statistics/** -> transaction-service
- *   POST /api/v1|v2|v3/transfers                                    -> transfer-service (суворіший ліміт; v1 оркестрація,
- *                                                                      v2 хореографія, v3 ризик-адаптивна сага)
+ *   POST /api/v1|v2|v3/transfers                                    -> transfer-service (stricter limit; v1 orchestration,
+ *                                                                      v2 choreography, v3 risk-adaptive saga)
  *   /api/v1/transfers/**                                            -> transfer-service
  *   /api/v1/accounts/**, /api/v2/accounts/**                         -> account-service
- *   /api/v1/fraud/**                                                -> fraud-service (перевірки, чорний список)
- *   /docs/{service}/...                                             -> /v3/api-docs сервісу (агрегований Swagger UI)
+ *   /api/v1/fraud/**                                                -> fraud-service (checks, blocklist)
+ *   /docs/{service}/...                                             -> the service's /v3/api-docs (aggregated Swagger UI)
  * </pre>
- * Історія під /api/v1/accounts/{id}/... перевіряється раніше за загальний маршрут рахунків (order).
+ * History under /api/v1/accounts/{id}/... is matched before the general accounts route (order).
  * <p>
- * Фільтри кожного API-маршруту (від зовнішнього до внутрішнього):
- * circuit breaker з fallback -> retry (лише GET) -> rate limit -> token relay -> зняття Cookie.
- * Сервіси повертають X-Request-Id, який gateway уже поставив у відповідь, тож дублікат прибирається (RETAIN_FIRST).
+ * Filters of every API route, outermost first: circuit breaker with fallback -> retry (GET only) -> rate limit -> token
+ * relay -> Cookie removal. Services echo the X-Request-Id the gateway already set on the response, so the duplicate is
+ * dropped (RETAIN_FIRST).
  */
 @Configuration
 public class RoutesConfig {
@@ -77,7 +77,7 @@ public class RoutesConfig {
                         .path("/api/v1/fraud/**")
                         .filters(f -> api(f, FRAUD, apiRateLimiter, apiKeyResolver))
                         .uri(fraud))
-                // OpenAPI-описи сервісів для Swagger UI gateway (публічні, як і /v3/api-docs у самих сервісах)
+                // service OpenAPI documents for the gateway's Swagger UI (public, like /v3/api-docs in the services themselves)
                 .route("docs-accounts-v1", r -> r.path("/docs/accounts/v1")
                         .filters(f -> docs(f, "/v3/api-docs/v1")).uri(account))
                 .route("docs-accounts-v2", r -> r.path("/docs/accounts/v2")
@@ -94,12 +94,12 @@ public class RoutesConfig {
     private static GatewayFilterSpec api(GatewayFilterSpec f, String service,
                                          RedisRateLimiter limiter, KeyResolver keyResolver) {
         return f
-                // Збій, таймаут або 502/503/504 сервісу -> fallback з ProblemDetail замість зависання клієнта.
-                // 4xx/500 сервісу - це відповідь по суті, вона проходить без змін і не відкриває breaker.
+                // a failure, timeout or 502/503/504 of the service -> fallback with a ProblemDetail instead of a hanging client;
+                // a 4xx/500 of the service is a real answer: it passes through unchanged and does not open the breaker
                 .circuitBreaker(cb -> cb.setName(service)
                         .setFallbackUri("forward:/fallback/" + service)
                         .addStatusCode("502").addStatusCode("503").addStatusCode("504"))
-                // Повтор лише для GET: POST/PUT/PATCH/DELETE могли вже виконатися на сервісі.
+                // retry GET only: POST/PUT/PATCH/DELETE may already have run on the service
                 .retry(retry -> retry.setRetries(2)
                         .setMethods(HttpMethod.GET)
                         .setSeries()
@@ -108,9 +108,9 @@ public class RoutesConfig {
                         .setBackoff(new RetryGatewayFilterFactory.BackoffConfig(
                                 Duration.ofMillis(100), Duration.ofMillis(500), 2, true)))
                 .requestRateLimiter(rl -> rl.setRateLimiter(limiter).setKeyResolver(keyResolver))
-                // BFF: access token із сесії (з автооновленням) -> Authorization: Bearer; Bearer-запити не змінює
+                // BFF: the session's access token (refreshed as needed) -> Authorization: Bearer; Bearer requests stay as they are
                 .tokenRelay()
-                // Сесійна cookie і CSRF-токен gateway сервісам не потрібні: вони працюють лише з JWT
+                // the services do not need the gateway's session cookie or CSRF token: they work with JWTs only
                 .removeRequestHeader("Cookie")
                 .removeRequestHeader("X-XSRF-TOKEN")
                 .dedupeResponseHeader(RequestIdWebFilter.HEADER, "RETAIN_FIRST");

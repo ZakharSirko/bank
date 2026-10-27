@@ -33,7 +33,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static ua.edu.transfer.account.TestJwt.*;
 
-/** Поповнення рахунку оператором і стан переказу на боці рахунків (звірка ACTION_REQUIRED). */
+/** Operator deposits and a transfer's state on the account side (ACTION_REQUIRED reconciliation). */
 @SpringBootTest(properties = {"outbox.publisher.enabled=false", "spring.kafka.admin.auto-create=false",
         "app.kafka.saga-listener.enabled=false"})
 @Testcontainers
@@ -77,12 +77,12 @@ class AccountOperationsIntegrationTest {
         return mvc.perform(key == null ? request : request.header("Idempotency-Key", key));
     }
 
-    // ---------- поповнення ----------
+    // ---------- deposits ----------
 
     @Test
     void deposit_creditsBalance_booksLedger_andPublishesDepositForHistory() throws Exception {
         UUID acc = account(CLIENT1, "UAH");
-        mvc.perform(get("/api/v1/accounts/{id}", acc).with(client(CLIENT1)))      // закешовано з нулем
+        mvc.perform(get("/api/v1/accounts/{id}", acc).with(client(CLIENT1)))      // cached with zero
                 .andExpect(jsonPath("$.balance").value(0.0));
 
         deposit(acc, "dep-1", "{\"amount\":1000.00,\"currency\":\"UAH\",\"comment\":\"cash desk #3\"}")
@@ -91,7 +91,7 @@ class AccountOperationsIntegrationTest {
                 .andExpect(jsonPath("$.amount").value(1000.0))
                 .andExpect(jsonPath("$.createdBy").value(OPERATOR.toString()));
 
-        mvc.perform(get("/api/v1/accounts/{id}", acc).with(client(CLIENT1)))      // кеш вилучено після коміту
+        mvc.perform(get("/api/v1/accounts/{id}", acc).with(client(CLIENT1)))      // evicted after the commit
                 .andExpect(jsonPath("$.balance").value(1000.0));
         assertEquals("CREDIT", jdbc.queryForObject(
                 "SELECT direction FROM ledger_entries WHERE account_id = ?", String.class, acc));
@@ -124,7 +124,7 @@ class AccountOperationsIntegrationTest {
         UUID acc = account(CLIENT1, "UAH");
         String ok = "{\"amount\":10.00,\"currency\":\"UAH\"}";
 
-        deposit(acc, null, ok).andExpect(status().isBadRequest());                                   // без ключа
+        deposit(acc, null, ok).andExpect(status().isBadRequest());                                   // no key
         deposit(acc, "k1", "{\"amount\":0,\"currency\":\"UAH\"}").andExpect(status().isBadRequest());
         deposit(acc, "k2", "{\"amount\":10.00,\"currency\":\"USD\"}").andExpect(status().isBadRequest());
         deposit(UUID.randomUUID(), "k3", ok).andExpect(status().isNotFound());
@@ -137,7 +137,7 @@ class AccountOperationsIntegrationTest {
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM deposits", Integer.class));
     }
 
-    // ---------- стан переказу для звірки ----------
+    // ---------- transfer state for reconciliation ----------
 
     @Test
     void transferState_showsReservationAndBookings_withSuggestedResolution() throws Exception {

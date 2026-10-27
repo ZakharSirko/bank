@@ -14,7 +14,7 @@ public final class TransferSpecifications {
     private TransferSpecifications() {
     }
 
-    /** @param initiatorId якщо не null - лише перекази цього користувача (клієнт бачить тільки свої) */
+    /** @param initiatorId when not null, only this user's transfers (a client sees only its own) */
     public static Specification<Transfer> from(TransferFilter f, UUID initiatorId) {
         return (root, query, cb) -> {
             List<Predicate> p = new ArrayList<>();

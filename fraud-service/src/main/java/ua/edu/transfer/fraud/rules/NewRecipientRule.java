@@ -7,12 +7,12 @@ import java.math.BigDecimal;
 import java.util.List;
 
 /**
- * Новий отримувач: перший помітний переказ на рахунок, якому ініціатор ще жодного разу успішно не переказував
- * (класична схема шахрайства "переказ на новий рахунок"). Сам по собі дає вагу нижче порогу review,
- * у поєднанні з іншими ознаками - переводить на ручну перевірку.
+ * New recipient: the first notable transfer to an account the initiator has never transferred to successfully (the classic
+ * "transfer to a new account" fraud pattern). On its own its weight stays below the review threshold; combined with
+ * other signals it leads to manual review.
  */
 @Component
-@Order(3) // порядок правил = порядок кодів у причині рішення
+@Order(3) // rule order = order of the codes in the decision reason
 public class NewRecipientRule implements FraudRule {
 
     static final String NEW_RECIPIENT = "NEW_RECIPIENT";

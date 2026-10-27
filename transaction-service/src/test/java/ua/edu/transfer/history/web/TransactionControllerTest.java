@@ -41,8 +41,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /**
- * Slice-тест веб-шару. Сервіси підмінено ручними заглушками, а не Mockito: так тест не залежить
- * від Byte Buddy / версії JDK і працює однаково з Maven та з IDE.
+ * Web-layer slice test. The services are hand-written fakes instead of Mockito, so the test does not depend on Byte
+ * Buddy or the JDK version and behaves the same in Maven and the IDE.
  */
 @WebMvcTest({TransactionController.class, StatisticsController.class})
 @Import({TransactionControllerTest.Fakes.class, SecurityConfig.class})
@@ -51,7 +51,9 @@ class TransactionControllerTest {
     @Autowired WebApplicationContext context;
     MockMvc mvc;
 
-    /** Тести HTTP-контракту: усі запити - від оператора (доступ перевіряється в TransactionSecurityIntegrationTest). */
+    /**
+     * HTTP contract tests: every request comes from an operator (access is covered by TransactionSecurityIntegrationTest).
+     */
     @BeforeEach
     void authenticateAsOperator() {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
@@ -64,7 +66,7 @@ class TransactionControllerTest {
         service.reset();
     }
 
-    // ---------- заглушки ----------
+    // ---------- fakes ----------
 
     @TestConfiguration
     static class Fakes {
@@ -73,13 +75,15 @@ class TransactionControllerTest {
             return new FakeTransactionService();
         }
 
-        /** Контролер статистики потребує біна; у цих тестах до сервісу не доходить (валідація параметрів раніше). */
+        /**
+         * The statistics controller needs the bean; these tests never reach the service (parameter validation comes first).
+         */
         @Bean
         StatisticsService statisticsService() {
             return new StatisticsService(null);
         }
 
-        /** Оператор проходить перевірку без звернення до MongoDB. */
+        /** An operator passes the check without touching MongoDB. */
         @Bean
         HistoryAccess historyAccess() {
             return new HistoryAccess(null);
@@ -123,7 +127,7 @@ class TransactionControllerTest {
         }
     }
 
-    // ---------- дані ----------
+    // ---------- data ----------
 
     private static TransactionRecord sample() {
         return new TransactionRecord("665f1c2e8a1b2c3d4e5f6a7b", UUID.randomUUID(), UUID.randomUUID(),
@@ -140,7 +144,7 @@ class TransactionControllerTest {
                 """.formatted(eventId, UUID.randomUUID(), UUID.randomUUID(), amount);
     }
 
-    // ---------- тести ----------
+    // ---------- tests ----------
 
     @Test
     void ingest_newEvent_returns201_withLocation() throws Exception {

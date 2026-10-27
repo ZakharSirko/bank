@@ -17,7 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-/** REST-виклики сервісів напряму (без gateway): рахунки, поповнення, перекази, стан переказу. */
+/** Direct REST calls to the services (no gateway): accounts, deposits, transfers, transfer state. */
 final class BankApi {
 
     static final Set<String> SETTLED = Set.of("COMPLETED", "REJECTED", "FAILED", "ACTION_REQUIRED");
@@ -63,7 +63,7 @@ final class BankApi {
                 .get("status").asText();
     }
 
-    /** Чекає, доки всі перекази дійдуть до стану без очікування учасників; повертає стани. */
+    /** Waits until every transfer reaches a state that no longer waits for participants; returns the states. */
     Map<UUID, String> awaitSettled(Collection<UUID> transfers, Duration timeout) throws Exception {
         Instant deadline = Instant.now().plus(timeout);
         Map<UUID, String> statuses = new HashMap<>();

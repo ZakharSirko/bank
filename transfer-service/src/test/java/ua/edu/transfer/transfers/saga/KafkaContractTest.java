@@ -15,7 +15,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static ua.edu.transfer.transfers.saga.Contracts.*;
 
-/** transfer-service: виробник saga-command і transfer-event, споживач account-reply і fraud-reply. */
+/** transfer-service: producer of saga-command and transfer-event, consumer of account-reply and fraud-reply. */
 class KafkaContractTest {
 
     final UUID transfer = UUID.randomUUID();
@@ -59,7 +59,7 @@ class KafkaContractTest {
         for (String type : enumOf("choreography-event", "eventType")) {
             if (List.of(ChoreographyEvent.TRANSFER_REQUESTED, ChoreographyEvent.REVIEW_APPROVED,
                     ChoreographyEvent.REVIEW_REJECTED).contains(type)) {
-                continue; // власні події transfer-service
+                continue; // transfer-service's own events
             }
             assertThat(SagaMessageType.fromParticipantWire(type)).as(type).isPresent();
         }

@@ -1,6 +1,6 @@
 package ua.edu.transfer.systemtests;
 
-/** Сценарії відмовостійкості для v1 - оркестрація. */
+/** Resilience scenarios for v1, orchestration. */
 class OrchestrationResilienceTest extends SagaResilienceTest {
 
     @Override

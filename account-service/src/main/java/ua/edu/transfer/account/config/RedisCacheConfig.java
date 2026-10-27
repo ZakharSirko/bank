@@ -26,16 +26,16 @@ import ua.edu.transfer.account.domain.Account;
 import java.time.Duration;
 
 /**
- * Кеш рахунків (cache-aside, ключ = id рахунку, значення = сутність Account у JSON).
+ * Account cache (cache-aside, key = account id, value = the Account entity as JSON).
  * <ul>
- *   <li>TTL з spring.cache.redis.time-to-live (раніше значення з properties ігнорувалось: діяв жорсткий 5 хв).</li>
- *   <li>Префікс ключа з версією формату ("account-service:v2:accounts::id"): після зміни полів сутності
- *       нова версія не читає старі записи, а ті самі зникають за TTL.</li>
- *   <li>Невідомі поля в JSON ігноруються: під час поетапного розгортання різні версії сервісу читають кеш одна одної.</li>
- *   <li>TransactionAwareCacheManagerProxy: put/evict виконуються лише після коміту транзакції.</li>
- *   <li>Недоступний Redis не валить запити ({@link ResilientCacheManager}): промах + лог, дані з PostgreSQL.</li>
+ *   <li>TTL from spring.cache.redis.time-to-live.</li>
+ *   <li>The key prefix carries a format version ("account-service:v2:accounts::id"): after an entity change the new
+ *       version does not read old entries, which expire with their TTL.</li>
+ *   <li>Unknown JSON fields are ignored, so versions in a rolling deployment can read each other's entries.</li>
+ *   <li>TransactionAwareCacheManagerProxy: put/evict only run after the transaction commits.</li>
+ *   <li>An unavailable Redis does not fail requests ({@link ResilientCacheManager}): a miss and a log line, data from PostgreSQL.</li>
  * </ul>
- * Авторизацію кеш не обходить: перевірка власника (AccountAccess) виконується над прочитаним рахунком.
+ * The cache does not bypass authorisation: the owner check (AccountAccess) runs on the account that was read.
  */
 @Configuration
 @EnableCaching
@@ -52,7 +52,7 @@ public class RedisCacheConfig {
         mapper.registerModule(new JavaTimeModule());
         mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
-        // поля, а не геттери: getAvailableBalance() - похідне значення, його в кеші бути не повинно
+        // fields, not getters: getAvailableBalance() is derived and must not be cached
         mapper.setVisibility(PropertyAccessor.ALL, JsonAutoDetect.Visibility.NONE);
         mapper.setVisibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.ANY);
 

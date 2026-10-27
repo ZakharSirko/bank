@@ -26,9 +26,9 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Доступ: переказ створює лише CLIENT (ініціатор = sub токена; що рахунок-відправник його, перевіряє
- * account-service); CLIENT бачить лише свої перекази; OPERATOR/ADMIN бачать усі й ухвалюють рішення
- * в ручній перевірці. Працівник банку не створює переказів від імені клієнта (розділення обов'язків).
+ * Access: only a CLIENT creates transfers (initiator = token sub; account-service checks that the source account is
+ * theirs); a CLIENT sees only its own transfers; OPERATOR/ADMIN see all and decide manual reviews. Staff never create
+ * transfers on a client's behalf (separation of duties).
  */
 @RestController
 @RequestMapping("/api/v1/transfers")

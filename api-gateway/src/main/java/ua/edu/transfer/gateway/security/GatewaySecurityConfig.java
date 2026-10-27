@@ -39,19 +39,19 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Безпека gateway. Один ланцюг фільтрів, два способи автентифікації, які не перетинаються:
+ * Gateway security. One filter chain, two authentication methods that never overlap:
  * <ol>
- *   <li><b>API-клієнт (Bearer).</b> Запит із заголовком Authorization: Bearer перевіряє OAuth2 Resource Server
- *       (підпис за JWKS Keycloak, issuer, audience bank-api). Сесія не створюється, CSRF не потрібен
- *       (браузер сам такий заголовок не додає). Токен іде до сервісу як є.</li>
- *   <li><b>Браузер / SPA (BFF, сесія).</b> Логін через /oauth2/authorization/keycloak (Authorization Code + PKCE,
- *       конфіденційний клієнт bank-gateway). Токени лежать у сесії (Redis), браузер має лише HttpOnly cookie.
- *       Фільтр TokenRelay додає access token до запиту в сервіс і оновлює його refresh token-ом.
- *       Для змінних запитів потрібен CSRF-токен: cookie XSRF-TOKEN -> заголовок X-XSRF-TOKEN.</li>
+ *   <li><b>API client (Bearer).</b> A request with Authorization: Bearer is checked by the OAuth2 resource server
+ *       (signature against Keycloak's JWKS, issuer, audience bank-api). No session is created and no CSRF is needed (a
+ *       browser never adds this header by itself). The token goes to the service as is.</li>
+ *   <li><b>Browser / SPA (BFF, session).</b> Login via /oauth2/authorization/keycloak (Authorization Code + PKCE,
+ *       confidential client bank-gateway). The tokens live in the session (Redis); the browser only holds an HttpOnly
+ *       cookie. TokenRelay adds the access token to the service request and refreshes it with the refresh token.
+ *       State-changing requests need the CSRF token: cookie XSRF-TOKEN -> header X-XSRF-TOKEN.</li>
  * </ol>
- * Неавтентифікований запит до /api/** або /actuator/** отримує 401 (JSON), до інших адрес - редирект на логін.
- * Детальні правила доступу (чий рахунок, хто робить review) лишаються в сервісах; gateway лише відсікає
- * запити без валідної автентифікації і захищає службові ендпоінти.
+ * An unauthenticated request to /api/** or /actuator/** gets a JSON 401, to anything else a redirect to the login.
+ * Fine-grained rules (whose account, who may review) stay in the services; the gateway only stops requests without valid
+ * authentication and protects the management endpoints.
  */
 @Configuration
 @EnableWebFluxSecurity
@@ -88,7 +88,7 @@ public class GatewaySecurityConfig {
                 .authorizeExchange(ex -> ex
                         .pathMatchers(HttpMethod.OPTIONS).permitAll()
                         .pathMatchers(PUBLIC).permitAll()
-                        // службовий порт (docker): доступний лише у внутрішній мережі (Prometheus), не опублікований
+                        // management port (docker): reachable only inside the network (Prometheus), not published
                         .matchers(exchange -> onPort(exchange, managementPort)).permitAll()
                         .pathMatchers("/actuator/**").hasRole("ADMIN")
                         .anyExchange().authenticated())
@@ -98,7 +98,7 @@ public class GatewaySecurityConfig {
                         .accessDeniedHandler(problems))
                 .oauth2Login(login -> login.authorizationRequestResolver(pkce))
                 .logout(logout -> logout.logoutSuccessHandler(rpLogout))
-                // не зберігати "початковий запит" у сесії: інакше кожен 401 на API створював би сесію в Redis
+                // do not store the "original request" in the session: otherwise every API 401 would create a session in Redis
                 .requestCache(cache -> cache.requestCache(NoOpServerRequestCache.getInstance()))
                 .exceptionHandling(e -> e.authenticationEntryPoint(entryPoint).accessDeniedHandler(problems));
         return http.build();
@@ -110,7 +110,9 @@ public class GatewaySecurityConfig {
         return new ReactiveJwtAuthenticationConverterAdapter(converter);
     }
 
-    /** CSRF лише для змінних запитів без Bearer: їх може ініціювати сторонній сайт від імені cookie-сесії. */
+    /**
+     * CSRF only for state-changing requests without Bearer: a third-party site can trigger those with the cookie session.
+     */
     static Mono<MatchResult> unsafeCookieRequest(ServerWebExchange exchange) {
         boolean safeMethod = Set.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.OPTIONS, HttpMethod.TRACE)
                 .contains(exchange.getRequest().getMethod());
@@ -128,8 +130,8 @@ public class GatewaySecurityConfig {
     }
 
     /**
-     * CookieServerCsrfTokenRepository створює cookie XSRF-TOKEN лише тоді, коли хтось підписався на токен.
-     * Для браузерних (не Bearer) запитів підписуємось, щоб SPA завжди мала актуальний токен.
+     * CookieServerCsrfTokenRepository only writes the XSRF-TOKEN cookie when someone subscribes to the token. Browser (non
+     * Bearer) requests subscribe, so the SPA always has a current token.
      */
     @Bean
     WebFilter csrfCookieWebFilter() {
@@ -143,8 +145,8 @@ public class GatewaySecurityConfig {
     }
 
     /**
-     * CORS - лише тут (сервіси CORS не налаштовують, тож заголовки не дублюються). Credentials дозволено
-     * для cookie-сесії BFF, тому origins - явний список, а не "*".
+     * CORS only here (the services do not configure it, so headers are not duplicated). Credentials are allowed for the BFF
+     * cookie session, hence an explicit origin list instead of "*".
      */
     @Bean
     CorsConfigurationSource corsConfigurationSource(GatewayProperties props) {

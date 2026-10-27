@@ -10,7 +10,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static ua.edu.transfer.fraud.messaging.Contracts.*;
 
-/** fraud-service: споживач saga-command (CheckFraud) і transfer-event, виробник fraud-reply. */
+/** fraud-service: consumer of saga-command (CheckFraud) and transfer-event, producer of fraud-reply. */
 class KafkaContractTest {
 
     @Test

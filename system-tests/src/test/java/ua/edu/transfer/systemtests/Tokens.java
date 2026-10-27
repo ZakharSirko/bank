@@ -22,8 +22,8 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Видавець тестових JWT замість Keycloak: RSA-ключ, JWKS на HTTP-сервері тестової JVM (сервіси в контейнерах
- * ходять на host.testcontainers.internal) і токени у форматі Keycloak (realm_access.roles, aud = bank-api).
+ * Test JWT issuer instead of Keycloak: an RSA key, a JWKS served over HTTP from the test JVM (the containerised services
+ * reach it via host.testcontainers.internal) and Keycloak-shaped tokens (realm_access.roles, aud = bank-api).
  */
 final class Tokens implements AutoCloseable {
 

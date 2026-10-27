@@ -16,15 +16,17 @@ import java.util.UUID;
 public interface FundReservationRepository extends JpaRepository<FundReservation, UUID> {
 
     /**
-     * SELECT ... FOR UPDATE. Резерв - спільний стан кроків одного переказу, що блокують РІЗНІ рахунки (зарахування -
-     * рахунок отримувача, зняття резерву - відправника): лише замок самого резерву робить їхні перевірки взаємовиключними.
-     * Порядок замків у всіх кроках: рахунок(и), потім резерв.
+     * SELECT ... FOR UPDATE. The reservation is the shared state of the steps of one transfer that lock DIFFERENT accounts
+     * (credit: beneficiary, release: sender); only its own lock makes their checks mutually exclusive.
+     * Lock order in every step: account(s), then the reservation.
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from FundReservation r where r.transferId = :id")
     Optional<FundReservation> lockById(@Param("id") UUID id);
 
-    /** Резерви пачки команд одним запитом у порядку id переказу (після рахунків пачки). Відсутні рядки пропускаються. */
+    /**
+     * Reservations of a command batch in one query, in transfer-id order (after the batch's accounts). Missing rows are skipped.
+     */
     @Query(value = "SELECT transfer_id FROM fund_reservations WHERE transfer_id IN (:ids) ORDER BY transfer_id FOR UPDATE",
             nativeQuery = true)
     List<UUID> lockAllInIdOrder(@Param("ids") Collection<UUID> ids);

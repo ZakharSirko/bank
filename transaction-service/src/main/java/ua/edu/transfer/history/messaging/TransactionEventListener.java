@@ -17,8 +17,8 @@ import ua.edu.transfer.history.service.TransactionService;
 import java.util.Set;
 
 /**
- * At-least-once споживач: офсет комітиться після повернення методу. Повторна доставка безпечна,
- * бо TransactionService.ingest ідемпотентний за унікальним eventId.
+ * At-least-once consumer: the offset commits after the method returns. Redelivery is safe because
+ * TransactionService.ingest is idempotent by the unique eventId.
  */
 @Component
 public class TransactionEventListener {

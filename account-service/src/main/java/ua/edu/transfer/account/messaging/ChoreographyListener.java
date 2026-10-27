@@ -21,16 +21,16 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * v2 (хореографія): account-service сам вирішує, який крок робити, за подією попереднього кроку.
+ * v2 (choreography): account-service decides its next step from the event of the previous one.
  * <pre>
- *   FraudApproved / ReviewApproved -> резерв коштів відправника
- *   FundsReserved                  -> зарахування отримувачу
- *   Credited                       -> списання з резерву відправника
- *   CreditFailed                   -> компенсація: зняття резерву
+ *   FraudApproved / ReviewApproved -> reserve the sender's funds
+ *   FundsReserved                  -> credit the beneficiary
+ *   Credited                       -> debit the sender's reservation
+ *   CreditFailed                   -> compensation: release the reservation
  * </pre>
- * Крок виконує той самий {@link AccountCommandHandler} (ті самі запобіжники), а результат публікується подією.
- * commandId детермінований за id події, тож повторна доставка обробляється один раз.
- * Пачка подій - одна транзакція ({@link BatchProcessing}) з наперед заблокованими рахунками й резервами.
+ * The step runs through the same {@link AccountCommandHandler} (same safeguards) and its result is published as an event.
+ * The commandId is derived from the event id, so a redelivery is processed once. A batch of events is one transaction
+ * ({@link BatchProcessing}) with accounts and reservations locked up front.
  */
 @Component
 public class ChoreographyListener {
@@ -56,7 +56,7 @@ public class ChoreographyListener {
         batch.process(records, this::accountsOf, this::lockRows, this::onEvent);
     }
 
-    /** Рахунки, які заблокує крок події (бюджет під-пачок); подія не наша чи не розбирається - порожньо. */
+    /** Accounts the event's step will lock (sub-batch budget); empty when the event is not ours or does not parse. */
     Collection<UUID> accountsOf(ConsumerRecord<String, String> record) {
         try {
             ChoreographyEvent e = mapper.readValue(record.value(), ChoreographyEvent.class);
@@ -66,7 +66,9 @@ public class ChoreographyListener {
         }
     }
 
-    /** Рядки кроків пачки - наперед; подія, що не розбирається чи неповна, тут пропускається (її відхилить onEvent). */
+    /**
+     * Rows of the batch's steps, up front; unparseable or incomplete events are skipped here (onEvent rejects them).
+     */
     void lockRows(List<ConsumerRecord<String, String>> records) {
         List<AccountCommand> commands = new ArrayList<>(records.size());
         for (ConsumerRecord<String, String> record : records) {
@@ -76,7 +78,7 @@ public class ChoreographyListener {
                     command(e).ifPresent(commands::add);
                 }
             } catch (JsonProcessingException | RuntimeException e) {
-                // отруйний запис: пачка відкотиться на ньому і піде поодинці
+                // poison record: the batch rolls back on it and is retried record by record
             }
         }
         locks.lockFor(commands);
@@ -85,7 +87,7 @@ public class ChoreographyListener {
     void onEvent(ConsumerRecord<String, String> record) throws JsonProcessingException {
         ChoreographyEvent e = mapper.readValue(record.value(), ChoreographyEvent.class);
         if (commandType(e).isEmpty()) {
-            return; // не наш крок
+            return; // not our step
         }
         if (!complete(e)) {
             throw new IllegalArgumentException("Incomplete choreography event " + e.eventType()); // -> DLT

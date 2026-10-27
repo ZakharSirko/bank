@@ -15,7 +15,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-/** Перевірка доступу виконується до звернення до кешу: закешована статистика не віддається чужому клієнту. */
+/** Access is checked before the cache is touched: cached statistics are never served to another client. */
 @RestController
 @RequestMapping("/api/v1/accounts/{accountId}/statistics")
 @Tag(name = "Statistics")

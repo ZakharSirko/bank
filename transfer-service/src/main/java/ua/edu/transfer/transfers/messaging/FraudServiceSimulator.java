@@ -8,7 +8,7 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 import ua.edu.transfer.transfers.config.TopicProperties;
 
-/** Заглушка Fraud Service (профіль "simulator", вимикається simulator.fraud.enabled=false). */
+/** Stand-in for fraud-service (profile "simulator", off with simulator.fraud.enabled=false). */
 @Component
 @Profile("simulator")
 @ConditionalOnProperty(name = "simulator.fraud.enabled", havingValue = "true", matchIfMissing = true)

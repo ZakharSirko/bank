@@ -32,7 +32,7 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-/** «Slice»-тест веб-шару: сервіс замокано, перевіряємо HTTP-контракт, валідацію й формат помилок. */
+/** Web-layer slice test: the service is mocked; checks the HTTP contract, validation and error format. */
 @WebMvcTest(AccountControllerV1.class)
 @Import({SecurityConfig.class, AccountAccess.class})
 class AccountControllerV1Test {
@@ -40,7 +40,7 @@ class AccountControllerV1Test {
     @Autowired WebApplicationContext context;
     MockMvc mvc;
 
-    /** Ці тести перевіряють функціональність, а не доступ: усі запити - від імені оператора банку. */
+    /** These tests check functionality, not access: every request is made as a bank operator. */
     @BeforeEach
     void authenticateAsOperator() {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())

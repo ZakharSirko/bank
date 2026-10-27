@@ -19,7 +19,7 @@ public class FraudServiceApplication {
         SpringApplication.run(FraudServiceApplication.class, args);
     }
 
-    /** Окремий бін, щоб тести могли підмінити час (нічне правило, ковзне вікно). */
+    /** A bean of its own so tests can replace the clock (night rule, sliding window). */
     @Bean
     Clock clock() {
         return Clock.systemUTC();

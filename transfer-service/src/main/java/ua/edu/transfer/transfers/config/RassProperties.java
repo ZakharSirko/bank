@@ -7,27 +7,29 @@ import java.math.BigDecimal;
 import java.time.Duration;
 
 /**
- * Налаштування v3 - Risk-Adaptive Speculative Saga (saga.v3.*).
+ * Settings of v3, the Risk-Adaptive Speculative Saga (saga.v3.*).
  *
- * @param mode           ADAPTIVE - рішення за моделлю; ALWAYS_SPECULATIVE / ALWAYS_CONSERVATIVE - фіксовані політики (абляція)
- * @param exploration    як ADAPTIVE досліджує: THOMPSON - правило застосовується до p̃ ~ Beta(α, β) кошика (дослідження згасає,
- *                       коли апостеріорний розподіл концентрується); EPSILON - правило до p̂, з імовірністю ε - випадковий режим
- * @param lambda         λ у правилі «спекулювати, якщо p̂·C_comp &lt; λ·ΔL»: вага виграшу в затримці проти вартості компенсації
- * @param epsilon        частка випадкових рішень (ε-дослідження), щоб обидва режими отримували спостереження
- * @param decay          γ - коефіцієнт забування апостеріорних лічильників на кожне оновлення
- * @param priorAlpha     α0 апріорного Beta(α0, β0): p̂0 = α0 / (α0 + β0)
- * @param priorBeta      β0
- * @param ewmaWeight     вага нового спостереження в EWMA затримок (ΔL і C_comp)
- * @param initialFraudLatency     початкове ΔL до перших вимірювань
- * @param initialReleaseLatency   початкова затримка компенсації (зняття резерву) до перших вимірювань
- * @param initialReserveLatency   початкова затримка резерву до перших вимірювань (ΔL = min(антифрод, резерв))
- * @param messageCost    «вартість» одного зайвого Kafka-повідомлення в одиницях часу
- * @param wastedMessages скільки зайвих повідомлень коштує марна спекуляція (ReserveFunds, FundsReserved, ReleaseFunds, FundsReleased)
- * @param reviewHoldTimeout скільки тримати резерв переказу на ручній перевірці (режим SPECULATIVE)
- * @param bucketSmall    межі кошиків суми (у валюті UAH; для USD/EUR ділиться на usdRate): &lt;small, &lt;medium, &lt;large, ≥large
- * @param coldStartCalibration холодний старт моделі витрат: перше виміряне значення замінює початкове (а не змішується з
- *                       ним через EWMA), а затримка зняття резерву до першої компенсації оцінюється затримкою резерву
- *                       (той самий учасник і такий самий обмін); false - початкові значення з налаштувань, як раніше
+ * @param mode           ADAPTIVE: decided by the model; ALWAYS_SPECULATIVE / ALWAYS_CONSERVATIVE: fixed policies (ablation)
+ * @param exploration    how ADAPTIVE explores: THOMPSON applies the rule to p~ ~ Beta(alpha, beta) of the bucket (exploration
+ *                       fades as the posterior concentrates); EPSILON applies it to p-hat and picks a random mode with
+ *                       probability epsilon
+ * @param lambda         lambda in "speculate if p-hat * C_comp &lt; lambda * dL": weight of the latency gain against the
+ *                       compensation cost
+ * @param epsilon        share of random decisions (epsilon exploration), so both modes keep getting observations
+ * @param decay          gamma: forgetting factor of the posterior counters per update
+ * @param priorAlpha     alpha0 of the prior Beta(alpha0, beta0): p-hat0 = alpha0 / (alpha0 + beta0)
+ * @param priorBeta      beta0
+ * @param ewmaWeight     weight of a new observation in the latency EWMAs (dL and C_comp)
+ * @param initialFraudLatency     dL before the first measurements
+ * @param initialReleaseLatency   compensation (reservation release) latency before the first measurements
+ * @param initialReserveLatency   reserve latency before the first measurements (dL = min(fraud, reserve))
+ * @param messageCost    "cost" of one extra Kafka message, in time units
+ * @param wastedMessages extra messages of a wasted speculation (ReserveFunds, FundsReserved, ReleaseFunds, FundsReleased)
+ * @param reviewHoldTimeout how long a speculative reservation is held while the transfer is in manual review
+ * @param bucketSmall    amount bucket bounds in UAH (USD/EUR are converted with usdRate): &lt;small, &lt;medium, &lt;large, &gt;=large
+ * @param coldStartCalibration cost-model cold start: the first measured value replaces the initial one (instead of being
+ *                       blended in by the EWMA), and until the first compensation the release latency is estimated by the
+ *                       reserve latency (same participant, same exchange); false keeps the configured initial values
  */
 @ConfigurationProperties("saga.v3")
 public record RassProperties(

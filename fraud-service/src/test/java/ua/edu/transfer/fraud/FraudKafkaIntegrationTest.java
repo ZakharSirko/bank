@@ -41,9 +41,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 /**
- * Контракт з transfer-service через реальну Kafka: CheckFraud (формат CommandMessage) -> рішення у fraud.events
- * (формат, який читає ReplyMessage), ідемпотентність, частота, навчання на TransferCompleted, чорний список.
- * Час зафіксовано вдень за Києвом, щоб нічне правило не впливало на результат.
+ * Contract with transfer-service over real Kafka: CheckFraud (CommandMessage format) -> decision on fraud.events (the
+ * format ReplyMessage reads), idempotency, velocity, learning from TransferCompleted, blocklist. The clock is fixed at
+ * daytime in Kyiv so the night rule does not affect the results.
  */
 @SpringBootTest(properties = "outbox.publisher.poll-interval-ms=100")
 @Import(FraudKafkaIntegrationTest.FixedClock.class)
@@ -79,7 +79,7 @@ class FraudKafkaIntegrationTest {
         jdbc.execute("TRUNCATE fraud_checks, known_recipients, blocked_accounts, processed_messages, outbox_events");
     }
 
-    /** JSON у форматі CommandMessage transfer-service. */
+    /** JSON in the CommandMessage format of transfer-service. */
     static String command(UUID transfer, UUID initiator, UUID source, UUID destination, String amount) {
         UUID commandId = UUID.nameUUIDFromBytes((transfer + ":CheckFraud").getBytes(StandardCharsets.UTF_8));
         return """
@@ -93,7 +93,9 @@ class FraudKafkaIntegrationTest {
         kafkaTemplate.send("fraud.commands", transfer.toString(), json).get();
     }
 
-    /** Відповіді для переказу з fraud.events (читаємо з початку топіка, плюс секунда на можливі дублікати). */
+    /**
+     * Replies for a transfer from fraud.events (read from the start of the topic, plus a second for possible duplicates).
+     */
     List<ConsumerRecord<String, String>> replies(UUID transfer, int expected) {
         return records("fraud.events", transfer, expected);
     }
@@ -168,7 +170,7 @@ class FraudKafkaIntegrationTest {
         UUID transfer = UUID.randomUUID();
         String json = command(transfer, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "100.00");
         send(transfer, json);
-        send(transfer, json); // повтор оркестратора після таймауту: той самий commandId
+        send(transfer, json); // orchestrator retry after a timeout: the same commandId
 
         assertThat(replies(transfer, 1)).hasSize(1);
         assertThat(checks.count()).isEqualTo(1);
@@ -187,7 +189,7 @@ class FraudKafkaIntegrationTest {
 
         assertThat((String) JsonPath.read(eleventh.value(), "$.eventType")).isEqualTo("FraudReview");
         assertThat((String) JsonPath.read(eleventh.value(), "$.reason")).isEqualTo("FRAUD_REVIEW:HIGH_FREQUENCY;score=50");
-        // інший ініціатор у той самий момент не постраждав
+        // another initiator at the same moment is unaffected
         assertThat((String) JsonPath.read(check(UUID.randomUUID(), source, destination, "10.00").value(), "$.eventType"))
                 .isEqualTo("FraudApproved");
     }
@@ -200,12 +202,12 @@ class FraudKafkaIntegrationTest {
         assertThat((String) JsonPath.read(check(initiator, source, destination, "600000").value(), "$.eventType"))
                 .isEqualTo("FraudRejected");
 
-        // 600 000 не списано: наступні 30 000 (+ 30 000) не перевищують ліміт обсягу 100 000 за вікно
+        // the 600 000 was not debited: the next 30 000 (+ 30 000) stay within the volume limit of 100 000 per window
         ConsumerRecord<String, String> next = check(initiator, source, destination, "30000");
         assertThat((List<String>) JsonPath.read(next.value(), "$.rules")).doesNotContain("HIGH_VOLUME");
         assertThat((List<String>) JsonPath.read(check(initiator, source, destination, "30000").value(), "$.rules"))
                 .doesNotContain("HIGH_VOLUME");
-        // а три спроби все одно враховано у вікні частоти
+        // but all three attempts count in the velocity window
         assertThat(checks.countRecent(initiator, Instant.parse("2026-10-24T08:50:00Z"), UUID.randomUUID())).isEqualTo(3);
     }
 
@@ -214,7 +216,7 @@ class FraudKafkaIntegrationTest {
         UUID initiator = UUID.randomUUID();
         UUID source = UUID.randomUUID();
         UUID destination = UUID.randomUUID();
-        // 15 000 новому отримувачу: лише NEW_RECIPIENT (30), без великої суми й без перевищення обсягу за вікно
+        // 15 000 to a new recipient: only NEW_RECIPIENT (30), no large amount and no window volume breach
         assertThat((String) JsonPath.read(check(initiator, source, destination, "15000").value(), "$.reason")).isNull();
         assertThat(checks.findAll()).singleElement().satisfies(c -> assertThat(c.getRules()).isEqualTo("NEW_RECIPIENT:30"));
 
@@ -227,7 +229,7 @@ class FraudKafkaIntegrationTest {
                 "SELECT count(*) FROM known_recipients WHERE initiator_key = ?", Integer.class, initiator) == 1);
 
         ConsumerRecord<String, String> again = check(initiator, source, destination, "15000");
-        assertThat((Integer) JsonPath.read(again.value(), "$.score")).isZero(); // отримувач уже відомий
+        assertThat((Integer) JsonPath.read(again.value(), "$.score")).isZero(); // the recipient is known now
     }
 
     @Test
@@ -246,8 +248,8 @@ class FraudKafkaIntegrationTest {
         assertThat((String) JsonPath.read(decision.value(), "$.eventType")).isEqualTo("FraudRejected");
         assertThat((String) JsonPath.read(decision.value(), "$.reason")).startsWith("FRAUD_REJECT:VERY_LARGE_AMOUNT");
         assertThat((String) JsonPath.read(decision.value(), "$.destinationAccountId")).isEqualTo(destination.toString());
-        assertThat(checks.findById(transfer)).isPresent();         // той самий журнал перевірок, що й для v1/v3
-        assertThat(records("fraud.events", transfer, 0)).isEmpty(); // оркестратору нічого
+        assertThat(checks.findById(transfer)).isPresent();         // the same check log as for v1/v3
+        assertThat(records("fraud.events", transfer, 0)).isEmpty(); // nothing for the orchestrator
     }
 
     @Test
@@ -257,7 +259,7 @@ class FraudKafkaIntegrationTest {
         jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '8 days')", old);
         jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '1 day')", fresh);
 
-        assertThat(cleanup.purge()).isEqualTo(1); // retention за замовчуванням - 7 днів
+        assertThat(cleanup.purge()).isEqualTo(1); // default retention: 7 days
         assertThat(jdbc.queryForList("SELECT message_id FROM processed_messages WHERE consumer = 'test'", UUID.class))
                 .containsExactly(fresh);
     }

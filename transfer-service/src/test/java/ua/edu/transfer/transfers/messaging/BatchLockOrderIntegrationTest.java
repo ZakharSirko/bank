@@ -24,10 +24,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Дві пачки з різних топіків (fraud.events і account.replies споживають різні потоки) з відповідями тих самих переказів.
- * У v3 перевірка антифроду і резерв ідуть паралельно, тож відповіді одного переказу справді приходять в обидва топіки
- * одночасно. Пачка - одна транзакція, і якщо вона блокує рядки переказів у порядку записів, пачки [T1, T2] і [T2, T1]
- * взаємоблокуються: PostgreSQL через deadlock_timeout (1 с) відкочує одну з них, і та повторюється поодинці.
+ * Two batches from different topics (fraud.events and account.replies are consumed by different threads) with replies
+ * for the same transfers. In v3 the fraud check and the reservation run in parallel, so replies of one transfer really do
+ * arrive on both topics at once. A batch is one transaction, and if it locked transfer rows in record order, batches
+ * [T1, T2] and [T2, T1] would deadlock: after deadlock_timeout (1 s) PostgreSQL rolls one back and it is retried record
+ * by record.
  */
 @SpringBootTest(properties = {
         "outbox.publisher.enabled=false",
@@ -53,7 +54,7 @@ class BatchLockOrderIntegrationTest {
         AtomicInteger handled = new AtomicInteger();
         CountDownLatch bothHoldTheirFirstRow = new CountDownLatch(2);
         BatchProcessing.RecordHandler handler = r -> {
-            transfers.lockById(UUID.fromString(r.key()));          // як TransferSagaService.handle
+            transfers.lockById(UUID.fromString(r.key()));          // as in TransferSagaService.handle
             handled.incrementAndGet();
             if (r.offset() == 0) {
                 bothHoldTheirFirstRow.countDown();
@@ -68,7 +69,7 @@ class BatchLockOrderIntegrationTest {
         fraudEvents.get(20, TimeUnit.SECONDS);
         accountReplies.get(20, TimeUnit.SECONDS);
 
-        // кожен запис оброблено рівно раз: жодна пачка не відкотилася і не повторювалась поодинці
+        // each record processed exactly once: no batch rolled back or was retried record by record
         assertThat(handled).hasValue(4);
     }
 

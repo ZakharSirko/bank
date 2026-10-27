@@ -16,9 +16,9 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Усі @Scheduled-задачі сервісу (сканер таймаутів саги, оновлення лічильника допуску, опитування outbox, погодинні
- * чистки) виконує спільний планувальник Spring. З одним потоком (типово в Spring Boot) довга чистка processed_messages
- * зупиняла б сканер таймаутів і лічильник допуску на весь свій час.
+ * All @Scheduled tasks of the service (saga timeout scanner, admission counter refresh, outbox polling, hourly cleanups)
+ * share Spring's scheduler. With a single thread (the Spring Boot default) a long processed_messages cleanup would stop the
+ * timeout scanner and the admission counter for its whole duration.
  */
 @SpringBootTest(properties = {
         "outbox.publisher.enabled=false",
@@ -39,14 +39,14 @@ class SchedulerIsolationIntegrationTest {
     void aLongScheduledTask_doesNotDelayTheOthers() throws Exception {
         CountDownLatch release = new CountDownLatch(1);
         CountDownLatch otherRan = new CountDownLatch(1);
-        scheduler.schedule(() -> {                                   // «довга чистка»
+        scheduler.schedule(() -> {                                   // "long cleanup"
             try {
                 release.await(5, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         }, Instant.now());
-        scheduler.schedule(otherRan::countDown, Instant.now().plusMillis(100));   // «сканер таймаутів»
+        scheduler.schedule(otherRan::countDown, Instant.now().plusMillis(100));   // "timeout scanner"
 
         boolean ranWhileTheLongTaskRuns = otherRan.await(2, TimeUnit.SECONDS);
         release.countDown();

@@ -11,9 +11,9 @@ import org.springframework.stereotype.Component;
 import ua.edu.transfer.transfers.config.TopicProperties;
 
 /**
- * Заглушка обробки команд в Account Service (профіль "simulator", вимикається simulator.account.enabled=false).
- * Реальна реалізація - AccountCommandHandler в account-service. Обидві одночасно вмикати не можна:
- * вони слухають account.commands у різних consumer group, тож кожна команда отримала б дві відповіді.
+ * Stand-in for account-service command handling (profile "simulator", off with simulator.account.enabled=false).
+ * The real implementation is AccountCommandHandler in account-service. Never enable both: they consume account.commands
+ * in different consumer groups, so every command would get two replies.
  */
 @Component
 @Profile("simulator")

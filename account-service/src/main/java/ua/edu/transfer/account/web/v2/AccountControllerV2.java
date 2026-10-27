@@ -18,10 +18,7 @@ import ua.edu.transfer.account.service.AccountService;
 
 import java.util.UUID;
 
-/**
- * v2 змінює лише формат відповіді (Money-об'єкти). Операції запису лишаються у v1:
- * їхній контракт не змінювався, тож дублювати їх немає потреби.
- */
+/** v2 only changes the response format (Money objects). Writes stay in v1: their contract did not change. */
 @RestController
 @RequestMapping("/api/v2/accounts")
 @Tag(name = "Accounts v2")

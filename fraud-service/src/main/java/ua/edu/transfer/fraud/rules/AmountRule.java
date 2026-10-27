@@ -7,11 +7,11 @@ import java.math.BigDecimal;
 import java.util.List;
 
 /**
- * Ліміт суми. Велика сума - ручна перевірка (вага ~ порогу review), дуже велика - відмова (вага = поріг reject).
- * Спрацьовує лише одне з двох: дуже велика сума включає велику.
+ * Amount limit. A large amount means manual review (weight close to the review threshold), a very large one a refusal
+ * (weight = reject threshold). Only one of the two fires: very large includes large.
  */
 @Component
-@Order(1) // порядок правил = порядок кодів у причині рішення
+@Order(1) // rule order = order of the codes in the decision reason
 public class AmountRule implements FraudRule {
 
     static final String LARGE = "LARGE_AMOUNT";

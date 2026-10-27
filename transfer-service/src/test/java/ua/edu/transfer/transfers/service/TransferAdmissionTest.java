@@ -25,7 +25,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** Допуск нових переказів за кількістю саг у дорозі (SagaBacklog). */
+/** Admission of new transfers by the number of sagas in flight (SagaBacklog). */
 class TransferAdmissionTest {
 
     private final TransferRepository transfers = mock(TransferRepository.class);

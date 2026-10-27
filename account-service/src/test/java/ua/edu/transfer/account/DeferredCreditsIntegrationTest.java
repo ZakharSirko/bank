@@ -55,10 +55,10 @@ import static ua.edu.transfer.account.TestJwt.CLIENT2;
 import static ua.edu.transfer.account.TestJwt.operator;
 
 /**
- * Відкладені зарахування (app.credits.mode=DEFERRED) на справжньому PostgreSQL: зарахування - проводка без замка рахунку
- * отримувача, у баланс її згортає CreditFolder. Гарантії ті самі: гроші не з'являються і не зникають (баланси + незгорнуті
- * зарахування = депозити), незгорнуті кошти не можна витратити, кожна проводка застосовується рівно раз, закритий рахунок
- * не отримує зарахувань. Планувальник згортання тут вимкнено - згортання викликається явно.
+ * Deferred credits (app.credits.mode=DEFERRED) on real PostgreSQL: a credit is a booking without locking the beneficiary,
+ * CreditFolder folds it into the balance. Same guarantees: no money appears or disappears (balances + unapplied credits
+ * = deposits), unapplied money cannot be spent, each booking is applied exactly once, a closed account gets no credits.
+ * The fold scheduler is off here; folding is called explicitly.
  */
 @SpringBootTest(properties = {"outbox.publisher.enabled=false", "spring.kafka.admin.auto-create=false",
         "app.kafka.saga-listener.enabled=false", "app.credits.mode=DEFERRED", "app.credits.fold-interval-ms=3600000"})
@@ -105,7 +105,7 @@ class DeferredCreditsIntegrationTest {
         assertThat(handle("ReserveFunds", t, source, source, beneficiary, "100.00", CLIENT1)).isEqualTo("FundsReserved");
         assertThat(handle("CreditBeneficiary", t, beneficiary, source, beneficiary, "100.00", CLIENT1)).isEqualTo("Credited");
 
-        // проводка є одразу (історія, ідемпотентність, перевірки кроків), баланс отримувача - ще ні
+        // the booking exists at once (history, idempotency, step checks), the beneficiary's balance does not change yet
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger_entries WHERE transfer_id = ? AND direction = 'CREDIT'"
                 + " AND applied_at IS NULL AND balance_after IS NULL", Integer.class, t)).isOne();
         assertThat(balance(beneficiary)).isEqualByComparingTo("0");
@@ -114,7 +114,7 @@ class DeferredCreditsIntegrationTest {
                 .andExpect(jsonPath("$.balance").value(0.0))
                 .andExpect(jsonPath("$.pendingCredits").value(100.0))
                 .andExpect(jsonPath("$.availableBalance").value(0.0));
-        // незгорнуті кошти витратити не можна
+        // unapplied money cannot be spent
         assertThat(handle("ReserveFunds", UUID.randomUUID(), beneficiary, beneficiary, source, "50.00", CLIENT2))
                 .isEqualTo("ReserveFailed");
 
@@ -131,11 +131,13 @@ class DeferredCreditsIntegrationTest {
                 .andExpect(jsonPath("$.availableBalance").value(100.0));
         assertThat(handle("ReserveFunds", UUID.randomUUID(), beneficiary, beneficiary, source, "50.00", CLIENT2))
                 .isEqualTo("FundsReserved");
-        assertThat(folder.foldAll()).as("згорнуте вдруге не застосовується").isZero();
+        assertThat(folder.foldAll()).as("a folded booking is not applied twice").isZero();
         assertMoneyBalanced();
     }
 
-    /** Розрахунок v3 не блокує рахунок отримувача: інша транзакція, що тримає його рядок, розрахунок не затримує. */
+    /**
+     * A v3 settlement does not lock the beneficiary: another transaction holding its row does not delay the settlement.
+     */
     @Test
     void settle_doesNotWaitForTheBeneficiaryRow() throws Exception {
         UUID t = UUID.randomUUID();
@@ -144,7 +146,7 @@ class DeferredCreditsIntegrationTest {
         CountDownLatch done = new CountDownLatch(1);
         CompletableFuture<Void> lockHolder = CompletableFuture.runAsync(() -> new TransactionTemplate(transactionManager)
                 .executeWithoutResult(s -> {
-                    // так рахунок тримає крок саги чи пачка, де він - відправник (AccountRepository.lockById)
+                    // this is how a saga step or a batch where it is the sender holds the account (AccountRepository.lockById)
                     jdbc.queryForList("SELECT id FROM accounts WHERE id = ? FOR NO KEY UPDATE", beneficiary);
                     holding.countDown();
                     await(done, 10);
@@ -158,7 +160,7 @@ class DeferredCreditsIntegrationTest {
         lockHolder.get(10, TimeUnit.SECONDS);
 
         assertThat(reply).isEqualTo("Settled");
-        assertThat(ms).as("розрахунок не чекав на замок рахунку отримувача").isLessThan(1000);
+        assertThat(ms).as("the settlement did not wait for the beneficiary's account lock").isLessThan(1000);
         folder.foldAll();
         assertThat(balance(beneficiary)).isEqualByComparingTo("100.00");
         assertThat(balance(source)).isEqualByComparingTo("900.00");
@@ -196,7 +198,7 @@ class DeferredCreditsIntegrationTest {
                 + " AND direction = 'CREDIT' ORDER BY id", BigDecimal.class, beneficiary);
         assertThat(balanceAfter).hasSize(transfers);
         for (int i = 0; i < transfers; i++) {
-            assertThat(balanceAfter.get(i)).as("проводка %d застосована рівно раз, у порядку id", i)
+            assertThat(balanceAfter.get(i)).as("booking %d applied exactly once, in id order", i)
                     .isEqualByComparingTo(BigDecimal.TEN.multiply(BigDecimal.valueOf(i + 1)));
         }
         for (UUID t : ids) {
@@ -205,7 +207,7 @@ class DeferredCreditsIntegrationTest {
         assertMoneyBalanced();
     }
 
-    /** Падіння посеред згортання: транзакцію відкочено - нічого не застосовано; наступне згортання застосовує рівно раз. */
+    /** A crash in the middle of folding rolls back and applies nothing; the next fold applies exactly once. */
     @Test
     void rolledBackFold_appliesNothing_andTheNextFoldAppliesOnce() throws Exception {
         UUID t = UUID.randomUUID();
@@ -228,8 +230,8 @@ class DeferredCreditsIntegrationTest {
     }
 
     /**
-     * Зарахування перевіряє статус отримувача без замка рядка. Закриття, що прийшло, поки зарахування не зафіксоване, чекає
-     * на нього (advisory-замок) і бачить незгорнуте зарахування - відмова; без цього закритий рахунок отримав би гроші.
+     * A credit checks the beneficiary's status without the row lock. A close that arrives before the credit commits waits for
+     * it (advisory lock), sees the unapplied credit and is refused; without that a closed account would receive money.
      */
     @Test
     void closingAnAccount_waitsForAnInFlightCredit_andRefusesWhilePending() throws Exception {
@@ -240,7 +242,7 @@ class DeferredCreditsIntegrationTest {
                 .execute(s -> {
                     String r = handle("CreditBeneficiary", t, beneficiary, source, beneficiary, "100.00", CLIENT1);
                     credited.countDown();
-                    sleep(700);                                      // зарахування ще не зафіксоване
+                    sleep(700);                                      // the credit has not committed yet
                     return r;
                 }));
         await(credited, 10);
@@ -251,14 +253,14 @@ class DeferredCreditsIntegrationTest {
 
         assertThat(credit.get(10, TimeUnit.SECONDS)).isEqualTo("Credited");
         assertThat(refused).isInstanceOf(ConflictException.class).hasMessageContaining("not yet applied");
-        assertThat(ms).as("закриття чекало на зарахування в дорозі").isGreaterThanOrEqualTo(400);
+        assertThat(ms).as("the close waited for the credit in flight").isGreaterThanOrEqualTo(400);
         assertThat(jdbc.queryForObject("SELECT status FROM accounts WHERE id = ?", String.class, beneficiary)).isEqualTo("ACTIVE");
     }
 
     /**
-     * Властивість: випадкові перекази v3 (резерв, потім розрахунок або зняття резерву) між кількома рахунками паралельно зі
-     * згортанням. Кожен знімок посеред роботи: баланси + незгорнуті = депозити, жодного від'ємного балансу, резерв не більший
-     * за баланс. Наприкінці: усе згорнуто, кожен переказ або розрахований (CREDIT і DEBIT), або знятий (без CREDIT).
+     * Property: random v3 transfers (reserve, then settle or release) between a few accounts, concurrently with folding.
+     * Every snapshot along the way: balances + unapplied = deposits, no negative balance, reserved never above the balance.
+     * At the end everything is folded and each transfer is either settled (CREDIT and DEBIT) or released (no CREDIT).
      */
     @Test
     void randomConcurrentTransfers_withFolding_keepTheMoneyInvariantAtEverySnapshot() throws Exception {
@@ -327,7 +329,7 @@ class DeferredCreditsIntegrationTest {
         });
     }
 
-    /** Один запит - один знімок: порушення інваріанта грошей або null. */
+    /** One query, one snapshot: a money-invariant violation, or null. */
     private String snapshotViolation() {
         Map<String, Object> s = jdbc.queryForMap("""
                 SELECT (SELECT coalesce(sum(balance), 0) FROM accounts)

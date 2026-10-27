@@ -25,34 +25,34 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * Онлайн-оцінка ризику невдачі саги на кроці «антифрод / кошти»: Beta-Bernoulli для кожного кошика ознак.
+ * Online estimate of the saga failure risk at the "fraud / funds" step: Beta-Bernoulli per feature bucket.
  * <p>
- * Кошик = сума (4 інтервали) × чи відомий отримувач ініціатору (2) - ознаки, доступні локально до будь-якого
- * виклику інших сервісів. Апостеріорний Beta(α, β), оцінка p̂ = α / (α + β), апріорі Beta(α0, β0) (за замовчуванням
- * Beta(1, 9), p̂0 = 0,1). Після кожного переказу v3 із відомим результатом (x = 1 - відмова або ручна перевірка
- * антифроду чи брак коштів, x = 0 - успіх):
+ * Bucket = amount (4 ranges) x whether the beneficiary is known to the initiator (2): features available locally,
+ * before calling any other service. Posterior Beta(alpha, beta), estimate p-hat = alpha / (alpha + beta), prior
+ * Beta(alpha0, beta0) (default Beta(1, 9), p-hat0 = 0.1). After each v3 transfer with a known outcome (x = 1: fraud
+ * refusal or review, or insufficient funds; x = 0: success):
  * <pre>
- *   α ← α0 + γ·(α − α0) + x,    β ← β0 + γ·(β − β0) + (1 − x)
+ *   alpha &lt;- alpha0 + gamma * (alpha - alpha0) + x,    beta &lt;- beta0 + gamma * (beta - beta0) + (1 - x)
  * </pre>
- * тобто накопичені свідчення згасають з коефіцієнтом γ (експоненційне забування, адаптація до дрейфу), а апріорі
- * лишається базою. Ефективний розмір пам'яті ≈ 1 / (1 − γ) спостережень (γ = 0,99 → ~100).
- * Лічильники - у таблиці saga_risk_stats (спільні для всіх інстансів).
+ * i.e. accumulated evidence decays with factor gamma (exponential forgetting, adapts to drift) while the prior stays
+ * the base. Effective memory is about 1 / (1 - gamma) observations (gamma = 0.99 -> ~100). The counters live in
+ * saga_risk_stats (shared by all instances).
  * <p>
- * <b>Пакетний запис.</b> Рядок кошика спільний для всіх його переказів: окремий UPSERT на кожен переказ шикував усі
- * завершення саг у чергу до одного рядка (замок тримається до кінця коміту з fsync WAL), і це обмежувало пропускну
- * здатність v3. Тому спостереження накопичуються в пам'яті й раз на saga.v3.stats-flush-ms записуються одним UPSERT на
- * кошик. Згортання точне: n послідовних оновлень дають
+ * <b>Batched writes.</b> A bucket row is shared by all its transfers: one UPSERT per transfer queued every saga
+ * completion on one row (the lock is held until the commit and its WAL fsync), which capped v3 throughput. So
+ * observations accumulate in memory and every saga.v3.stats-flush-ms are written with one UPSERT per bucket. The folding
+ * is exact: n consecutive updates give
  * <pre>
- *   α_n = α0 + γⁿ·(α_0 − α0) + S_α,   S_α = Σ_{k=1..n} γ^{n−k}·x_k   (на кожне спостереження S_α ← γ·S_α + x)
+ *   alpha_n = alpha0 + gamma^n * (alpha_0 - alpha0) + S_a,   S_a = sum_{k=1..n} gamma^(n-k) * x_k   (S_a &lt;- gamma * S_a + x per observation)
  * </pre>
- * і так само β з (1 − x). Тож UPSERT з (n, S_α, S_β) дає те саме, що n окремих оновлень у тому самому порядку. Дві пачки
- * поспіль теж згортаються в одну: (n1, S1), потім (n2, S2) = (n1 + n2, γ^{n2}·S1 + S2).
+ * and the same for beta with (1 - x). So an UPSERT of (n, S_a, S_b) equals n single updates in the same order. Two
+ * consecutive batches fold too: (n1, S1) then (n2, S2) = (n1 + n2, gamma^n2 * S1 + S2).
  * <p>
- * Рішення читають модель у пам'яті: останній прочитаний стан рядка (оновлюється після кожного запису, тож видно й
- * внески інших інстансів) плюс пачка, що записується, плюс ще не записані локальні спостереження. Власні спостереження
- * інстансу видно одразу, чужі - із затримкою до одного інтервалу запису. Якщо БД недоступна, пачка повертається в
- * чергу. При падінні інстансу губляться спостереження останнього інтервалу: це впливає лише на оцінку ризику, гроші й
- * стан саг від неї не залежать.
+ * Decisions read the in-memory model: the last row read (refreshed after every write, so other instances' contributions
+ * show up) plus the batch being written plus the local observations not written yet. An instance sees its own
+ * observations at once and others' within one write interval. If the database is down, the batch goes back to the queue.
+ * If the instance dies, the last interval's observations are lost: that only affects the risk estimate, never money or
+ * saga state.
  */
 @Component
 public class RiskEstimator {
@@ -66,7 +66,7 @@ public class RiskEstimator {
     private final RassProperties props;
     private final Map<String, Double> lastEstimate = new ConcurrentHashMap<>();
     private final Map<String, BucketState> buckets = new ConcurrentHashMap<>();
-    /** Записи йдуть по одному: у кожного кошика щонайбільше одна пачка «в дорозі». */
+    /** Writes go one at a time: each bucket has at most one batch in flight. */
     private final ReentrantLock flushLock = new ReentrantLock();
 
     public RiskEstimator(JdbcTemplate jdbc, PlatformTransactionManager transactionManager, RassProperties props,
@@ -79,13 +79,13 @@ public class RiskEstimator {
                 String bucket = amount + "|" + recipient;
                 lastEstimate.put(bucket, prior());
                 Gauge.builder("bank.rass.risk.estimate", lastEstimate, m -> m.getOrDefault(bucket, prior()))
-                        .description("v3: поточна оцінка ризику p̂ для кошика ознак")
+                        .description("v3: current risk estimate p̂ of a feature bucket")
                         .tag("bucket", bucket).register(registry);
             }
         }
     }
 
-    /** n згорнутих спостережень: S_α = Σ γ^{n−k}·x_k, S_β = Σ γ^{n−k}·(1 − x_k). */
+    /** n folded observations: S_a = sum gamma^(n-k) * x_k, S_b = sum gamma^(n-k) * (1 - x_k). */
     record Folded(long n, double sAlpha, double sBeta) {
 
         static final Folded EMPTY = new Folded(0, 0, 0);
@@ -95,31 +95,31 @@ public class RiskEstimator {
             return new Folded(n + 1, decay * sAlpha + x, decay * sBeta + (1 - x));
         }
 
-        /** Спершу ці спостереження, потім later. */
+        /** These observations first, then later. */
         Folded then(Folded later, double decay) {
             double k = Math.pow(decay, later.n);
             return new Folded(n + later.n, k * sAlpha + later.sAlpha, k * sBeta + later.sBeta);
         }
 
-        /** Апостеріорні {α, β} після цих спостережень, починаючи зі стану ab. */
+        /** Posterior {alpha, beta} after these observations, starting from state ab. */
         double[] applyTo(double[] ab, double priorAlpha, double priorBeta, double decay) {
             double k = Math.pow(decay, n);
             return new double[]{priorAlpha + k * (ab[0] - priorAlpha) + sAlpha, priorBeta + k * (ab[1] - priorBeta) + sBeta};
         }
     }
 
-    /** Стан кошика в пам'яті; поля змінюються лише під монітором цього об'єкта. */
+    /** In-memory state of a bucket; fields change only under this object's monitor. */
     private static final class BucketState {
-        double[] stored;                    // останній прочитаний рядок saga_risk_stats (null - ще не читали)
-        Folded inFlight = Folded.EMPTY;     // пачка, що зараз записується
-        Folded pending = Folded.EMPTY;      // ще не записані спостереження
+        double[] stored;                    // last row read from saga_risk_stats (null: not read yet)
+        Folded inFlight = Folded.EMPTY;     // batch being written right now
+        Folded pending = Folded.EMPTY;      // observations not written yet
     }
 
     public double prior() {
         return props.priorAlpha() / (props.priorAlpha() + props.priorBeta());
     }
 
-    /** Кошик ознак: інтервал суми (у гривневому еквіваленті) і чи відомий отримувач. */
+    /** Feature bucket: amount range (in UAH equivalent) and whether the beneficiary is known. */
     public String bucket(BigDecimal amount, CurrencyCode currency, boolean knownRecipient) {
         BigDecimal uah = currency == CurrencyCode.UAH ? amount : amount.multiply(props.usdRate());
         String a = uah.compareTo(props.bucketSmall()) < 0 ? "lt1k"
@@ -133,7 +133,7 @@ public class RiskEstimator {
         return ab[0] / (ab[0] + ab[1]);
     }
 
-    /** Апостеріорні параметри {α, β} кошика з урахуванням ще не записаних спостережень; оновлює gauge p̂. */
+    /** Posterior {alpha, beta} of the bucket including observations not written yet; updates the p-hat gauge. */
     public double[] posterior(String bucket) {
         BucketState s = state(bucket);
         double[] ab;
@@ -148,10 +148,10 @@ public class RiskEstimator {
     }
 
     /**
-     * Спостереження враховується після коміту транзакції кроку саги (рівно один раз на зафіксований крок; якщо транзакцію
-     * відкочено - не враховується), поза транзакцією - одразу. Лише в пам'яті: потік споживача не чекає на БД.
+     * The observation counts after the saga step's transaction commits (exactly once per committed step; nothing if it
+     * rolls back), or at once outside a transaction. Memory only: the consumer thread never waits for the database.
      *
-     * @param failure true - x = 1 (відмова/перевірка антифроду або брак коштів), false - x = 0 (успіх)
+     * @param failure true: x = 1 (fraud refusal/review or insufficient funds), false: x = 0 (success)
      */
     public void observe(String bucket, boolean failure) {
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -178,8 +178,8 @@ public class RiskEstimator {
     }
 
     /**
-     * Записує накопичені спостереження: один UPSERT на кошик в одній транзакції, кошики в сталому порядку (без
-     * взаємоблокувань між інстансами), потім перечитує всі рядки - так у модель потрапляють і внески інших інстансів.
+     * Writes the accumulated observations: one UPSERT per bucket in one transaction, buckets in a stable order (no deadlocks
+     * between instances), then re-reads all rows so other instances' contributions reach the model.
      */
     @Scheduled(fixedDelayString = "${saga.v3.stats-flush-ms:200}")
     public void flush() {
@@ -191,11 +191,11 @@ public class RiskEstimator {
                 synchronized (s) {
                     if (s.pending.n() > 0) {
                         if (s.stored == null) {
-                            // стан до пачки: інакше читання з БД після її коміту врахувало б пачку двічі (і в рядку, і в дорозі)
+                            // the state before the batch: otherwise a read after its commit would count it twice (in the row and in flight)
                             try {
                                 s.stored = read(e.getKey());
                             } catch (RuntimeException ex) {
-                                continue;                       // БД недоступна: кошик лишається в черзі
+                                continue;                       // database unavailable: the bucket stays queued
                             }
                         }
                         s.inFlight = s.pending;
@@ -212,7 +212,7 @@ public class RiskEstimator {
                     for (String bucket : batch.keySet()) {
                         BucketState s = buckets.get(bucket);
                         synchronized (s) {
-                            s.pending = s.inFlight.then(s.pending, props.decay());   // назад у чергу, порядок збережено
+                            s.pending = s.inFlight.then(s.pending, props.decay());   // back to the queue, order kept
                             s.inFlight = Folded.EMPTY;
                         }
                     }
@@ -231,7 +231,7 @@ public class RiskEstimator {
             jdbc.query("SELECT bucket, alpha, beta FROM saga_risk_stats",
                     rs -> { rows.put(rs.getString(1), new double[]{rs.getDouble(2), rs.getDouble(3)}); });
         } catch (RuntimeException ex) {
-            // записано, але не перечитано: наступне читання кошика візьме рядок з БД (уже з цією пачкою)
+            // written but not re-read: the next read of the bucket takes the row from the database (already with this batch)
             for (String bucket : written.keySet()) {
                 BucketState s = buckets.get(bucket);
                 synchronized (s) {
@@ -268,8 +268,8 @@ public class RiskEstimator {
     }
 
     /**
-     * Під час зупинки застосунку - записати те, що накопичилось, але не довше SHUTDOWN_FLUSH_TIMEOUT: якщо БД уже
-     * недоступна, очікування з'єднання з пулу (до 30 с) не має затримувати зупинку. Не записане губиться (див. вище).
+     * On shutdown, write what has accumulated, but for no longer than SHUTDOWN_FLUSH_TIMEOUT: if the database is already gone,
+     * waiting for a pooled connection (up to 30 s) must not hold up the shutdown. Whatever is not written is lost (see above).
      */
     @PreDestroy
     void flushOnShutdown() {
@@ -294,7 +294,9 @@ public class RiskEstimator {
         }
     }
 
-    /** Для тестів: забути стан у пам'яті (не записані спостереження відкидаються), наступне читання - з БД. */
+    /**
+     * For tests: forget the in-memory state (unwritten observations are dropped); the next read comes from the database.
+     */
     public void reset() {
         flushLock.lock();
         try {
@@ -308,7 +310,7 @@ public class RiskEstimator {
         return buckets.computeIfAbsent(bucket, b -> new BucketState());
     }
 
-    /** stored, потім пачка в дорозі, потім не записані; викликати під монітором s. */
+    /** stored, then the batch in flight, then the unwritten ones; call under the monitor of s. */
     private double[] current(BucketState s) {
         return s.inFlight.then(s.pending, props.decay())
                 .applyTo(s.stored, props.priorAlpha(), props.priorBeta(), props.decay());

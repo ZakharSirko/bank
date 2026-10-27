@@ -8,9 +8,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Представлення ресурсу в API v1: пласка структура. balance - згорнутий баланс, pendingCredits - вхідні зарахування, ще не
- * згорнуті в нього (лише app.credits.mode=DEFERRED, інакше 0); availableBalance = balance − reserved (незгорнуті
- * зарахування витратити не можна).
+ * API v1 representation, flat. balance is the folded balance, pendingCredits the incoming credits not folded yet (only with
+ * app.credits.mode=DEFERRED, otherwise 0); availableBalance = balance - reserved (pending credits cannot be spent).
  */
 public record AccountResponse(
         UUID id,

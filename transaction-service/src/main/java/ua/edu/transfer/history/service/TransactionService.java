@@ -31,7 +31,7 @@ import java.util.UUID;
 public class TransactionService {
 
 
-    /** Публічна назва поля сортування -> шлях у документі. Білий список. */
+    /** Public sort field name -> document path. Allow-list. */
     static final Map<String, String> SORTABLE = Map.of(
             "bookedAt", "bookedAt",
             "amount", "amount.value",
@@ -49,8 +49,8 @@ public class TransactionService {
     }
 
     /**
-     * Ідемпотентний запис. Гарантію дає унікальний індекс по eventId на рівні БД, а не перевірка
-     * "спочатку прочитаємо, потім запишемо" (вона має гонку при паралельних повторах).
+     * Idempotent write. The guarantee is the unique index on eventId in the database, not "read first, then write" (which
+     * races under concurrent retries).
      */
     public IngestResult ingest(IngestTransactionRequest request) {
         if (request.amount().value().signum() <= 0) {
@@ -59,18 +59,18 @@ public class TransactionService {
         TransactionRecord candidate = TransactionMapper.toRecord(request);
         try {
             IngestResult created = new IngestResult(repository.insert(candidate), true);
-            // Після запису: статистика рахунку, закешована до цього моменту, більше не читається.
+            // After the write: statistics of the account cached before this point are no longer read.
             statisticsCache.invalidate(request.accountId());
             return created;
         } catch (DuplicateKeyException duplicate) {
             TransactionRecord existing = repository.findByEventId(request.eventId())
-                    .orElseThrow(() -> duplicate); // дубль мав бути по eventId; інакше це справжня помилка
+                    .orElseThrow(() -> duplicate); // a duplicate should be by eventId; anything else is a real error
             ensureSamePayload(existing, candidate);
             return new IngestResult(existing, false);
         }
     }
 
-    /** Той самий eventId з іншим вмістом - це не повтор, а помилка продюсера. */
+    /** The same eventId with different content is not a retry but a producer bug. */
     private static void ensureSamePayload(TransactionRecord existing, TransactionRecord candidate) {
         boolean same = existing.accountId().equals(candidate.accountId())
                 && existing.transferId().equals(candidate.transferId())
@@ -127,7 +127,7 @@ public class TransactionService {
         }
     }
 
-    /** Обмежує розмір сторінки, перевіряє поля сортування, додає tie-breaker для стабільного порядку. */
+    /** Caps the page size, checks the sort fields and adds a tie-breaker for a stable order. */
     private static Pageable boundedAndMapped(Pageable pageable) {
         int size = Math.min(pageable.getPageSize(), PageResponse.MAX_PAGE_SIZE);
         List<Sort.Order> orders = new ArrayList<>();
@@ -142,7 +142,7 @@ public class TransactionService {
         if (orders.isEmpty()) {
             orders.add(Sort.Order.desc("bookedAt"));
         }
-        // Без унікального ключа в сортуванні сторінки можуть «пливти» між запитами.
+        // Without a unique key in the sort, pages can drift between requests.
         orders.add(Sort.Order.desc("_id"));
         return PageRequest.of(pageable.getPageNumber(), size, Sort.by(orders));
     }

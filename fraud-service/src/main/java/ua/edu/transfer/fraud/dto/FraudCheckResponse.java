@@ -10,7 +10,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-/** Перевірка для оператора: рішення, score і з чого він склався. */
+/** A check for an operator: the decision, the score and what it is made of. */
 public record FraudCheckResponse(
         UUID transferId,
         UUID initiatorId,

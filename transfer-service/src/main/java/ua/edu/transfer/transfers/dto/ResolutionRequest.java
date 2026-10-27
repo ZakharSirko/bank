@@ -5,7 +5,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import ua.edu.transfer.transfers.domain.TransferResolution;
 
-/** Рішення оператора для переказу в ACTION_REQUIRED; коментар обов'язковий (аудит). */
+/** Operator decision for a transfer in ACTION_REQUIRED; the comment is mandatory (audit). */
 public record ResolutionRequest(
         @NotNull TransferResolution.Action action,
         @NotBlank @Size(max = 200) String comment

@@ -44,8 +44,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static ua.edu.transfer.transfers.saga.SagaMessageType.*;
 
 /**
- * Приймання, ідемпотентність, обмеження БД і вся логіка саги на реальному PostgreSQL.
- * Kafka тут вимкнена: відповіді учасників подаємо в оркестратор напряму, а що він відправив, читаємо з outbox.
+ * Acceptance, idempotency, database constraints and the whole saga logic on real PostgreSQL. Kafka is off here:
+ * participant replies are fed to the orchestrator directly and what it sent is read from the outbox.
  */
 @SpringBootTest(properties = {
         "outbox.publisher.enabled=false",
@@ -63,7 +63,9 @@ class TransferFlowIntegrationTest {
     @Autowired WebApplicationContext context;
     MockMvc mvc;
 
-    /** Перекази створює клієнт: усі запити - від CLIENT1, рішення оператора - явно від operator(). */
+    /**
+     * Transfers are created by a client: every request comes from CLIENT1, operator decisions explicitly from operator().
+     */
     @BeforeEach
     void authenticate() {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
@@ -100,7 +102,7 @@ class TransferFlowIntegrationTest {
                 .transfer().getId();
     }
 
-    /** Подає в оркестратор відповіді учасників по черзі, кожна з новим messageId. */
+    /** Feeds participant replies to the orchestrator one by one, each with a new messageId. */
     private void drive(UUID id, SagaMessageType... messages) {
         for (SagaMessageType m : messages) {
             assertEquals(HandleResult.APPLIED, saga.handle(UUID.randomUUID(), id, m, null), "message " + m);
@@ -120,7 +122,7 @@ class TransferFlowIntegrationTest {
                 String.class, id);
     }
 
-    // ---------- приймання ----------
+    // ---------- acceptance ----------
 
     @Test
     void create_returns202_andWritesTransferHistoryAndOutboxAtomically() throws Exception {
@@ -155,7 +157,7 @@ class TransferFlowIntegrationTest {
                 .andExpect(header().string("Idempotent-Replay", "true"));
 
         assertEquals(1, transfers.count());
-        assertEquals(2, outboxTypes().size(), "повтор не повинен створювати нових повідомлень");
+        assertEquals(2, outboxTypes().size(), "a retry must not create new messages");
     }
 
     @Test
@@ -235,7 +237,7 @@ class TransferFlowIntegrationTest {
                 () -> jdbc.update(sql, UUID.randomUUID(), "c4", a, b, new BigDecimal("1"), "XXX", "FRAUD_CHECK"));
     }
 
-    // ---------- запити ----------
+    // ---------- queries ----------
 
     @Test
     void list_filtersPaginatesAndSorts() throws Exception {
@@ -279,7 +281,7 @@ class TransferFlowIntegrationTest {
                 .andExpect(jsonPath("$.paths['/api/v1/transfers']").exists());
     }
 
-    // ---------- сага ----------
+    // ---------- saga ----------
 
     @Test
     void saga_happyPath_walksAllSteps_andEmitsCommandsInOrder() {
@@ -291,7 +293,7 @@ class TransferFlowIntegrationTest {
         assertEquals(List.of("FRAUD_CHECK", "RESERVING", "CREDITING", "COMPLETING", "COMPLETED"), historyOf(id));
         assertEquals(List.of("TransferCreated", "CheckFraud", "ReserveFunds", "CreditBeneficiary",
                 "ConfirmDebit", "TransferCompleted"), outboxTypes());
-        assertNull(transfers.findById(id).orElseThrow().getNextRetryAt(), "завершений переказ не очікує відповідей");
+        assertNull(transfers.findById(id).orElseThrow().getNextRetryAt(), "a finished transfer waits for no replies");
     }
 
     @Test
@@ -348,7 +350,7 @@ class TransferFlowIntegrationTest {
         Transfer t = transfers.findById(id).orElseThrow();
         assertEquals(TransferStatus.ACTION_REQUIRED, t.getStatus());
         assertEquals("DEBIT_FAILED:NO_RESERVATION", t.getReason());
-        assertNull(t.getNextRetryAt(), "кінцевий стан: сканер таймаутів його не чіпає");
+        assertNull(t.getNextRetryAt(), "terminal state: the timeout scanner leaves it alone");
         assertEquals("TransferActionRequired", outboxTypes().get(outboxTypes().size() - 1));
         assertEquals(List.of("FRAUD_CHECK", "RESERVING", "CREDITING", "COMPLETING", "ACTION_REQUIRED"), historyOf(id));
     }
@@ -368,7 +370,7 @@ class TransferFlowIntegrationTest {
 
     @Test
     void outboxLag_isExposedAsGauges() {
-        newTransfer(); // CheckFraud у outbox, publisher у тесті вимкнений
+        newTransfer(); // CheckFraud is in the outbox; the publisher is off in this test
 
         assertTrue(meters.get("bank.outbox.pending").gauge().value() >= 1);
         assertTrue(meters.get("bank.outbox.oldest.age").gauge().value() >= 0);
@@ -384,7 +386,7 @@ class TransferFlowIntegrationTest {
         drive(byFunds, FRAUD_APPROVED, RESERVE_FAILED);
         assertEquals(TransferStatus.REJECTED, statusOf(byFunds));
 
-        assertFalse(outboxTypes().contains("ReleaseFunds"), "резерву не було, знімати нічого");
+        assertFalse(outboxTypes().contains("ReleaseFunds"), "there was no reservation, nothing to release");
     }
 
     @Test
@@ -395,15 +397,15 @@ class TransferFlowIntegrationTest {
         assertEquals(HandleResult.APPLIED, saga.handle(messageId, id, FRAUD_APPROVED, null));
         int outboxAfterFirst = outboxTypes().size();
 
-        // той самий messageId: відсікає таблиця processed_messages
+        // the same messageId: stopped by processed_messages
         assertEquals(HandleResult.DUPLICATE, saga.handle(messageId, id, FRAUD_APPROVED, null));
-        // новий messageId, але повідомлення не очікується в цьому стані: відсікає машина станів
+        // a new messageId, but the message is not expected in this state: stopped by the state machine
         assertEquals(HandleResult.IGNORED, saga.handle(UUID.randomUUID(), id, FRAUD_APPROVED, null));
         assertEquals(HandleResult.IGNORED, saga.handle(UUID.randomUUID(), id, DEBITED, null));
         assertEquals(HandleResult.UNKNOWN_TRANSFER, saga.handle(UUID.randomUUID(), UUID.randomUUID(), CREDITED, null));
 
         assertEquals(TransferStatus.RESERVING, statusOf(id));
-        assertEquals(outboxAfterFirst, outboxTypes().size(), "дублікати не повинні породжувати повідомлень");
+        assertEquals(outboxAfterFirst, outboxTypes().size(), "duplicates must not produce messages");
         assertEquals(List.of("FRAUD_CHECK", "RESERVING"), historyOf(id));
     }
 
@@ -412,7 +414,7 @@ class TransferFlowIntegrationTest {
         UUID id = newTransfer();
         drive(id, FRAUD_REVIEW);
         assertEquals(TransferStatus.MANUAL_REVIEW, statusOf(id));
-        assertNull(transfers.findById(id).orElseThrow().getNextRetryAt(), "ручна перевірка не підпадає під таймаути");
+        assertNull(transfers.findById(id).orElseThrow().getNextRetryAt(), "manual review is not subject to timeouts");
 
         Transfer approved = saga.review(id, ReviewDecision.APPROVE, "ok");
         assertEquals(TransferStatus.RESERVING, approved.getStatus());
@@ -431,7 +433,7 @@ class TransferFlowIntegrationTest {
         assertEquals("suspicious", rejected.getReason());
     }
 
-    // ---------- таймаути та ескалація ----------
+    // ---------- timeouts and escalation ----------
 
     private void makeDue(UUID id) {
         jdbc.update("UPDATE transfers SET next_retry_at = now() - interval '1 second' WHERE id = ?", id);
@@ -447,13 +449,13 @@ class TransferFlowIntegrationTest {
         Transfer t = transfers.findById(id).orElseThrow();
         assertEquals(1, t.getAttempts());
         assertEquals(TransferStatus.FRAUD_CHECK, t.getStatus());
-        assertTrue(t.getNextRetryAt().isAfter(java.time.Instant.now()), "наступна перевірка в майбутньому");
+        assertTrue(t.getNextRetryAt().isAfter(java.time.Instant.now()), "the next check is in the future");
 
         List<String> payloads = jdbc.queryForList(
                 "SELECT payload FROM outbox_events WHERE event_type = 'CheckFraud' ORDER BY id", String.class);
         assertEquals(2, payloads.size());
         assertEquals(JsonPath.<String>read(payloads.get(0), "$.commandId"), JsonPath.<String>read(payloads.get(1), "$.commandId"),
-                "повтор несе той самий commandId, тож учасник його дедуплікує");
+                "a retry carries the same commandId, so the participant deduplicates it");
         assertEquals(1, (int) JsonPath.<Integer>read(payloads.get(1), "$.attempt"));
     }
 
@@ -497,7 +499,7 @@ class TransferFlowIntegrationTest {
         Transfer t = transfers.findById(id).orElseThrow();
         assertEquals(TransferStatus.ACTION_REQUIRED, t.getStatus());
         assertEquals("CREDITING_UNCONFIRMED", t.getReason());
-        assertFalse(outboxTypes().contains("ReleaseFunds"), "результат зарахування невідомий: резерв не знімаємо");
+        assertFalse(outboxTypes().contains("ReleaseFunds"), "the credit outcome is unknown: the reservation is not released");
         assertEquals("TransferActionRequired", outboxTypes().get(outboxTypes().size() - 1));
         assertNull(t.getNextRetryAt());
     }
@@ -509,12 +511,12 @@ class TransferFlowIntegrationTest {
         jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '8 days')", old);
         jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '1 day')", fresh);
 
-        assertEquals(1, cleanup.purge()); // retention за замовчуванням - 7 днів
+        assertEquals(1, cleanup.purge()); // default retention: 7 days
         assertEquals(List.of(fresh), jdbc.queryForList(
                 "SELECT message_id FROM processed_messages WHERE consumer = 'test'", UUID.class));
     }
 
-    // ---------- ручне розв'язання ACTION_REQUIRED ----------
+    // ---------- manual resolution of ACTION_REQUIRED ----------
 
     private List<String> commandIds(String commandType) {
         return jdbc.queryForList("SELECT payload FROM outbox_events WHERE event_type = ? ORDER BY id", String.class, commandType)
@@ -533,10 +535,10 @@ class TransferFlowIntegrationTest {
         Transfer t = transfers.findById(id).orElseThrow();
         assertEquals(TransferStatus.CREDITING, t.getStatus());
         assertEquals("MANUAL_COMPLETE", t.getReason());
-        assertNotNull(t.getNextRetryAt(), "знову чекаємо відповіді учасника з таймаутом");
+        assertNotNull(t.getNextRetryAt(), "waiting for the participant's reply again, with a timeout");
         List<String> credits = commandIds("CreditBeneficiary");
         assertEquals(2, credits.size());
-        assertNotEquals(credits.get(0), credits.get(1), "новий раунд - новий commandId, інакше учасник відкине як дублікат");
+        assertNotEquals(credits.get(0), credits.get(1), "a new round, a new commandId; otherwise the participant drops it as a duplicate");
 
         drive(id, CREDITED, DEBITED);
         assertEquals(TransferStatus.COMPLETED, statusOf(id));
@@ -557,7 +559,7 @@ class TransferFlowIntegrationTest {
 
         saga.resolve(id, TransferResolution.Action.ROLLBACK, "credit never happened", TestJwt.OPERATOR);
         assertEquals(TransferStatus.COMPENSATING, statusOf(id));
-        assertEquals(1, commandIds("ReleaseFunds").size(), "ReleaseFunds нового раунду");
+        assertEquals(1, commandIds("ReleaseFunds").size(), "ReleaseFunds of the new round");
 
         drive(id, FUNDS_RELEASED);
         Transfer t = transfers.findById(id).orElseThrow();
@@ -572,7 +574,7 @@ class TransferFlowIntegrationTest {
         exhaust(id);
         saga.resolve(id, TransferResolution.Action.ROLLBACK, "try rollback", TestJwt.OPERATOR);
 
-        // account-service: отримувачу вже зараховано -> відкат небезпечний
+        // account-service: the beneficiary is already credited -> a rollback is unsafe
         assertEquals(HandleResult.APPLIED, saga.handle(UUID.randomUUID(), id, RELEASE_FAILED, "CREDIT_ALREADY_BOOKED"));
 
         assertEquals(TransferStatus.ACTION_REQUIRED, statusOf(id));

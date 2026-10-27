@@ -6,7 +6,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Результат перевірки одного переказу. Незмінний після запису. */
+/** The check result of one transfer. Immutable once written. */
 @Entity
 @Table(name = "fraud_checks")
 public class FraudCheck {

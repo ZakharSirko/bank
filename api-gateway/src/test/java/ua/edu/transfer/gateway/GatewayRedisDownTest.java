@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.springSecurity;
 import static ua.edu.transfer.gateway.TestTokens.bearer;
 
-/** Redis недоступний: rate limiter працює в режимі fail-open, Bearer-запити проходять (сесії не потрібні). */
+/** Redis unavailable: the rate limiter fails open and Bearer requests pass (no sessions needed). */
 @SpringBootTest(properties = {
         "spring.data.redis.host=localhost", "spring.data.redis.port=1",
         "spring.data.redis.connect-timeout=300ms", "spring.data.redis.timeout=300ms",
@@ -42,7 +42,7 @@ class GatewayRedisDownTest {
                 .configureClient().baseUrl("http://localhost:8088").responseTimeout(Duration.ofSeconds(20)).build();
         String user = bearer(UUID.randomUUID().toString(), "CLIENT");
 
-        for (int i = 0; i < 3; i++) { // burst = 1, але без Redis ліміт не застосовується
+        for (int i = 0; i < 3; i++) { // burst = 1, but without Redis no limit applies
             client.post().uri("/api/v1/transfers").header(HttpHeaders.AUTHORIZATION, user)
                     .contentType(MediaType.APPLICATION_JSON).bodyValue("{}").exchange()
                     .expectStatus().isOk();

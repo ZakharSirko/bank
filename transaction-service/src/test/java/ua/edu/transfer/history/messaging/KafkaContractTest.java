@@ -9,7 +9,7 @@ import java.util.Arrays;
 import static org.assertj.core.api.Assertions.assertThat;
 import static ua.edu.transfer.history.messaging.Contracts.*;
 
-/** transaction-service: споживач transaction-booked (переказ і поповнення). */
+/** transaction-service: consumer of transaction-booked (transfers and deposits). */
 class KafkaContractTest {
 
     @Test

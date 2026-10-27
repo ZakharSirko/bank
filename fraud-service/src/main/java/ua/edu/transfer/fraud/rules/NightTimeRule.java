@@ -8,11 +8,11 @@ import java.time.LocalTime;
 import java.util.List;
 
 /**
- * Нічний час (за місцевим часом банку) для помітних сум: додаткова ознака ризику, сама по собі не блокує.
- * Інтервал може переходити через північ (напр. 23:00-06:00).
+ * Night time (bank's local time) for notable amounts: an extra risk signal that never blocks on its own. The interval may
+ * cross midnight (e.g. 23:00-06:00).
  */
 @Component
-@Order(5) // порядок правил = порядок кодів у причині рішення
+@Order(5) // rule order = order of the codes in the decision reason
 public class NightTimeRule implements FraudRule {
 
     static final String NIGHT = "NIGHT_TIME";

@@ -23,8 +23,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 
 /**
- * Пакетний запис статистики ризику на справжньому PostgreSQL: точні значення, паралельні спостереження під час записів,
- * внески інших інстансів, збій БД. Планувальник теж записує раз на 200 мс - тести від нього не залежать (запис точний).
+ * Batched risk statistics on real PostgreSQL: exact values, concurrent observations during writes, other instances'
+ * contributions, database failure. The scheduler also writes every 200 ms; the tests do not depend on it (writes are exact).
  */
 @SpringBootTest(properties = {
         "outbox.publisher.enabled=false",
@@ -47,9 +47,9 @@ class RiskEstimatorIntegrationTest {
 
     @BeforeEach
     void clean() {
-        risk.reset();                                   // нічого з попереднього тесту не запишеться після TRUNCATE
+        risk.reset();                                   // nothing from the previous test gets written after TRUNCATE
         jdbc.execute("TRUNCATE saga_risk_stats");
-        risk.reset();                                   // і модель у пам'яті не тримає рядків до TRUNCATE
+        risk.reset();                                   // and the in-memory model keeps no rows from before TRUNCATE
     }
 
     @AfterEach
@@ -67,7 +67,7 @@ class RiskEstimatorIntegrationTest {
         risk.observe("lt1k|new", true);
         risk.observe("lt1k|new", true);
         risk.observe("lt1k|new", false);
-        // з апріорного (1, 9), як три окремі оновлення: α = 1 + 0.99·(1 + 0.99·1) = 2.9701, β = 9 + 1 = 10
+        // from the prior (1, 9), like three single updates: alpha = 1 + 0.99*(1 + 0.99*1) = 2.9701, beta = 9 + 1 = 10
         double inMemory = risk.estimate("lt1k|new");
         assertThat(inMemory).isCloseTo(2.9701 / 12.9701, within(1e-9));
 
@@ -100,7 +100,7 @@ class RiskEstimatorIntegrationTest {
                 }
                 for (int i = 0; i < perThread; i++) {
                     risk.observe("1k-10k|known", true);
-                    risk.estimate("1k-10k|known");       // читання рішень паралельно із записами
+                    risk.estimate("1k-10k|known");       // decisions read concurrently with the writes
                 }
             }));
         }
@@ -112,7 +112,7 @@ class RiskEstimatorIntegrationTest {
         flusher.get(30, TimeUnit.SECONDS);
         risk.flush();
 
-        // усі x = 1, тож порядок не важить: α = α0 + Σ γ^k (k = 0..n-1) = 1 + (1 − γⁿ)/(1 − γ), β = β0
+        // all x = 1, so order does not matter: alpha = alpha0 + sum gamma^k (k = 0..n-1) = 1 + (1 - gamma^n)/(1 - gamma), beta = beta0
         long n = (long) threads * perThread;
         double alpha = 1 + (1 - Math.pow(G, n)) / (1 - G);
         Map<String, Object> r = row("1k-10k|known");
@@ -125,7 +125,7 @@ class RiskEstimatorIntegrationTest {
     @Test
     void contributionsOfOtherInstances_appearAfterTheNextFlush() {
         assertThat(risk.estimate("ge50k|known")).isCloseTo(0.1, within(1e-12));
-        // інший інстанс записав (5, 5); власне спостереження застосовується поверх нього
+        // another instance wrote (5, 5); the own observation is applied on top of it
         jdbc.update("INSERT INTO saga_risk_stats (bucket, alpha, beta, observations, updated_at) VALUES ('ge50k|known', 5, 5, 40, now())");
         risk.observe("ge50k|known", false);
 
@@ -141,8 +141,8 @@ class RiskEstimatorIntegrationTest {
         jdbc.execute("ALTER TABLE saga_risk_stats RENAME TO saga_risk_stats_off");
         risk.observe("10k-50k|new", false);
         risk.observe("10k-50k|new", true);
-        risk.flush();                                     // таблиці немає - пачка лишається в пам'яті
-        // з (2, 9): x = 0 -> (1 + 0.99·1, 9 + 1) = (1.99, 10); x = 1 -> (1 + 0.99·0.99 + 1, 9 + 0.99·1) = (2.9801, 9.99)
+        risk.flush();                                     // no table: the batch stays in memory
+        // from (2, 9): x = 0 -> (1 + 0.99*1, 9 + 1) = (1.99, 10); x = 1 -> (1 + 0.99*0.99 + 1, 9 + 0.99*1) = (2.9801, 9.99)
         double[] expected = {1 + G * G + 1, 9 + G * 1};
         assertThat(risk.posterior("10k-50k|new")).containsExactly(expected, within(1e-9));
 

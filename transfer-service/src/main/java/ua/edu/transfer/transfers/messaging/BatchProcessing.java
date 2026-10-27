@@ -13,20 +13,17 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Пакетна обробка записів Kafka: усі записи пачки - в одній транзакції (один commit і fsync замість N).
- * Ідемпотентність кожного запису лишається як була: processed_messages у тій самій транзакції.
+ * Batch processing of Kafka records: all records of a batch in one transaction (one commit and fsync instead of N).
+ * Per-record idempotency is unchanged: processed_messages is written in the same transaction.
  * <p>
- * Якщо хоч один запис падає, транзакція пачки відкочується повністю, і записи обробляються поодинці, кожен у власній
- * транзакції. Успішні фіксуються, а на першому збійному кидається {@link BatchListenerFailedException} з його індексом:
- * обробник помилок фіксує офсети до нього, а повторює (чи відправляє в DLT) лише його. Отруйний запис не блокує і не
- * відкочує решту.
+ * If any record fails, the batch transaction rolls back completely and the records are processed one by one, each in its
+ * own transaction. Successful ones commit; the first failing one throws {@link BatchListenerFailedException} with its
+ * index, so the error handler commits offsets before it and retries (or dead-letters) only that record. A poison record
+ * neither blocks nor rolls back the rest.
  * <p>
- * Лише для слухачів, чиї записи не змагаються за ті самі рядки (стан переказу, перевірка антифроду). В account-service
- * пакет тримав би блокування спільних рахунків до кінця пачки, тож там лишається транзакція на запис.
- * <p>
- * Пачки різних топіків (fraud.events, account.replies) обробляють різні потоки, а в v3 відповіді одного переказу приходять
- * в обидва одночасно. Тому транзакція пачки спершу блокує рядки всіх своїх ключів одним запитом у сталому порядку
- * ({@link KeyLocks}): інакше пачки [T1, T2] і [T2, T1] взаємоблокувалися б, і PostgreSQL відкочував би одну з них.
+ * Batches of different topics (fraud.events, account.replies) run on different threads, and in v3 both replies of one
+ * transfer arrive at the same time. So the batch transaction first locks the rows of all its keys in one query, in a
+ * stable order ({@link KeyLocks}); otherwise batches [T1, T2] and [T2, T1] would deadlock and PostgreSQL would roll one back.
  */
 @Component
 public class BatchProcessing {
@@ -51,7 +48,7 @@ public class BatchProcessing {
         void handle(ConsumerRecord<String, String> record) throws Exception;
     }
 
-    /** Блокує рядки, які оброблятимуть записи пачки (за ключами записів), у сталому порядку - до першого запису. */
+    /** Locks the rows the batch will process (by record key), in a stable order, before the first record. */
     @FunctionalInterface
     public interface KeyLocks {
         void lockInOrder(List<String> keys);
@@ -95,7 +92,9 @@ public class BatchProcessing {
         return e instanceof RecordFailedException ? e.getCause() : e;
     }
 
-    /** Перевірений виняток обробника запису (напр. JsonProcessingException) - причина зберігається для класифікації. */
+    /**
+     * A checked exception of the record handler (e.g. JsonProcessingException); kept as the cause for classification.
+     */
     static final class RecordFailedException extends RuntimeException {
         RecordFailedException(Exception cause) {
             super(cause);

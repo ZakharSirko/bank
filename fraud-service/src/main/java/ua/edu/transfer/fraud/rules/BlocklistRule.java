@@ -5,9 +5,9 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 
-/** Чорний список: рахунок-відправник або отримувач заблокований адміністратором -> відмова. */
+/** Blocklist: the source or destination account was blocked by an admin -> refusal. */
 @Component
-@Order(4) // порядок правил = порядок кодів у причині рішення
+@Order(4) // rule order = order of the codes in the decision reason
 public class BlocklistRule implements FraudRule {
 
     static final String BLOCKLISTED = "BLOCKLISTED_ACCOUNT";

@@ -19,7 +19,7 @@ public final class TransactionMapper {
     }
 
     public static TransactionRecord toRecord(IngestTransactionRequest r) {
-        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS); // Mongo зберігає мілісекунди
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS); // Mongo stores milliseconds
         Instant booked = r.bookedAt() == null ? now : r.bookedAt().truncatedTo(ChronoUnit.MILLIS);
         return new TransactionRecord(
                 new ObjectId().toHexString(),

@@ -29,8 +29,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static ua.edu.transfer.account.TestJwt.*;
 
 /**
- * Матриця доступу account-service: без токена - 401, чужий рахунок - 403 (зокрема коли рахунок уже в Redis),
- * блокування рахунку - лише працівник банку. Формат помилок - RFC 7807, як у решти API.
+ * account-service access matrix: no token 401, someone else's account 403 (also when it is already in Redis),
+ * blocking an account only for staff. Errors in RFC 7807 like the rest of the API.
  */
 @SpringBootTest(properties = {"outbox.publisher.enabled=false", "spring.kafka.admin.auto-create=false",
         "app.kafka.saga-listener.enabled=false"})
@@ -84,7 +84,7 @@ class AccountSecurityIntegrationTest {
     void requestId_fromGateway_isEchoed_otherwiseGenerated() throws Exception {
         mvc.perform(get("/api/v1/accounts").with(client(CLIENT1)).header("X-Request-Id", "gw-req-0001"))
                 .andExpect(header().string("X-Request-Id", "gw-req-0001"));
-        mvc.perform(get("/api/v1/accounts").header("X-Request-Id", "<script>"))   // і для 401 теж
+        mvc.perform(get("/api/v1/accounts").header("X-Request-Id", "<script>"))   // for 401 too
                 .andExpect(status().isUnauthorized())
                 .andExpect(header().string("X-Request-Id", org.hamcrest.Matchers.matchesPattern("[0-9a-f-]{36}")));
     }
@@ -106,7 +106,7 @@ class AccountSecurityIntegrationTest {
                 .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
                 .andExpect(jsonPath("$.status").value(403));
 
-        open(operator(), CLIENT2); // працівник банку відкриває рахунок будь-кому
+        open(operator(), CLIENT2); // staff open accounts for anyone
     }
 
     @Test

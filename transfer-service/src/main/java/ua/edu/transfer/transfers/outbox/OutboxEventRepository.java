@@ -12,14 +12,14 @@ import java.util.List;
 public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long>, OutboxStore {
 
     /**
-     * Транзакційний advisory-lock «публікую смугу outbox»: у кожен момент смугу публікує один інстанс сервісу, тож події
-     * смуги (а отже, і кожного ключа) йдуть у Kafka в порядку id. Інші інстанси не чекають - пропускають прохід.
+     * Transaction-scoped advisory lock "publishing outbox lane N": one instance at a time publishes a lane, so the events
+     * of a lane (and therefore of each key) reach Kafka in id order. Other instances skip the pass instead of waiting.
      */
     @Query(value = "SELECT pg_try_advisory_xact_lock(7957555, :lane)", nativeQuery = true)
     @Override
     boolean tryPublisherLock(@Param("lane") int lane);
 
-    /** Наступна пачка смуги lane: події, чий ключ hash(ключ) mod lanes = lane (усі події одного ключа - в одній смузі). */
+    /** Next batch of a lane: events with hash(key) mod lanes = lane (all events of a key share a lane). */
     @Query(value = """
             SELECT * FROM outbox_events
             WHERE published_at IS NULL

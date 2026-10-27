@@ -11,14 +11,14 @@ import java.time.Instant;
 import java.util.Optional;
 
 /**
- * v2 - хореографія. transfer-service нічим не керує: публікує TransferRequested і далі лише будує статус переказу
- * з подій учасників (read-model): FraudApproved -> RESERVING, FundsReserved -> CREDITING, Credited -> COMPLETING,
- * Debited -> COMPLETED, CreditFailed -> COMPENSATING, FundsReleased -> FAILED тощо (та сама машина станів, що й у v1,
- * але як проєкція, а не як план дій). Наступний крок робить сам учасник, реагуючи на подію попереднього.
+ * v2, choreography. transfer-service steers nothing: it publishes TransferRequested and then only projects the transfer
+ * status from participant events (read model): FraudApproved -> RESERVING, FundsReserved -> CREDITING, Credited ->
+ * COMPLETING, Debited -> COMPLETED, CreditFailed -> COMPENSATING, FundsReleased -> FAILED, and so on (the state machine
+ * of v1, used as a projection instead of a plan). Each participant takes the next step itself, reacting to the previous one.
  * <p>
- * Чого тут свідомо немає: повторів і компенсацій за таймаутом - їх нікому ініціювати. Є лише watchdog: якщо переказ
- * довше choreography-stall-timeout не отримує подій, він позначається ACTION_REQUIRED (STALLED_IN_&lt;стан&gt;). Події
- * в Kafka довговічні, тож коли учасник відновиться, проєкція продовжить рух і з цього стану.
+ * Deliberately absent: retries and timeout compensations, since nobody could start them. There is only a watchdog: a
+ * transfer without events for longer than choreography-stall-timeout is marked ACTION_REQUIRED (STALLED_IN_&lt;state&gt;).
+ * Kafka events are durable, so when the participant recovers, the projection moves on even from that state.
  */
 @Component
 public class ChoreographySaga {
@@ -41,7 +41,7 @@ public class ChoreographySaga {
         messenger.publishChoreography(t, ChoreographyEvent.TRANSFER_REQUESTED, null);
     }
 
-    /** Проєкція події учасника на статус переказу. */
+    /** Projects a participant event onto the transfer status. */
     HandleResult project(Transfer t, SagaMessageType type, String reason) {
         TransferStatus base = stalledFrom(t).orElse(t.getStatus());
         Optional<TransferStatus> next = SagaTransitions.next(base, type);
@@ -53,7 +53,9 @@ public class ChoreographySaga {
         return HandleResult.APPLIED;
     }
 
-    /** Рішення оператора: подія для учасників (ReviewApproved запускає резерв в account-service) і новий статус. */
+    /**
+     * Operator decision: an event for the participants (ReviewApproved starts the reservation in account-service) and the new status.
+     */
     void review(Transfer t, SagaMessageType type, String comment) {
         TransferStatus next = SagaTransitions.next(t.getStatus(), type).orElseThrow();
         recorder.move(t, next, TransferSagaService.effectiveReason(t, type, next, comment), deadline(next));
@@ -61,7 +63,7 @@ public class ChoreographySaga {
                 ? ChoreographyEvent.REVIEW_APPROVED : ChoreographyEvent.REVIEW_REJECTED, comment);
     }
 
-    /** Watchdog: подій немає надто довго - лише позначка для оператора, без керування кроками. */
+    /** Watchdog: no events for too long. Only marks the transfer for an operator; it does not steer any step. */
     void stall(Transfer t) {
         log.warn("Transfer {} [v2] has had no events in {} for {}", t.getId(), t.getStatus(), props.choreographyStallTimeout());
         recorder.move(t, TransferStatus.ACTION_REQUIRED, STALLED + t.getStatus().name(), null);

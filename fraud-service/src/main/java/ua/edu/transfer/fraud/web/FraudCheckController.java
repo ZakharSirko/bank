@@ -25,7 +25,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-/** Перевірки антифроду - лише для працівників банку. */
+/** Fraud checks: staff only. */
 @RestController
 @RequestMapping("/api/v1/fraud/checks")
 @Tag(name = "Fraud checks")

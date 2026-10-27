@@ -10,7 +10,7 @@ import ua.edu.transfer.transfers.repository.TransferRepository;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-/** Початок саги для кожної версії: початковий стан (і для v3 - рішення про режим) та перші повідомлення. */
+/** Start of the saga for each version: the initial state (and for v3 the mode decision) and the first messages. */
 @Component
 public class SagaStarter {
 

@@ -18,12 +18,12 @@ import java.net.URI;
 import java.util.concurrent.TimeoutException;
 
 /**
- * Відповідь gateway, коли circuit breaker не пропустив запит або сервіс не відповів. Клієнт одразу отримує
- * зрозумілу помилку RFC 7807 замість зависання до таймауту TCP.
+ * The gateway's answer when the circuit breaker refused a request or the service did not reply. The client gets a clear
+ * RFC 7807 error at once instead of hanging until the TCP timeout.
  * <ul>
- *   <li>504 - сервіс не встиг відповісти: операція МОГЛА виконатися. Для POST /transfers повтор із тим самим
- *       Idempotency-Key безпечний (поверне вже створений переказ).</li>
- *   <li>503 + Retry-After - сервіс недоступний або breaker відкритий (запит до сервісу навіть не відправлявся).</li>
+ *   <li>504: the service did not answer in time, the operation MAY have run. For POST /transfers a retry with the same
+ *       Idempotency-Key is safe (it returns the transfer already created).</li>
+ *   <li>503 + Retry-After: the service is unavailable or the breaker is open (the request was never sent).</li>
  * </ul>
  */
 @RestController

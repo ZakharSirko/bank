@@ -31,8 +31,8 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Кеш агрегацій: повторний запит обслуговує Redis (доказ - документ, вставлений повз сервіс, не видно),
- * а нова подія рахунку через TransactionService інвалідує саме його статистику.
+ * Aggregation cache: a repeated request is served by Redis (proof: a document inserted behind the service's back is not
+ * visible), and a new account event through TransactionService invalidates exactly that account's statistics.
  */
 @SpringBootTest(properties = {"spring.kafka.listener.auto-startup=false", "spring.kafka.admin.auto-create=false"})
 @Testcontainers
@@ -78,7 +78,7 @@ class StatisticsCacheIntegrationTest {
         transactions.ingest(event(account, "100.00"));
 
         StatementSummary first = statistics.summary(account, "UAH", FROM, TO);
-        // запис повз TransactionService: БД змінилась, а версія рахунку - ні
+        // write behind TransactionService's back: the database changed, the account version did not
         repository.insert(TransactionMapper.toRecord(event(account, "999.00")));
         StatementSummary second = statistics.summary(account, "UAH", FROM, TO);
 
@@ -97,8 +97,8 @@ class StatisticsCacheIntegrationTest {
         statistics.dailyTurnover(account, "UAH", FROM, TO);
         StatementSummary otherBefore = statistics.summary(other, "UAH", FROM, TO);
 
-        transactions.ingest(event(account, "50.00"));                       // версія рахунку +1
-        repository.insert(TransactionMapper.toRecord(event(other, "7.00"))); // повз сервіс
+        transactions.ingest(event(account, "50.00"));                       // account version +1
+        repository.insert(TransactionMapper.toRecord(event(other, "7.00"))); // behind the service's back
 
         StatementSummary after = statistics.summary(account, "UAH", FROM, TO);
         assertEquals(2, after.count());

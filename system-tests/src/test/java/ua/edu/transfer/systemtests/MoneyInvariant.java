@@ -12,12 +12,12 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Інваріант грошей, перевірений прямо в базах (не через API):
+ * The money invariant, checked directly in the databases (not through the API):
  * <ol>
- *   <li>сума балансів = сума поповнень = CREDIT − DEBIT у ledger (гроші не з'являються і не зникають);</li>
- *   <li>жодного від'ємного балансу чи резерву, резерв рахунку = сума його активних резервів;</li>
- *   <li>кожен переказ узгоджений зі своїми проводками: COMPLETED - є і CREDIT, і DEBIT; REJECTED/FAILED - жодної
- *       проводки і резерв не утримується; ACTION_REQUIRED допустимий (оператор звірить), але потрапляє у звіт.</li>
+ *   <li>sum of balances = sum of deposits = CREDIT - DEBIT in the ledger (money neither appears nor disappears);</li>
+ *   <li>no negative balance or reservation; an account's reserved amount = the sum of its active reservations;</li>
+ *   <li>every transfer agrees with its bookings: COMPLETED has both CREDIT and DEBIT; REJECTED/FAILED have no booking and
+ *       hold no reservation; ACTION_REQUIRED is allowed (an operator reconciles it) but reported.</li>
  * </ol>
  */
 final class MoneyInvariant {
@@ -28,7 +28,7 @@ final class MoneyInvariant {
     static List<String> violations(BankStack stack, Map<UUID, String> transfers) throws SQLException {
         List<String> problems = new ArrayList<>();
         try (Connection acc = stack.db("account_db")) {
-            // баланси плюс ще не згорнуті зарахування (app.credits.mode=DEFERRED; у DIRECT їх немає) - один знімок
+            // balances plus credits not folded yet (app.credits.mode=DEFERRED; none in DIRECT), in one snapshot
             BigDecimal balances = one(acc, "SELECT (SELECT coalesce(sum(balance), 0) FROM accounts)"
                     + " + (SELECT coalesce(sum(amount), 0) FROM ledger_entries WHERE applied_at IS NULL)");
             BigDecimal deposits = one(acc, "SELECT coalesce(sum(amount), 0) FROM deposits");
@@ -61,7 +61,7 @@ final class MoneyInvariant {
                             problems.add(t + ": credits=" + credits + " debits=" + debits + " held=" + held);
                         }
                     }
-                    case "ACTION_REQUIRED" -> { } // результат на звірку оператору; гроші перевірені сумарно вище
+                    case "ACTION_REQUIRED" -> { } // outcome left to operator reconciliation; the money was checked in total above
                     default -> problems.add(t + ": not settled");
                 }
             }

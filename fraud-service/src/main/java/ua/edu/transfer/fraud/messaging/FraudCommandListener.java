@@ -17,8 +17,8 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Споживач команд антифроду (fraud.commands). At-least-once: офсет комітиться після обробки;
- * дублікати відкидає processed_messages.
+ * Consumer of fraud commands (fraud.commands), at-least-once: the offset commits after processing; processed_messages
+ * drops duplicates.
  */
 @Component
 public class FraudCommandListener {
@@ -37,7 +37,7 @@ public class FraudCommandListener {
         this.batch = batch;
     }
 
-    // пачки: перевірки різних переказів пишуть різні рядки, тож пачка - одна транзакція (BatchProcessing)
+    // batches: checks of different transfers write different rows, so a batch is one transaction (BatchProcessing)
     @KafkaListener(topics = "${app.kafka.topics.fraud-commands}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
             autoStartup = "${app.kafka.listeners.enabled:true}")
     public void onCommands(List<ConsumerRecord<String, String>> records) {
@@ -48,7 +48,7 @@ public class FraudCommandListener {
         FraudCommand command = mapper.readValue(record.value(), FraudCommand.class);
         Set<ConstraintViolation<FraudCommand>> violations = validator.validate(command);
         if (!violations.isEmpty()) {
-            throw new ConstraintViolationException(violations); // отруйне повідомлення -> одразу в DLT
+            throw new ConstraintViolationException(violations); // poison message -> straight to the DLT
         }
         if (!FraudCommand.CHECK_FRAUD.equals(command.commandType())) {
             log.info("Ignoring unsupported command '{}' for transfer {}", command.commandType(), command.transferId());

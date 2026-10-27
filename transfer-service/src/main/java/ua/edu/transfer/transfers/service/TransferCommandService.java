@@ -16,9 +16,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Приймання переказу з ідемпотентністю за парою (ініціатор, Idempotency-Key).
- * Навмисно НЕ @Transactional: гонку двох однакових запитів вирішує унікальний індекс у БД,
- * а переможця ми читаємо вже після відкоту програвшої транзакції.
+ * Accepts a transfer, idempotent by (initiator, Idempotency-Key). Deliberately NOT @Transactional: a race of two identical
+ * requests is decided by the unique index, and the winner is read after the losing transaction has rolled back.
  */
 @Service
 public class TransferCommandService {
@@ -44,7 +43,7 @@ public class TransferCommandService {
         if (existing.isPresent()) {
             return replay(existing.get(), request, version);
         }
-        // повтор уже прийнятого переказу (вище) відповідає завжди; новий - лише поки система встигає
+        // a repeat of an accepted transfer (above) is always answered; a new one only while the system keeps up
         if (backlog.saturated()) {
             throw new SagaOverloadedException("Too many transfers in progress (" + backlog.inFlight() + "), retry later");
         }

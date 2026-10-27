@@ -7,7 +7,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Контракт події account.events. Баланс не включено: він мінливий і належить ledger. */
+/** Contract of account.events. The balance is left out: it is volatile and belongs to the ledger. */
 public record AccountEventPayload(
         UUID eventId,
         String eventType,

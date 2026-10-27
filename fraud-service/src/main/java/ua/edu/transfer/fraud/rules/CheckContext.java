@@ -7,12 +7,12 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Усе, що потрібно правилам, зібране заздалегідь: правила - чисті функції без доступу до БД,
- * тож їх легко тестувати й пояснювати.
+ * Everything the rules need, gathered up front: rules are pure functions without database access, easy to test and to
+ * explain.
  *
- * @param recentCount   скільки переказів цей ініціатор уже зробив у ковзному вікні (без поточного)
- * @param recentAmount  їхня сума в тій самій валюті
- * @param recipientKnown ініціатор уже успішно переказував цьому отримувачу
+ * @param recentCount   transfers of this initiator in the sliding window (excluding the current one)
+ * @param recentAmount  their sum in the same currency
+ * @param recipientKnown the initiator has transferred to this recipient successfully before
  */
 public record CheckContext(
         UUID transferId,

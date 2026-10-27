@@ -7,8 +7,8 @@ import java.util.Optional;
 import static ua.edu.transfer.transfers.domain.TransferStatus.*;
 
 /**
- * Єдине місце, де описано машину станів саги. Чиста функція без залежностей: легко тестується
- * і напряму відповідає UML State Machine. Усе, чого тут немає, ігнорується (дублікати, запізнілі відповіді).
+ * The single description of the saga state machine. A pure function without dependencies: easy to test and a direct
+ * match of the UML state machine. Anything not listed here is ignored (duplicates, late replies).
  */
 public final class SagaTransitions {
 
@@ -38,8 +38,8 @@ public final class SagaTransitions {
                 case CREDIT_FAILED -> COMPENSATING;
                 default -> null;
             };
-            // Відмова списати / зняти резерв означає суперечливий стан у учасника (гроші отримувачу вже
-            // зараховано або вже списано): автоматично не виправити, лише звірка оператором.
+            // A refused debit or release means the participant's state contradicts the saga (the beneficiary is already
+            // credited, or the money is already debited): no automatic fix, only operator reconciliation.
             case COMPLETING -> switch (message) {
                 case DEBITED -> COMPLETED;
                 case DEBIT_FAILED -> ACTION_REQUIRED;
@@ -50,15 +50,15 @@ public final class SagaTransitions {
                 case RELEASE_FAILED -> ACTION_REQUIRED;
                 default -> null;
             };
-            // Ручне розв'язання після звірки. Обидва шляхи йдуть через ідемпотентні команди учасника з його
-            // запобіжниками: COMPLETE - знову зарахування (повторне не задвоїть) і списання; ROLLBACK - зняття
-            // резерву (відмовить, якщо отримувачу вже зараховано). Суперечність знову дасть ACTION_REQUIRED.
+            // Manual resolution after reconciliation. Both paths use the participant's idempotent commands and its
+            // safeguards: COMPLETE credits again (a repeat does not double it) and debits; ROLLBACK releases the
+            // reservation (refused if the beneficiary is already credited). A contradiction leads to ACTION_REQUIRED again.
             case ACTION_REQUIRED -> switch (message) {
                 case MANUAL_COMPLETE -> CREDITING;
                 case MANUAL_ROLLBACK -> COMPENSATING;
                 default -> null;
             };
-            default -> null; // COMPLETED, REJECTED, FAILED: кінцеві стани
+            default -> null; // COMPLETED, REJECTED, FAILED: terminal states
         };
         return Optional.ofNullable(result);
     }

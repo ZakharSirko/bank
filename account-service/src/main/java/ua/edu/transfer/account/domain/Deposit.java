@@ -6,7 +6,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Поповнення рахунку оператором. Його id - посилання (transfer_id) у проводці ledger і події історії. */
+/** A deposit made by an operator. Its id is the reference (transfer_id) of the ledger booking and the history event. */
 @Entity
 @Table(name = "deposits")
 public class Deposit {

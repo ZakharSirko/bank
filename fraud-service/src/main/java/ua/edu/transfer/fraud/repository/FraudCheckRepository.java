@@ -13,7 +13,7 @@ import java.util.UUID;
 
 public interface FraudCheckRepository extends JpaRepository<FraudCheck, UUID>, JpaSpecificationExecutor<FraudCheck> {
 
-    /** Ковзне вікно частоти: попередні перевірки ініціатора (індекс initiator_key, checked_at). */
+    /** Velocity window: the initiator's previous checks (index on initiator_key, checked_at). */
     @Query("""
             select count(c) from FraudCheck c
             where c.initiatorKey = :initiator and c.checkedAt >= :since and c.transferId <> :current
@@ -21,9 +21,9 @@ public interface FraudCheckRepository extends JpaRepository<FraudCheck, UUID>, J
     long countRecent(@Param("initiator") UUID initiator, @Param("since") Instant since, @Param("current") UUID current);
 
     /**
-     * Ковзне вікно обсягу: сума попередніх переказів ініціатора без відхилених антифродом — ці гроші не рухались,
-     * і одна відхилена спроба на 600 000 інакше «отруїла» б вікно для всіх звичайних переказів після неї.
-     * Частота ({@link #countRecent}) рахує всі спроби: серія відхилених спроб сама по собі є сигналом.
+     * Volume window: the sum of the initiator's previous transfers, excluding those refused by the fraud check: that money
+     * never moved, and one refused attempt of 600 000 would otherwise poison the window for every ordinary transfer after it.
+     * Velocity ({@link #countRecent}) counts all attempts: a series of refused attempts is a signal in itself.
      */
     @Query("""
             select coalesce(sum(c.amount), 0) from FraudCheck c

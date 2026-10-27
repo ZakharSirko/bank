@@ -18,7 +18,7 @@ import ua.edu.transfer.account.service.TransferStateService;
 
 import java.util.UUID;
 
-/** Операції персоналу банку: поповнення рахунку і стан переказу на боці рахунків (звірка). */
+/** Staff operations: deposits and a transfer's state on the account side (reconciliation). */
 @RestController
 @RequestMapping("/api/v1/accounts")
 @Tag(name = "Account operations (staff)")

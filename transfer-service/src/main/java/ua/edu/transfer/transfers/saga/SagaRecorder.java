@@ -11,8 +11,8 @@ import ua.edu.transfer.transfers.repository.TransferHistoryRepository;
 import java.time.Instant;
 
 /**
- * Спільний для всіх версій запис переходу: новий стан і таймер, історія, подія про кінцевий результат
- * (transfer.events), метрики. Команди учасникам тут не надсилаються - це вирішує кожна версія саги сама.
+ * Records a transition for every saga version: new state and timer, history, the final-outcome event (transfer.events)
+ * and metrics. Commands to participants are not sent here; each saga version decides them itself.
  */
 @Component
 public class SagaRecorder {
@@ -36,8 +36,8 @@ public class SagaRecorder {
         history.save(new TransferHistory(t.getId(), from, to, t.getReason(), now));
         messenger.publishOutcome(t);
         metrics.transition(t, from, to, now);
-        // звичайні кроки - DEBUG (аудит - у transfer_history і подіях історії); компенсація, відмова, збій, ручна
-        // перевірка й звірка - INFO: це те, що потрібно бачити в журналі під час інциденту
+        // ordinary steps at DEBUG (the audit is in transfer_history and history events); compensation, refusal, failure,
+        // manual review and reconciliation at INFO: what you need to see in the log during an incident
         boolean notable = to == TransferStatus.COMPENSATING || to == TransferStatus.REJECTED || to == TransferStatus.FAILED
                 || to == TransferStatus.ACTION_REQUIRED || to == TransferStatus.MANUAL_REVIEW;
         if (notable || log.isDebugEnabled()) {
@@ -50,7 +50,7 @@ public class SagaRecorder {
         }
     }
 
-    /** Перший запис історії для щойно створеного переказу. */
+    /** First history entry of a newly created transfer. */
     void created(Transfer t) {
         history.save(new TransferHistory(t.getId(), null, t.getStatus(), null, t.getCreatedAt()));
         metrics.transition(t, null, t.getStatus(), t.getCreatedAt());

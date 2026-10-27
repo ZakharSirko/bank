@@ -11,14 +11,14 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static ua.edu.transfer.account.saga.Contracts.*;
 
-/** account-service: споживач saga-command, виробник account-reply і transaction-booked. */
+/** account-service: consumer of saga-command, producer of account-reply and transaction-booked. */
 class KafkaContractTest {
 
     @Test
     void consumesSagaCommands_andRecognisesItsCommandTypes() {
         assertThat(consume("saga-command", AccountCommand.class)).isNotEmpty();
         for (String type : enumOf("saga-command", "commandType")) {
-            if (!type.equals("CheckFraud")) {      // команда антифроду, не для рахунків
+            if (!type.equals("CheckFraud")) {      // a fraud command, not for accounts
                 assertThat(SagaCommandType.fromWire(type)).as(type).isPresent();
             }
         }
@@ -38,7 +38,7 @@ class KafkaContractTest {
     void producesChoreographyEvents_forItsSteps() {
         for (SagaReplyType type : SagaReplyType.values()) {
             if (type == SagaReplyType.SETTLED || type == SagaReplyType.SETTLE_FAILED) {
-                continue; // атомарний розрахунок - лише v3 (оркестрація), у хореографії його немає
+                continue; // atomic settlement exists only in v3 (orchestration), not in choreography
             }
             assertProduces("choreography-event", new ChoreographyEvent(UUID.randomUUID(), type.wireName(), UUID.randomUUID(),
                     UUID.randomUUID(), UUID.randomUUID(),

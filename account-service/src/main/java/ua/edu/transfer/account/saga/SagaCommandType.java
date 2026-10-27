@@ -3,13 +3,13 @@ package ua.edu.transfer.account.saga;
 import java.util.Arrays;
 import java.util.Optional;
 
-/** Команди, які Account Service виконує в сазі переказу (назви як у SagaCommand transfer-service). */
+/** Commands account-service executes in the transfer saga (names as in transfer-service's SagaCommand). */
 public enum SagaCommandType {
     RESERVE_FUNDS("ReserveFunds"),
     CREDIT_BENEFICIARY("CreditBeneficiary"),
     CONFIRM_DEBIT("ConfirmDebit"),
     RELEASE_FUNDS("ReleaseFunds"),
-    // v3: зарахування отримувачу і списання з резерву відправника однією локальною транзакцією
+    // v3: credit the beneficiary and debit the sender's reservation in one local transaction
     SETTLE_TRANSFER("SettleTransfer");
 
     private final String wireName;

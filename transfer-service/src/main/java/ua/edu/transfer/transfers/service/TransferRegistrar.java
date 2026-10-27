@@ -37,7 +37,7 @@ public class TransferRegistrar {
         return register(SagaVersion.ORCHESTRATION, initiatorId, idempotencyKey, request);
     }
 
-    /** Запис переказу, перший запис історії і перші повідомлення саги - в одній транзакції (outbox). */
+    /** The transfer row, its first history entry and the first saga messages in one transaction (outbox). */
     @Transactional
     public Transfer register(SagaVersion version, UUID initiatorId, String idempotencyKey, CreateTransferRequest request) {
         Instant now = Instant.now();
@@ -49,9 +49,9 @@ public class TransferRegistrar {
                         ? props.choreographyStallTimeout() : backlog.stepTimeout()));
         plan.apply(transfer);
 
-        transfers.saveAndFlush(transfer); // порушення унікальності ключа проявляється тут, а не при commit
+        transfers.saveAndFlush(transfer); // a unique-key violation shows up here, not at commit
         starter.start(transfer);
-        // аудит: хто й що створив; X-Request-Id від gateway потрапляє в рядок через MDC
+        // audit: who created what; the gateway's X-Request-Id reaches the row via the MDC
         log.info("Transfer {} accepted: initiator={}, {} -> {}, {} {}", transfer.getId(), initiatorId,
                 transfer.getSourceAccountId(), transfer.getDestinationAccountId(), transfer.getAmount(), transfer.getCurrency());
         return transfer;

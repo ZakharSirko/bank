@@ -13,8 +13,8 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * v2 (хореографія): fraud-service реагує на TransferRequested перевіркою (ті самі правила й журнал перевірок) і
- * публікує рішення подією FraudApproved / FraudReview / FraudRejected у transfer.choreography.
+ * v2 (choreography): fraud-service answers TransferRequested with a check (same rules, same check log) and publishes the
+ * decision as FraudApproved / FraudReview / FraudRejected on transfer.choreography.
  */
 @Component
 public class ChoreographyListener {

@@ -33,8 +33,8 @@ public class OutboxService {
     }
 
     /**
-     * MANDATORY: виклик поза транзакцією бізнес-зміни кидає виняток. Це і є гарантія патерну:
-     * запис події і зміна стану фіксуються або відкочуються разом.
+     * MANDATORY: calling this outside the transaction of the business change throws. That is the guarantee of the
+     * pattern: the event and the state change commit or roll back together.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void record(String eventType, Account a) {
@@ -46,8 +46,7 @@ public class OutboxService {
     }
 
     /**
-     * Довільне повідомлення в довільний топік. aggregateId стає ключем Kafka-запису,
-     * тобто визначає партицію і порядок доставки.
+     * Any message to any topic. aggregateId becomes the Kafka record key, i.e. it picks the partition and the delivery order.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void enqueue(UUID eventId, String aggregateType, String aggregateId, String eventType,
@@ -55,7 +54,9 @@ public class OutboxService {
         enqueue(eventId, aggregateType, aggregateId, eventType, topic, payload, Duration.ZERO);
     }
 
-    /** @param delay подію можна публікувати не раніше ніж через delay після коміту (штучна затримка; 0 - одразу) */
+    /**
+     * @param delay the event may be published no earlier than this after the commit (artificial delay; zero: at once)
+     */
     @Transactional(propagation = Propagation.MANDATORY)
     public void enqueue(UUID eventId, String aggregateType, String aggregateId, String eventType,
                         String topic, Object payload, Duration delay) {
@@ -68,7 +69,7 @@ public class OutboxService {
                 event.setNotBefore(now.plus(delay));
             }
             repository.save(event);
-            // publisher прокинеться після коміту (або тоді, коли подія стане доступною)
+            // the publisher wakes up after the commit (or when the event becomes available)
             events.publishEvent(delay.isZero() ? OutboxEnqueued.INSTANCE : new OutboxEnqueued(delay));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Cannot serialize " + eventType, e);

@@ -12,9 +12,9 @@ import ua.edu.transfer.history.dto.TransactionResponse;
 import java.util.UUID;
 
 /**
- * Хто читає історію: працівник банку - будь-який рахунок, клієнт - лише свій. Власника transaction-service
- * дізнається з самих записів (ownerId приходить у події від account-service): усі записи рахунку мають
- * одного власника, тож досить прочитати один документ за індексом (accountId, bookedAt).
+ * Who may read history: staff any account, a client only its own. transaction-service learns the owner from the records
+ * themselves (ownerId comes with the account-service event): all records of an account share one owner, so reading one
+ * document by the (accountId, bookedAt) index is enough.
  */
 @Component("historyAccess")
 public class HistoryAccess {
@@ -26,8 +26,8 @@ public class HistoryAccess {
     }
 
     /**
-     * Рахунок без жодного запису: доступ дозволено, відповідь буде порожньою (розкривати нічого).
-     * Записи без власника (події до появи авторизації) клієнтам недоступні, лише працівникам.
+     * An account without records: access is allowed and the answer is empty (nothing to disclose). Records without an owner
+     * (events from before authorisation existed) are visible to staff only.
      */
     public boolean canReadAccount(UUID accountId, Authentication auth) {
         if (CurrentUser.isStaff(auth)) {

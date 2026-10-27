@@ -8,13 +8,13 @@ import java.util.Optional;
 import static ua.edu.transfer.transfers.domain.TransferStatus.*;
 
 /**
- * Машина станів v3 (RASS) для обох режимів. Чиста функція: (стан, результат антифроду, результат резерву) +
- * повідомлення -> новий стан, нові результати, команди. Стан може не змінитись (SCREENING чекає другого кроку).
+ * v3 (RASS) state machine for both modes. A pure function: (state, fraud outcome, reserve outcome) + message -> new
+ * state, outcomes and commands. The state may stay the same (SCREENING waits for the second step).
  * <pre>
- *  SPECULATIVE:   SCREENING (CheckFraud ∥ ReserveFunds) ─ обидва OK ─▶ SETTLING (SettleTransfer) ─▶ COMPLETED
- *                     │ антифрод REJECT/REVIEW після резерву ─▶ COMPENSATING / MANUAL_REVIEW (резерв утримано)
- *                     └ резерв не вдався ─▶ REJECTED (рішення антифроду вже не потрібне)
- *  CONSERVATIVE:  FRAUD_CHECK ─▶ RESERVING ─▶ SETTLING ─▶ COMPLETED   (жодного марного резерву)
+ *  SPECULATIVE:   SCREENING (CheckFraud || ReserveFunds) - both OK -> SETTLING (SettleTransfer) -> COMPLETED
+ *                     | fraud REJECT/REVIEW after the reservation -> COMPENSATING / MANUAL_REVIEW (reservation held)
+ *                     + reservation failed -> REJECTED (the fraud decision no longer matters)
+ *  CONSERVATIVE:  FRAUD_CHECK -> RESERVING -> SETTLING -> COMPLETED   (never a wasted reservation)
  * </pre>
  */
 final class RassTransitions {
@@ -29,8 +29,8 @@ final class RassTransitions {
     }
 
     /**
-     * @param reason     нова причина (null - очистити), якщо keepReason = false
-     * @param wasted     спекулятивний резерв виявився марним (компенсація через антифрод)
+     * @param reason     the new reason (null clears it) when keepReason is false
+     * @param wasted     the speculative reservation turned out wasted (compensated because of the fraud check)
      */
     record Step(TransferStatus status, String fraud, String funds, List<SagaCommand> commands,
                 String reason, boolean keepReason, boolean wasted) {

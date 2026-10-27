@@ -6,7 +6,7 @@ import ua.edu.transfer.transfers.dto.MoneyDto;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Контракт події transfer.events для історії, сповіщень та моніторингу. */
+/** Contract of transfer.events, for history, notifications and monitoring. */
 public record TransferEventMessage(
         UUID eventId,
         String eventType,

@@ -26,15 +26,15 @@ import java.time.Instant;
 import java.util.Map;
 
 /**
- * Система для тестів відмовостійкості. account-, transfer- і fraud-service - контейнери з готових jar;
- * Kafka, база account-service і Redis доступні сервісам лише через Toxiproxy, тож тест може додати затримку
- * або «обірвати кабель» посеред саги:
+ * The system under test for the resilience tests. account-, transfer- and fraud-service run as containers from the built
+ * jars; Kafka, the account-service database and Redis are reachable for the services only through Toxiproxy, so a test
+ * can add latency or "cut the cable" in the middle of a saga:
  * <pre>
- *   сервіси --toxiproxy:19093--> Kafka (advertised listener PROXIED = toxiproxy:19093, тож увесь трафік іде через проксі)
- *   account-service --toxiproxy:15432--> Postgres (account_db);  transfer/fraud --> Postgres напряму
- *   account-service --toxiproxy:6380--> Redis (кеш)
+ *   services --toxiproxy:19093--> Kafka (advertised listener PROXIED = toxiproxy:19093, so all traffic goes through the proxy)
+ *   account-service --toxiproxy:15432--> Postgres (account_db);  transfer/fraud --> Postgres directly
+ *   account-service --toxiproxy:6380--> Redis (cache)
  * </pre>
- * JWT видає сам тест ({@link Tokens}); transaction-service і gateway тут не потрібні.
+ * The test issues the JWTs itself ({@link Tokens}); transaction-service and the gateway are not needed here.
  */
 final class BankStack implements AutoCloseable {
 
@@ -57,12 +57,12 @@ final class BankStack implements AutoCloseable {
 
         postgres = new PostgreSQLContainer<>("postgres:16-alpine").withNetwork(network).withNetworkAliases("postgres")
                 .withCopyFileToContainer(MountableFile.forClasspathResource("init-dbs.sql"), "/docker-entrypoint-initdb.d/init-dbs.sql")
-                // три БД сервісів в одному контейнері: пули сервісів (DB_POOL_SIZE, 40) + з'єднання тесту - як max_connections
-                // у compose; fsync=off - як у PostgreSQLContainer за замовчуванням
+                // the three service databases in one container: service pools (DB_POOL_SIZE, 40) + the test's connections, as max_connections
+                // in compose; fsync=off as in PostgreSQLContainer by default
                 .withCommand("postgres", "-c", "fsync=off", "-c", "max_connections=200");
-        // Kafka (KRaft) налаштована явно: слухач PROXIED рекламує toxiproxy:19093, тож після bootstrap клієнти теж ідуть
-        // через проксі. KafkaContainer.withListener() для цього не годиться: він додає хост слухача («toxiproxy») як
-        // мережевий псевдонім самій Kafka, і частина з'єднань ішла в обхід проксі (обрив Kafka їх не зупиняв).
+        // Kafka (KRaft) is configured explicitly: the PROXIED listener advertises toxiproxy:19093, so after bootstrap clients go
+        // through the proxy too. KafkaContainer.withListener() does not work for this: it adds the listener host ("toxiproxy")
+        // as a network alias of Kafka itself, and some connections bypassed the proxy (cutting Kafka did not stop them).
         kafka = new GenericContainer<>(DockerImageName.parse("apache/kafka:4.3.1")).withNetwork(network)
                 .withNetworkAliases("kafka")
                 .withEnv(Map.ofEntries(
@@ -93,7 +93,7 @@ final class BankStack implements AutoCloseable {
         System.out.println("Toxiproxy proxies: " + client.getProxies().stream()
                 .map(px -> px.getName() + " " + px.getListen() + " -> " + px.getUpstream()).toList());
         Map<String, String> common = Map.of(
-                // старт сервісу не має залежати від того, чи встигла БД (через проксі) прийняти перше з'єднання
+                // a service start must not depend on whether the database (behind the proxy) accepted the first connection in time
                 "SPRING_FLYWAY_CONNECTRETRIES", "30",
                 "SERVER_PORT", "8080", "KAFKA_BOOTSTRAP", "toxiproxy:19093",
                 "JWT_ISSUER_URI", Tokens.ISSUER, "JWT_JWK_SET_URI", jwks,
@@ -101,16 +101,16 @@ final class BankStack implements AutoCloseable {
         account = service("account-service", common, Map.of(
                 "DB_URL", "jdbc:postgresql://toxiproxy:15432/account_db",
                 "REDIS_HOST", "toxiproxy", "REDIS_PORT", "6380", "SHOW_SQL", "false",
-                // режим зарахувань і бюджет пачок (mvn test -Dsystest.creditsMode=DEFERRED -Dsystest.batchBudget=N)
+                // credit mode and batch budget (mvn test -Dsystest.creditsMode=DEFERRED -Dsystest.batchBudget=N)
                 "CREDITS_MODE", System.getProperty("systest.creditsMode", "DEFERRED"),
                 "BATCH_MAX_DISTINCT_ACCOUNTS", System.getProperty("systest.batchBudget", "8")));
         transfer = service("transfer-service", common, Map.of(
                 "DB_URL", "jdbc:postgresql://postgres:5432/transfer_db",
-                // коротший крок, більше спроб: збій на кілька секунд має закінчитися повтором, а не ескалацією
+                // a shorter step and more attempts: a failure of a few seconds must end in a retry, not an escalation
                 "TRANSFER_SAGA_STEPTIMEOUT", "3s", "TRANSFER_SAGA_MAXATTEMPTS", "6", "TRANSFER_SAGA_MAXBACKOFF", "20s"));
         fraud = service("fraud-service", common, Map.of(
                 "DB_URL", "jdbc:postgresql://postgres:5432/fraud_db",
-                // тест робить десятки переказів поспіль від одного клієнта: правило частоти тут не перевіряємо
+                // the test makes dozens of transfers in a row from one client: the velocity rule is not under test here
                 "FRAUD_VELOCITY_MAX_COUNT", "100000"));
         Startables.deepStart(account, transfer, fraud).join();
     }
@@ -129,7 +129,7 @@ final class BankStack implements AutoCloseable {
                         .build());
         return new GenericContainer<>(image).withNetwork(network).withNetworkAliases(module)
                 .withExposedPorts(8080).withEnv(common).withEnv(own)
-                // статичне членство в групах Kafka: після kill + start той самий учасник одразу повертає свої партиції
+                // static Kafka group membership: after kill + start the same member gets its partitions back at once
                 .withEnv("KAFKA_GROUP_INSTANCE_ID", module)
                 .waitingFor(Wait.forHttp("/actuator/health/readiness").forPort(8080)
                         .withStartupTimeout(Duration.ofMinutes(3)));
@@ -144,7 +144,7 @@ final class BankStack implements AutoCloseable {
                 + "/" + name, postgres.getUsername(), postgres.getPassword());
     }
 
-    /** Прибирає всі toxics і вмикає проксі (між сценаріями). */
+    /** Removes all toxics and enables the proxies (between scenarios). */
     void heal() throws IOException {
         for (Proxy proxy : new Proxy[]{kafkaProxy, accountDbProxy, redisProxy}) {
             proxy.enable();
@@ -154,7 +154,7 @@ final class BankStack implements AutoCloseable {
         }
     }
 
-    /** «Падіння» account-service: kill (без коректного завершення) і новий старт того самого контейнера. */
+    /** A crash of account-service: kill (no graceful shutdown) and a fresh start of the same container. */
     void crashAndRestartAccountService(Duration downtime) throws Exception {
         crashAndRestartAccountService(downtime, () -> { });
     }
@@ -163,14 +163,16 @@ final class BankStack implements AutoCloseable {
         void run() throws Exception;
     }
 
-    /** @param afterKill що зробити одразу після kill, до старту (напр. зняти toxics, що сповільнювали сервіс) */
+    /**
+     * @param afterKill what to do right after the kill, before the start (e.g. remove toxics that slowed the service)
+     */
     void crashAndRestartAccountService(Duration downtime, AfterKill afterKill) throws Exception {
         var docker = DockerClientFactory.instance().client();
         docker.killContainerCmd(account.getContainerId()).exec();
         afterKill.run();
         Thread.sleep(downtime.toMillis());
         docker.startContainerCmd(account.getContainerId()).exec();
-        // після рестарту Docker може дати інший host-порт, тож готовність перевіряємо зсередини контейнера
+        // after a restart Docker may assign another host port, so readiness is checked from inside the container
         Instant deadline = Instant.now().plus(Duration.ofMinutes(3));
         while (Instant.now().isBefore(deadline)) {
             var state = docker.inspectContainerCmd(account.getContainerId()).exec().getState();
@@ -181,7 +183,7 @@ final class BankStack implements AutoCloseable {
                         return;
                     }
                 } catch (com.github.dockerjava.api.exception.ConflictException e) {
-                    // контейнер зупинився між перевіркою стану й exec: наступна ітерація покаже причину
+                    // the container stopped between the state check and exec: the next iteration will show why
                 }
             } else if (state.getFinishedAt() != null && !state.getFinishedAt().startsWith("0001")
                     && state.getStartedAt() != null && state.getFinishedAt().compareTo(state.getStartedAt()) > 0) {

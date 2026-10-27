@@ -5,7 +5,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import java.net.URI;
 import java.util.List;
 
-/** Налаштування gateway (префікс "gateway" в application.properties; значення - через змінні оточення). */
+/** Gateway settings (prefix "gateway" in application.properties; values come from environment variables). */
 @ConfigurationProperties(prefix = "gateway")
 public record GatewayProperties(
         Services services,
@@ -13,15 +13,15 @@ public record GatewayProperties(
         RateLimits rateLimits,
         Keycloak keycloak
 ) {
-    /** Адреси сервісів, куди маршрутизуються запити. */
+    /** Addresses of the services requests are routed to. */
     public record Services(URI account, URI transfer, URI transaction, URI fraud) {
     }
 
-    /** Звідки браузеру дозволено звертатися до API (фронт на іншому origin). */
+    /** Origins a browser may call the API from (a front end on another origin). */
     public record Cors(List<String> allowedOrigins) {
     }
 
-    /** Token bucket на користувача: replenishRate токенів/с, не більше burstCapacity за раз. */
+    /** Token bucket per user: replenishRate tokens/s, at most burstCapacity at once. */
     public record RateLimits(Limit api, Limit transferCreate) {
     }
 
@@ -29,8 +29,8 @@ public record GatewayProperties(
     }
 
     /**
-     * publicUrl - адреса Keycloak, яку бачить браузер і яка стоїть в iss токенів;
-     * internalUrl - адреса для викликів з gateway (у docker-мережі вона інша, напр. http://keycloak:8080).
+     * publicUrl: the Keycloak address the browser sees and the tokens' iss carries;
+     * internalUrl: the address the gateway calls (different inside the docker network, e.g. http://keycloak:8080).
      */
     public record Keycloak(String publicUrl, String internalUrl, String realm, String clientId, String clientSecret) {
 

@@ -4,8 +4,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * Ті самі пакетні сценарії в режимі відкладених зарахувань: пачка не блокує рахунків отримувачів, порядок замків
- * (рахунки відправників, потім резерви) лишається сталим; контроль без попереднього блокування так само дає deadlock.
+ * The same batch scenarios with deferred credits: the batch does not lock beneficiary accounts, the lock order (sender
+ * accounts, then reservations) stays stable; the control without up-front locking still deadlocks.
  */
 @SpringBootTest(properties = {"outbox.publisher.enabled=false", "spring.kafka.admin.auto-create=false",
         "app.kafka.saga-listener.enabled=false", "app.credits.mode=DEFERRED", "app.saga.batch.max-distinct-accounts=0"})

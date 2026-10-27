@@ -3,7 +3,7 @@ package ua.edu.transfer.transfers.saga;
 import java.util.Arrays;
 import java.util.Optional;
 
-/** Повідомлення, що рухають сагу. REVIEW_* і MANUAL_* приходять лише від оператора через REST, не з Kafka. */
+/** Messages that drive the saga. REVIEW_* and MANUAL_* come only from an operator via REST, never from Kafka. */
 public enum SagaMessageType {
     FRAUD_APPROVED("FraudApproved", true),
     FRAUD_REVIEW("FraudReview", true),
@@ -20,7 +20,7 @@ public enum SagaMessageType {
     SETTLE_FAILED("SettleFailed", true),
     REVIEW_APPROVED("ReviewApproved", false),
     REVIEW_REJECTED("ReviewRejected", false),
-    // ручне розв'язання ACTION_REQUIRED оператором (лише через REST, як і REVIEW_*)
+    // manual resolution of ACTION_REQUIRED by an operator (REST only, like REVIEW_*)
     MANUAL_COMPLETE("ManualComplete", false),
     MANUAL_ROLLBACK("ManualRollback", false);
 
@@ -33,8 +33,8 @@ public enum SagaMessageType {
     }
 
     /**
-     * Розпізнає лише типи, які мають право приходити з Kafka. Рішення оператора (REVIEW_*) тут
-     * навмисно не розпізнаються: інакше будь-хто, хто пише в топік, обійшов би ручну перевірку.
+     * Recognises only the types allowed to arrive from Kafka. Operator decisions (REVIEW_*) are deliberately not recognised
+     * here: otherwise anyone able to write to the topic could bypass manual review.
      */
     public static Optional<SagaMessageType> fromParticipantWire(String wireName) {
         return Arrays.stream(values())

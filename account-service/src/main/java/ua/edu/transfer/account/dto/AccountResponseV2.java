@@ -6,8 +6,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Представлення в API v2: суми загорнуті в Money {amount, currency},
- * поле version прибрано з публічного контракту. Це breaking change відносно v1.
+ * API v2 representation: amounts are Money {amount, currency} and version is no longer part of the public contract.
+ * A breaking change relative to v1.
  */
 public record AccountResponseV2(
         UUID id,

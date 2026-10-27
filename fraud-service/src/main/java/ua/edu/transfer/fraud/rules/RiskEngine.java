@@ -6,8 +6,8 @@ import ua.edu.transfer.fraud.domain.Decision;
 import java.util.List;
 
 /**
- * Агрегація: score = сума ваг усіх правил, що спрацювали; рішення за порогами (fraud.score.review / reject).
- * Адитивна модель прозора для оператора (видно, з чого склався score) і легко налаштовується без коду.
+ * Aggregation: score = sum of the weights of all rules that fired; the decision by thresholds (fraud.score.review /
+ * reject). An additive model is transparent to the operator (the score's parts are visible) and tunable without code.
  */
 @Component
 public class RiskEngine {

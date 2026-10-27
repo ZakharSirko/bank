@@ -36,8 +36,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * Смуги outbox на справжньому PostgreSQL (вибірка за hash(ключ) mod смуг, advisory-lock на смугу): кілька смуг публікують
- * паралельно, а події кожного ключа все одно йдуть у Kafka в порядку запису.
+ * Outbox lanes on real PostgreSQL (selection by hash(key) mod lanes, an advisory lock per lane): several lanes publish in
+ * parallel, and the events of each key still reach Kafka in write order.
  */
 @SpringBootTest(properties = {
         "outbox.publisher.enabled=false",
@@ -65,7 +65,7 @@ class OutboxLaneOrderingIntegrationTest {
         int keys = 24;
         int perKey = 25;
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-            for (int seq = 0; seq < perKey; seq++) {           // події різних ключів перемішані, як у реальному outbox
+            for (int seq = 0; seq < perKey; seq++) {           // events of different keys interleaved, as in a real outbox
                 for (int k = 0; k < keys; k++) {
                     repository.save(new OutboxEvent(UUID.randomUUID(), "key-" + k, "Test", "t", String.valueOf(seq),
                             Instant.now()));
@@ -84,7 +84,7 @@ class OutboxLaneOrderingIntegrationTest {
             threads.add(thread);
             threadsOfKey.computeIfAbsent(r.key(), k -> ConcurrentHashMap.newKeySet()).add(thread);
             sent.computeIfAbsent(r.key(), k -> Collections.synchronizedList(new ArrayList<>())).add(Integer.valueOf(r.value()));
-            // підтвердження приходять із випадковою затримкою і не по порядку: смуги справді перекриваються в часі
+            // acks arrive with random delays and out of order: the lanes really overlap in time
             return CompletableFuture.<SendResult<String, String>>supplyAsync(() -> null,
                     CompletableFuture.delayedExecutor(ThreadLocalRandom.current().nextInt(3), TimeUnit.MILLISECONDS));
         });
@@ -117,7 +117,7 @@ class OutboxLaneOrderingIntegrationTest {
         return n == null ? 0 : n;
     }
 
-    /** Таблиці, рядки яких оновлюються одразу після вставки, мають запас місця на сторінці (V10__fillfactor.sql). */
+    /** Tables whose rows are updated right after insert keep free space on the page (V10__fillfactor.sql). */
     @Test
     void hotTables_haveRoomForSamePageUpdates() {
         for (String table : new String[]{"outbox_events", "transfers"}) {

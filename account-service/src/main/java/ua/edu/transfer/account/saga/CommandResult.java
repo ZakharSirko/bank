@@ -1,12 +1,12 @@
 package ua.edu.transfer.account.saga;
 
-/** Результат обробки команди; reply і reason заповнені лише для REPLIED. */
+/** Outcome of a command; reply and reason are set only for REPLIED. */
 public record CommandResult(Status status, String reply, String reason) {
 
     public enum Status {
-        REPLIED,    // команду виконано або відхилено, відповідь записано в outbox
-        DUPLICATE,  // команду з таким commandId уже оброблено
-        IGNORED     // невідомий тип команди
+        REPLIED,    // executed or refused; the reply is in the outbox
+        DUPLICATE,  // a command with this commandId was already processed
+        IGNORED     // unknown command type
     }
 
     static CommandResult replied(SagaReplyType type, String reason) {

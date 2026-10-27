@@ -9,27 +9,29 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Виміряні витрати для правила рішення RASS (EWMA з вагою w нового спостереження):
+ * Measured costs for the RASS decision rule (EWMA, weight w for a new observation):
  * <ul>
- *   <li>ΔL - виграш у затримці від паралельного виконання. Послідовно антифрод і резерв тривають F + R, паралельно -
- *       max(F, R), тож виграш = min(F, R) = min(EWMA затримки антифроду, EWMA затримки резерву). (Перша версія моделі
- *       брала ΔL = F; це правильно лише при F ≤ R - коли антифрод повільний, а резерв швидкий, виграш значно менший.)</li>
- *   <li>C_comp - вартість марної спекуляції = EWMA затримки зняття резерву + час, протягом якого кошти клієнта
- *       даремно утримувались (≈ ΔL: резерв живе, доки не прийде відмова антифроду) + k·c_msg за зайві повідомлення.</li>
+ *   <li>dL: the latency gain of running in parallel. In sequence the fraud check and the reservation take F + R, in
+ *       parallel max(F, R), so the gain is min(F, R) = min(fraud latency EWMA, reserve latency EWMA). (The first model
+ *       used dL = F, which only holds for F &lt;= R; with a slow fraud check and a fast reservation the gain is much smaller.)</li>
+ *   <li>C_comp: the cost of a wasted speculation = release latency EWMA + the time the client's money was held for
+ *       nothing (about dL: the reservation lives until the fraud refusal arrives) + k * c_msg for the extra messages.</li>
  * </ul>
- * Значення - у пам'яті інстансу (швидко адаптуються; після рестарту - початкові з налаштувань).
+ * Values live in the instance's memory (they adapt fast; after a restart they start from the configured values).
  * <p>
- * <b>Холодний старт</b> (saga.v3.cold-start-calibration, типово увімкнено): початкові значення - лише заглушка до першого
- * виміру, тож перший вимір замінює її, а не змішується з нею через EWMA (інакше 10 вимірів поспіль майже не зрушують
- * 800 мс до реальних десятків мілісекунд). Затримку зняття резерву без відмов виміряти нема з чого - компенсацій немає,
- * - тож до першої компенсації вона оцінюється затримкою резерву: той самий учасник (account-service) і такий самий обмін
- * команда-відповідь. Без цього C_comp лишався на початкових 700 мс + ΔL, і v3 спекулювала рідше, ніж виправдовують виміряні
- * витрати. Правило рішення не змінюється - лише оцінки, які в нього підставляються.
+ * <b>Cold start</b> (saga.v3.cold-start-calibration, on by default): the initial values are only placeholders until the
+ * first measurement, so the first measurement replaces them instead of being blended in by the EWMA (otherwise 10
+ * measurements hardly move 800 ms towards the real tens of milliseconds). Without failures there are no compensations to
+ * measure the release latency from, so until the first compensation it is estimated by the reserve latency: the same
+ * participant (account-service) and the same command/reply exchange. Without this C_comp stayed at the initial 700 ms + dL
+ * and v3 speculated less often than the measured costs justify. The decision rule is unchanged; only its inputs are.
  */
 @Component
 public class CostModel {
 
-    /** Оцінка затримки, мс, і чи вже є хоч один вимір (без нього - початкове значення з налаштувань). */
+    /**
+     * A latency estimate in ms and whether it has been measured at least once (otherwise it is the configured initial value).
+     */
     record Estimate(double ms, boolean measured) {
     }
 
@@ -44,12 +46,12 @@ public class CostModel {
         this.releaseLatency = new AtomicReference<>(prior(props.initialReleaseLatency()));
         this.reserveLatency = new AtomicReference<>(prior(props.initialReserveLatency()));
         Gauge.builder("bank.rass.latency.gain", this, CostModel::latencyGainMs).baseUnit("milliseconds")
-                .description("v3: ΔL = min(EWMA затримки антифроду, EWMA затримки резерву)").register(registry);
+                .description("v3: ΔL = min(fraud latency EWMA, reserve latency EWMA)").register(registry);
         Gauge.builder("bank.rass.compensation.cost", this, CostModel::compensationCostMs).baseUnit("milliseconds")
-                .description("v3: C_comp - вартість марної спекуляції").register(registry);
+                .description("v3: C_comp, the cost of a wasted speculation").register(registry);
     }
 
-    /** Повернення до початкових значень (тести; чистий старт серії вимірювань). */
+    /** Back to the initial values (tests; a clean start of a measurement series). */
     public void reset() {
         fraudLatency.set(prior(props.initialFraudLatency()));
         releaseLatency.set(prior(props.initialReleaseLatency()));
@@ -68,7 +70,7 @@ public class CostModel {
         releaseLatency.updateAndGet(e -> observe(e, d.toMillis()));
     }
 
-    /** EWMA; з калібруванням холодного старту перший вимір замінює початкове значення. */
+    /** EWMA; with cold-start calibration the first measurement replaces the initial value. */
     private Estimate observe(Estimate current, double observed) {
         if (props.coldStartCalibration() && !current.measured()) {
             return new Estimate(observed, true);
@@ -84,7 +86,7 @@ public class CostModel {
         return releaseLatencyMs() + fraudLatency.get().ms() + props.wastedMessages() * props.messageCost().toMillis();
     }
 
-    /** Затримка зняття резерву; з калібруванням - до першої компенсації дорівнює виміряній затримці резерву. */
+    /** Release latency; with calibration it equals the measured reserve latency until the first compensation. */
     private double releaseLatencyMs() {
         Estimate release = releaseLatency.get();
         Estimate reserve = reserveLatency.get();

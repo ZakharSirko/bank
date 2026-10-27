@@ -20,15 +20,14 @@ import reactor.core.publisher.Mono;
 import java.net.URI;
 
 /**
- * 429 від rate limiter у форматі RFC 7807, як і решта відповідей gateway (401/403, fallback 503/504).
- * RequestRateLimiter лише ставить статус і завершує відповідь без тіла, тож відповідь загортається:
- * якщо її завершують зі статусом 429 без тіла, замість порожнього тіла пишеться ProblemDetail і Retry-After.
- * Заголовки X-RateLimit-* фільтр ставить раніше, вони зберігаються.
+ * Rate-limiter 429 in RFC 7807 format, like the gateway's other answers (401/403, fallback 503/504). RequestRateLimiter
+ * only sets the status and completes the response without a body, so the response is wrapped: when it completes with 429
+ * and no body, a ProblemDetail and Retry-After are written instead. The X-RateLimit-* headers set earlier are kept.
  */
 @Component
 public class RateLimitProblemFilter implements WebFilter, Ordered {
 
-    static final String RETRY_AFTER_SECONDS = "1"; // поповнення відра - щонайменше 1 запит/с
+    static final String RETRY_AFTER_SECONDS = "1"; // the bucket refills at least 1 request/s
 
     private final ObjectMapper mapper;
     private final MeterRegistry registry;
@@ -40,7 +39,7 @@ public class RateLimitProblemFilter implements WebFilter, Ordered {
 
     @Override
     public int getOrder() {
-        return Ordered.HIGHEST_PRECEDENCE + 1; // одразу після RequestIdWebFilter
+        return Ordered.HIGHEST_PRECEDENCE + 1; // right after RequestIdWebFilter
     }
 
     @Override
@@ -52,7 +51,7 @@ public class RateLimitProblemFilter implements WebFilter, Ordered {
                     return super.setComplete();
                 }
                 Route route = exchange.getAttribute(ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR);
-                // bank.gateway.rate.limited{route} - скільки запитів відхилив rate limiter і на якому маршруті
+                // bank.gateway.rate.limited{route}: how many requests the rate limiter refused, per route
                 registry.counter("bank.gateway.rate.limited", "route", route == null ? "unknown" : route.getId()).increment();
                 ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS,
                         "Rate limit exceeded for this user. Retry after the time given in Retry-After.");

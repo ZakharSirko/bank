@@ -22,8 +22,8 @@ import ua.edu.transfer.transfers.service.TransferCommandService;
 import java.net.URI;
 
 /**
- * Створення переказу іншими версіями саги (для порівняння). Тіло, заголовки, ідемпотентність і права - як у
- * POST /api/v1/transfers; читання, історія, review - спільні ендпоінти /api/v1/transfers/{id}/... для всіх версій.
+ * Creating transfers with the other saga versions (for comparison). Body, headers, idempotency and permissions as in
+ * POST /api/v1/transfers; reads, history and review are the shared /api/v1/transfers/{id}/... endpoints of all versions.
  */
 @RestController
 @Tag(name = "Transfers: saga versions")

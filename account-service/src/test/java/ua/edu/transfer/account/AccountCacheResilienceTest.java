@@ -27,8 +27,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static ua.edu.transfer.account.TestJwt.*;
 
 /**
- * Redis недоступний (порт, на якому ніхто не слухає): кеш деградує до промахів, а API й сага працюють
- * з PostgreSQL. До змін тут був би 500 на кожному запиті, що торкається кешу.
+ * Redis unreachable (nobody listens on the port): the cache degrades to misses and the API and the saga work from
+ * PostgreSQL, instead of a 500 on every request that touches the cache.
  */
 @SpringBootTest(properties = {
         "spring.data.redis.host=localhost", "spring.data.redis.port=1",
@@ -51,21 +51,21 @@ class AccountCacheResilienceTest {
     void api_and_saga_keepWorking_whenRedisIsDown() throws Exception {
         String body = mvc.perform(post("/api/v1/accounts").with(client(CLIENT1)).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"ownerId\":\"%s\",\"currency\":\"UAH\",\"name\":\"Main\"}".formatted(CLIENT1)))
-                .andExpect(status().isCreated())                                  // @CachePut після коміту
+                .andExpect(status().isCreated())                                  // @CachePut after the commit
                 .andReturn().getResponse().getContentAsString();
         String id = JsonPath.read(body, "$.id");
 
-        mvc.perform(get("/api/v1/accounts/{id}", id).with(client(CLIENT1)))        // @Cacheable -> промах -> БД
+        mvc.perform(get("/api/v1/accounts/{id}", id).with(client(CLIENT1)))        // @Cacheable -> miss -> database
                 .andExpect(status().isOk());
         mvc.perform(put("/api/v1/accounts/{id}", id).with(client(CLIENT1)).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"Renamed\"}"))
                 .andExpect(status().isOk());
-        mvc.perform(get("/api/v1/accounts/{id}", id).with(client(CLIENT2)))        // доступ перевіряється й без кешу
+        mvc.perform(get("/api/v1/accounts/{id}", id).with(client(CLIENT2)))        // access is checked without the cache too
                 .andExpect(status().isForbidden());
 
-        UUID transfer = UUID.randomUUID();                                         // сага: evict після коміту
+        UUID transfer = UUID.randomUUID();                                         // saga: evict after the commit
         reservations.save(FundReservation.reserved(transfer, UUID.fromString(id), new BigDecimal("10.00"),
-                CurrencyCode.UAH));                                                // зарахування - лише під резерв
+                CurrencyCode.UAH));                                                // a credit needs a reservation
         var result = handler.handle(new AccountCommand(UUID.randomUUID(), "CreditBeneficiary", transfer,
                 UUID.fromString(id), null, null, new AccountCommand.Amount(new BigDecimal("10.00"), CurrencyCode.UAH),
                 0, Instant.now(), null));

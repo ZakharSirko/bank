@@ -25,13 +25,13 @@ final class StatisticsAggregationHelper {
         this.mongo = mongo;
     }
 
-    /** Виконує aggregation pipeline для колекції транзакцій. */
+    /** Runs an aggregation pipeline on the transactions collection. */
     List<Document> run(List<Document> pipeline) {
         String collection = mongo.getCollectionName(TransactionRecord.class);
         return mongo.getCollection(collection).aggregate(pipeline).into(new ArrayList<>());
     }
 
-    /** Початковий $match: фільтрує за рахунком, валютою та часовим діапазоном. */
+    /** Initial $match: filters by account, currency and time range. */
     Document match(UUID accountId, String currency, Instant from, Instant to, Direction direction) {
         Document m = new Document("accountId", accountId)
                 .append("amount.currency", currency)
@@ -42,7 +42,7 @@ final class StatisticsAggregationHelper {
         return new Document("$match", m);
     }
 
-    /** {$cond: [direction == X, amount.value, 0]} — сума лише за одним напрямком. */
+    /** {$cond: [direction == X, amount.value, 0]}: a sum over one direction only. */
     Document sumIf(Direction direction) {
         return doc("$cond", List.of(
                 doc("$eq", List.of("$direction", direction.name())),
@@ -80,7 +80,7 @@ final class StatisticsAggregationHelper {
         }
     }
 
-    /** Перетворює результати $sum на BigDecimal з потрібним масштабом. */
+    /** Converts $sum results to BigDecimal with the required scale. */
     BigDecimal money(Object value) {
         BigDecimal result;
         if (value == null) {
@@ -97,10 +97,7 @@ final class StatisticsAggregationHelper {
         return ((Number) d.get("count")).longValue();
     }
 
-    /**
-     * Створює Document із пар ключ-значення.
-     * На відміну від Map.of, допускає null і зберігає порядок.
-     */
+    /** A Document from key-value pairs; unlike Map.of it allows null and keeps the order. */
     Document doc(Object... kv) {
         Document d = new Document();
         for (int i = 0; i < kv.length; i += 2) {

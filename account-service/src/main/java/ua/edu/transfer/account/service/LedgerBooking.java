@@ -18,8 +18,8 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Проводка ledger + подія transaction.events (через outbox) у тій самій транзакції, що й зміна балансу,
- * і вилучення рахунку з кешу. Спільна для саги переказу і поповнень.
+ * Ledger booking + transaction.events event (via the outbox) in the same transaction as the balance change, plus cache
+ * eviction. Shared by the transfer saga and deposits.
  */
 @Component
 public class LedgerBooking {
@@ -42,9 +42,9 @@ public class LedgerBooking {
     }
 
     /**
-     * @param reference             id переказу або поповнення (transfer_id проводки)
-     * @param counterpartyAccountId рахунок-контрагент у нашому банку або null (поповнення)
-     * @param category              категорія для історії: TRANSFER, DEPOSIT
+     * @param reference             transfer or deposit id (transfer_id of the booking)
+     * @param counterpartyAccountId counterpart account in this bank, or null (deposits)
+     * @param category              history category: TRANSFER, DEPOSIT
      */
     public LedgerEntry book(Account a, UUID reference, LedgerEntry.Direction direction, BigDecimal amount,
                             UUID counterpartyAccountId, String category) {
@@ -53,8 +53,8 @@ public class LedgerBooking {
     }
 
     /**
-     * Відкладене зарахування (app.credits.mode=DEFERRED): проводка CREDIT без зміни балансу і та сама подія для історії;
-     * у баланс проводку згорне CreditFolder.
+     * Deferred credit (app.credits.mode=DEFERRED): a CREDIT booking without a balance change and the same history event;
+     * CreditFolder folds it into the balance.
      */
     public LedgerEntry bookPendingCredit(Account a, UUID reference, BigDecimal amount, UUID counterpartyAccountId,
                                          String category) {
@@ -78,15 +78,15 @@ public class LedgerBooking {
                 direction.name(),
                 new TransactionBookedEvent.Money(amount, a.getCurrency().name()), counterparty,
                 category, List.of(), entry.getBookedAt());
-        // ключ = рахунок: події одного рахунку впорядковані в межах партиції
+        // key = account: one account's events stay ordered within a partition
         outbox.enqueue(eventId, "Account", a.getId().toString(), "TransactionBooked",
                 topics.transactionEvents(), event);
         return entry;
     }
 
     /**
-     * Видаляє рахунок з кешу. TransactionAwareCacheManagerProxy відкладає це до коміту (раніше інший запит
-     * міг би знову закешувати старий баланс), а ResilientCacheManager не дає збою Redis зірвати обробку.
+     * Evicts the account from the cache. TransactionAwareCacheManagerProxy defers this to the commit (otherwise another
+     * request could cache the old balance again), and ResilientCacheManager keeps a Redis failure from breaking the step.
      */
     public void evict(UUID accountId) {
         Cache cache = cacheManager.getCache(ACCOUNTS_CACHE);

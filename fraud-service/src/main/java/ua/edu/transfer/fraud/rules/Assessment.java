@@ -5,12 +5,12 @@ import ua.edu.transfer.fraud.domain.Decision;
 import java.util.List;
 import java.util.stream.Collectors;
 
-/** Результат оцінки: сумарний score, рішення і правила, що спрацювали. */
+/** Assessment result: total score, decision and the rules that fired. */
 public record Assessment(int score, Decision decision, List<RuleHit> hits) {
 
-    static final int REASON_MAX = 100; // довжина Transfer.reason у transfer-service
+    static final int REASON_MAX = 100; // length of Transfer.reason in transfer-service
 
-    /** "LARGE_AMOUNT:60,NEW_RECIPIENT:30" - для зберігання в БД. */
+    /** "LARGE_AMOUNT:60,NEW_RECIPIENT:30", as stored in the database. */
     public String rulesWithWeights() {
         return hits.stream().map(h -> h.code() + ":" + h.weight()).collect(Collectors.joining(","));
     }
@@ -20,8 +20,8 @@ public record Assessment(int score, Decision decision, List<RuleHit> hits) {
     }
 
     /**
-     * Причина для transfer-service (потрапляє в Transfer.reason): "FRAUD_REVIEW:LARGE_AMOUNT,NEW_RECIPIENT;score=90".
-     * Для схваленого переказу причини немає. Коди обрізаються, щоб уміститися в 100 символів разом зі score.
+     * Reason for transfer-service (ends up in Transfer.reason): "FRAUD_REVIEW:LARGE_AMOUNT,NEW_RECIPIENT;score=90".
+     * An approved transfer has no reason. Codes are cut so that they fit 100 characters together with the score.
      */
     public String reason() {
         if (decision == Decision.APPROVE) {

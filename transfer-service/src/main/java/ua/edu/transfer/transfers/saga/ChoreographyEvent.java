@@ -7,8 +7,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Подія v2 (хореографія) у топіку transfer.choreography; контракт - contracts/kafka/choreography-event.schema.json.
- * Несе повні дані переказу: учасник робить свій крок лише з цієї події, без запитів до інших сервісів.
+ * v2 choreography event on transfer.choreography; contract: contracts/kafka/choreography-event.schema.json. It carries
+ * the whole transfer, so a participant does its step from the event alone, without calling other services.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record ChoreographyEvent(

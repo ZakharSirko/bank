@@ -7,7 +7,7 @@ import java.util.UUID;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 
-/** JWT, як їх видає Keycloak: sub = id користувача, ролі realm -> ROLE_*. Підпис у тестах не перевіряється. */
+/** JWTs as Keycloak issues them: sub = user id, realm roles -> ROLE_*. Signatures are not checked in tests. */
 public final class TestJwt {
 
     public static final UUID CLIENT1 = UUID.fromString("11111111-1111-1111-1111-111111111111");

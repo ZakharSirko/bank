@@ -10,13 +10,13 @@ import java.time.ZoneId;
 import java.util.Map;
 
 /**
- * Пороги й ваги правил (префікс "fraud"). Суми задаються окремо для кожної валюти: конвертації між
- * валютами в системі немає, а "велика сума" в UAH і в USD - різні числа.
+ * Rule thresholds and weights (prefix "fraud"). Amounts are set per currency: the system has no currency conversion, and
+ * a "large amount" in UAH and in USD are different numbers.
  */
 @ConfigurationProperties(prefix = "fraud")
 public record FraudProperties(Score score, Rules rules) {
 
-    /** score >= review -> ручна перевірка; score >= reject -> відмова. */
+    /** score >= review -> manual review; score >= reject -> refusal. */
     public record Score(int review, int reject) {
     }
 
@@ -27,7 +27,7 @@ public record FraudProperties(Score score, Rules rules) {
                          int largeWeight, int veryLargeWeight) {
     }
 
-    /** Ковзне вікно по ініціатору: кількість переказів і їхня сума. */
+    /** Sliding window per initiator: number of transfers and their sum. */
     public record Velocity(Duration window, int maxCount, Map<CurrencyCode, BigDecimal> maxAmount,
                            int countWeight, int amountWeight) {
     }

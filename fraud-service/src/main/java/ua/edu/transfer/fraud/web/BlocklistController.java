@@ -21,8 +21,8 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Чорний список рахунків. Переглядати можуть працівники банку, змінювати - лише ADMIN
- * (кожна зміна пишеться в лог аудиту з sub адміністратора). Діє на нові перевірки одразу.
+ * Account blocklist. Staff may view it, only ADMIN may change it (every change is audit-logged with the admin's sub).
+ * Takes effect on new checks at once.
  */
 @RestController
 @RequestMapping("/api/v1/fraud/blocklist")

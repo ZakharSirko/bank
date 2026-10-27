@@ -17,7 +17,7 @@ public class Account {
     public CurrencyCode getCurrency() { return currency; }
     public String getName() { return name; }
     public BigDecimal getBalance() { return balance; }
-    /** null лише для записів кешу, створених до появи поля. */
+    /** null only in cache entries written before the field existed. */
     public BigDecimal getReserved() { return reserved == null ? BigDecimal.ZERO : reserved; }
     public BigDecimal getAvailableBalance() { return balance.subtract(getReserved()); }
     public BigDecimal getDailyLimit() { return dailyLimit; }
@@ -25,10 +25,12 @@ public class Account {
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
     public Long getVersion() { return version; }
-    /** Ще не згорнуті в баланс зарахування (DEFERRED); у балансі й доступних коштах їх немає. */
+    /** Credits not yet folded into the balance (DEFERRED); excluded from balance and available funds. */
     public BigDecimal getPendingCredits() { return pendingCredits == null ? BigDecimal.ZERO : pendingCredits; }
 
-    /** Заповнює AccountService (для відповіді API і перевірки закриття); у БД - сума незгорнутих проводок CREDIT. */
+    /**
+     * Set by AccountService (API response, close check); in the database it is the sum of unapplied CREDIT bookings.
+     */
     public void setPendingCredits(BigDecimal pendingCredits) {
         this.pendingCredits = pendingCredits;
     }
@@ -49,11 +51,11 @@ public class Account {
     @Column(nullable = false, length = 100)
     private String name;
 
-    /** Змінюється лише через ledger/сагу (наступні етапи), не через CRUD. */
+    /** Changed only by the ledger and the saga, never through CRUD. */
     @Column(nullable = false, precision = 19, scale = 4)
     private BigDecimal balance;
 
-    /** Сума активних резервів під перекази (сага). Не може перевищувати balance. */
+    /** Sum of active transfer reservations. Never exceeds balance. */
     @Column(nullable = false, precision = 19, scale = 4)
     private BigDecimal reserved;
 
@@ -70,11 +72,11 @@ public class Account {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
-    /** Optimistic locking. Wrapper-тип, щоб Spring Data коректно визначав «нову» сутність. */
+    /** Optimistic locking. A wrapper type so Spring Data can tell a new entity from an existing one. */
     @Version
     private Long version;
 
-    /** Не зберігається в accounts: сума незгорнутих зарахувань з ledger_entries (див. getPendingCredits). */
+    /** Not stored in accounts: the sum of unapplied credits from ledger_entries (see getPendingCredits). */
     @Transient
     private BigDecimal pendingCredits = BigDecimal.ZERO;
 
@@ -127,8 +129,8 @@ public class Account {
         this.updatedAt = Instant.now();
     }
 
-    // Операції саги. Бізнес-перевірки (статус, валюта, достатність) робить обробник команд,
-    // щоб повернути оркестратору причину відмови; тут лише інваріанти.
+    // Saga operations. Business checks (status, currency, sufficient funds) are done by the command handler,
+    // which returns the refusal reason to the orchestrator; only invariants are enforced here.
 
     public void reserve(BigDecimal amount) {
         requirePositive(amount);
@@ -148,7 +150,7 @@ public class Account {
         this.updatedAt = Instant.now();
     }
 
-    /** Фіналізація списання: зарезервована сума залишає рахунок. */
+    /** Finalises a debit: the reserved amount leaves the account. */
     public void debitReserved(BigDecimal amount) {
         releaseReserve(amount);
         this.balance = balance.subtract(amount);

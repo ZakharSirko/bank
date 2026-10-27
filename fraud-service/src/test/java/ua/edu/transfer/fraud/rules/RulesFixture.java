@@ -12,12 +12,12 @@ import java.util.UUID;
 
 import static ua.edu.transfer.fraud.domain.CurrencyCode.*;
 
-/** Ті самі пороги й ваги, що в application.properties, і зручний конструктор контексту. */
+/** The same thresholds and weights as application.properties, and a convenient context builder. */
 final class RulesFixture {
 
-    /** 12:00 за Києвом - не ніч. */
+    /** 12:00 in Kyiv: not night. */
     static final Instant DAY = Instant.parse("2026-10-24T09:00:00Z");
-    /** 02:00 за Києвом (UTC+3 у жовтні до переходу на зимовий час). */
+    /** 02:00 in Kyiv (UTC+3 in October, before the switch to winter time). */
     static final Instant NIGHT = Instant.parse("2026-10-23T23:00:00Z");
 
     private RulesFixture() {

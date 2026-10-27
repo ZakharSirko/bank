@@ -8,8 +8,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Ключ записів у fraud.events, account.replies і transfer.choreography - id переказу: пачка блокує свої перекази
- * одним запитом у порядку id. Ключ, що не є UUID, пропускається (його запис заблокує переказ сам, як і раніше).
+ * Records on fraud.events, account.replies and transfer.choreography are keyed by transfer id: a batch locks its
+ * transfers in one query in id order. A key that is not a UUID is skipped (its record locks the transfer itself).
  */
 @Component
 class TransferKeyLocks implements BatchProcessing.KeyLocks {

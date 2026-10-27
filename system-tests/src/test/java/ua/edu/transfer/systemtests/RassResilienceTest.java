@@ -1,6 +1,6 @@
 package ua.edu.transfer.systemtests;
 
-/** Сценарії відмовостійкості для v3 - ризик-адаптивна спекулятивна сага (RASS). */
+/** Resilience scenarios for v3, the risk-adaptive speculative saga (RASS). */
 class RassResilienceTest extends SagaResilienceTest {
 
     @Override

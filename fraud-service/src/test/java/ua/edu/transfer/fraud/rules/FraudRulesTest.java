@@ -9,7 +9,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static ua.edu.transfer.fraud.rules.RulesFixture.*;
 
-/** Кожне правило окремо: межі порогів, валюти, вага. */
+/** Each rule on its own: threshold bounds, currencies, weight. */
 class FraudRulesTest {
 
     static List<String> codes(List<RuleHit> hits) {
@@ -60,7 +60,7 @@ class FraudRulesTest {
 
         @Test
         void totalAmountInWindowAboveLimit_triggersVolume() {
-            assertThat(rule.evaluate(context("40000").recent(2, "60000").build())).isEmpty();          // ровно 100 000
+            assertThat(rule.evaluate(context("40000").recent(2, "60000").build())).isEmpty();          // exactly 100 000
             assertThat(codes(rule.evaluate(context("40000.01").recent(2, "60000").build()))).containsExactly("HIGH_VOLUME");
         }
 

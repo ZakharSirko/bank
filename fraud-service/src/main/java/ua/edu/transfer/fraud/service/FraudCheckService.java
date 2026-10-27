@@ -28,8 +28,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Перевірка переказу. Одна транзакція: відмітка "оброблено", запис перевірки і відповідь у outbox -
- * або все разом, або нічого. Повторна доставка тієї самої команди відкидається за commandId.
+ * Checks a transfer. One transaction: the processed mark, the check row and the reply in the outbox, all or nothing.
+ * A redelivered command is dropped by commandId.
  */
 @Service
 public class FraudCheckService {
@@ -64,13 +64,15 @@ public class FraudCheckService {
         this.registry = registry;
     }
 
-    /** @return результат перевірки або empty, якщо це дублікат уже обробленої команди */
+    /** @return the check result, or empty for a duplicate of an already processed command */
     @Transactional
     public Optional<FraudCheck> check(FraudCommand command) {
         return check(command, false);
     }
 
-    /** @param choreography true - v2: рішення публікується подією в transfer.choreography замість fraud.events */
+    /**
+     * @param choreography true for v2: the decision is published as an event on transfer.choreography instead of fraud.events
+     */
     @Transactional
     public Optional<FraudCheck> check(FraudCommand command, boolean choreography) {
         if (!processed.markProcessed(CONSUMER, command.commandId())) {
@@ -78,7 +80,7 @@ public class FraudCheckService {
             return Optional.empty();
         }
         Optional<FraudCheck> earlier = checks.findById(command.transferId());
-        if (earlier.isPresent()) { // інша команда для того самого переказу: рішення вже ухвалене, повторюємо його
+        if (earlier.isPresent()) { // another command for the same transfer: the decision is already made, repeat it
             reply(command, earlier.get(), choreography);
             return earlier;
         }
@@ -101,10 +103,10 @@ public class FraudCheckService {
                 command.amount().value(), command.amount().currency(), assessment.score(), assessment.decision(),
                 assessment.rulesWithWeights(), now));
         reply(command, check, choreography);
-        // bank.fraud.decisions{decision} - частка REVIEW/REJECT; bank.fraud.rule.hits{rule} - яке правило спрацьовує
+        // bank.fraud.decisions{decision}: share of REVIEW/REJECT; bank.fraud.rule.hits{rule}: which rule fires
         registry.counter("bank.fraud.decisions", "decision", assessment.decision().name()).increment();
         assessment.hits().forEach(hit -> registry.counter("bank.fraud.rule.hits", "rule", hit.code()).increment());
-        // схвалення - DEBUG; ручна перевірка й відмова - INFO
+        // approvals at DEBUG; reviews and refusals at INFO
         if (assessment.decision() == Decision.APPROVE) {
             log.debug("Transfer {}: {} score={} rules=[{}]", command.transferId(), assessment.decision(),
                     assessment.score(), assessment.rulesWithWeights());
@@ -129,7 +131,7 @@ public class FraudCheckService {
         }
         FraudReply payload = new FraudReply(eventId, check.getDecision().eventType(), check.getTransferId(),
                 assessment.reason(), check.getDecision().name(), check.getScore(), assessment.codes(), clock.instant());
-        // ключ = transferId, як у контракті fraud.events
+        // key = transferId, as in the fraud.events contract
         outbox.enqueue(eventId, topics.fraudEvents(), check.getTransferId().toString(),
                 check.getDecision().eventType(), payload);
     }

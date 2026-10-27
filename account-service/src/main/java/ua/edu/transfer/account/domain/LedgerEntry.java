@@ -7,8 +7,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Незмінна проводка: факт зміни балансу рахунку в межах переказу. Відкладене зарахування (app.credits.mode=DEFERRED) -
- * проводка CREDIT без applied_at і balance_after: у баланс її згортає CreditFolder, тоді ж заповнюються обидва поля.
+ * Immutable booking: one balance change of an account within a transfer. A deferred credit (app.credits.mode=DEFERRED)
+ * is a CREDIT without applied_at and balance_after; CreditFolder folds it into the balance and fills both.
  */
 @Entity
 @Table(name = "ledger_entries")
@@ -37,14 +37,14 @@ public class LedgerEntry {
     @Column(nullable = false, length = 3, updatable = false)
     private CurrencyCode currency;
 
-    /** Баланс після застосування проводки; null - зарахування ще не згорнуте в баланс. */
+    /** Balance after this booking; null while the credit is not folded yet. */
     @Column(name = "balance_after", precision = 19, scale = 4, updatable = false)
     private BigDecimal balanceAfter;
 
     @Column(name = "booked_at", nullable = false, updatable = false)
     private Instant bookedAt;
 
-    /** Коли проводку застосовано до балансу; null - відкладене зарахування, ще не згорнуте. */
+    /** When the booking reached the balance; null for a deferred credit not folded yet. */
     @Column(name = "applied_at", updatable = false)
     private Instant appliedAt;
 
@@ -62,7 +62,7 @@ public class LedgerEntry {
         this.appliedAt = bookedAt;
     }
 
-    /** Відкладене зарахування: баланс рахунку не змінюється, проводку згорне CreditFolder. */
+    /** Deferred credit: the balance does not change, CreditFolder folds the booking later. */
     public static LedgerEntry pendingCredit(Account account, UUID transferId, BigDecimal amount, Instant bookedAt) {
         LedgerEntry e = new LedgerEntry(account, transferId, Direction.CREDIT, amount, bookedAt);
         e.balanceAfter = null;

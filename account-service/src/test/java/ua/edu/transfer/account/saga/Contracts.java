@@ -23,8 +23,8 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Контракти Kafka-повідомлень: JSON Schema з кореневої теки contracts/kafka (спільні для всіх сервісів).
- * ObjectMapper налаштований як у Spring Boot застосунку: дати ISO-рядками, невідомі поля ігноруються.
+ * Kafka message contracts: JSON Schemas from the root contracts/kafka folder, shared by all services. The ObjectMapper
+ * is configured like the application's: ISO date strings, unknown fields ignored.
  */
 final class Contracts {
 
@@ -45,7 +45,7 @@ final class Contracts {
         }
     }
 
-    /** Повідомлення виробника відповідає схемі. */
+    /** The producer's message matches the schema. */
     static void assertProduces(String name, Object message) {
         JsonSchema schema = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012).getSchema(document(name));
         JsonNode json = MAPPER.valueToTree(message);
@@ -53,7 +53,7 @@ final class Contracts {
         assertTrue(errors.isEmpty(), name + " violated: " + errors + "\n" + json.toPrettyString());
     }
 
-    /** Приклади зі схеми, десеріалізовані в DTO споживача, проходять його Bean Validation. */
+    /** The schema's examples, deserialised into the consumer's DTO, pass its Bean Validation. */
     static <T> List<T> consume(String name, Class<T> type) {
         List<T> result = new ArrayList<>();
         for (JsonNode example : document(name).get("examples")) {

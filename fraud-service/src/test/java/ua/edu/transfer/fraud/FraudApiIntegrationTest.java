@@ -27,7 +27,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static ua.edu.transfer.fraud.TestJwt.*;
 
-/** REST антифроду: перевірки бачать лише працівники банку, чорний список змінює лише ADMIN. */
+/** Fraud REST API: checks are visible to staff only, the blocklist is changed by ADMIN only. */
 @SpringBootTest(properties = {"app.kafka.listeners.enabled=false", "outbox.publisher.enabled=false",
         "spring.kafka.admin.auto-create=false"})
 @AutoConfigureMockMvc
@@ -90,7 +90,7 @@ class FraudApiIntegrationTest {
     void operator_filtersAndPagesChecks() throws Exception {
         mvc.perform(get("/api/v1/fraud/checks").with(operator()))
                 .andExpect(jsonPath("$.totalElements").value(2))
-                .andExpect(jsonPath("$.content[0].decision").value("APPROVE")); // новіші спершу
+                .andExpect(jsonPath("$.content[0].decision").value("APPROVE")); // newest first
         mvc.perform(get("/api/v1/fraud/checks?decision=REVIEW").with(operator()))
                 .andExpect(jsonPath("$.totalElements").value(1))
                 .andExpect(jsonPath("$.content[0].transferId").value(reviewed.toString()));
@@ -132,7 +132,7 @@ class FraudApiIntegrationTest {
                 .andExpect(jsonPath("$.errors.reason").exists());
     }
 
-    /** Таблиці, рядки яких оновлюються одразу після вставки, мають запас місця на сторінці (V5__fillfactor.sql). */
+    /** Tables whose rows are updated right after insert keep free space on the page (V5__fillfactor.sql). */
     @Test
     void hotTables_haveRoomForSamePageUpdates() {
         for (String table : new String[]{"outbox_events"}) {

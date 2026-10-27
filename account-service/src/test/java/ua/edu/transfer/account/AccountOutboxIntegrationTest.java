@@ -64,7 +64,7 @@ class AccountOutboxIntegrationTest {
     @ServiceConnection
     static KafkaContainer kafka = new KafkaContainer(DockerImageName.parse("confluentinc/cp-kafka:7.6.1"));
 
-    /** Кеш рахунків у Redis: без нього тест залежав би від локального Redis на 6379. */
+    /** Redis for the account cache, so the test does not depend on a local Redis on 6379. */
     @Container
     static GenericContainer<?> redis = new GenericContainer<>(DockerImageName.parse("redis:7-alpine"))
             .withExposedPorts(6379);
@@ -78,7 +78,7 @@ class AccountOutboxIntegrationTest {
     @Autowired WebApplicationContext context;
     MockMvc mvc;
 
-    /** Ці тести перевіряють функціональність, а не доступ: усі запити - від імені оператора банку. */
+    /** These tests check functionality, not access: every request is made as a bank operator. */
     @BeforeEach
     void authenticateAsOperator() {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
@@ -104,7 +104,7 @@ class AccountOutboxIntegrationTest {
         return JsonPath.read(body, "$.id");
     }
 
-    /** Читає топік з початку й повертає перший запис із заданим ключем. */
+    /** Reads the topic from the beginning and returns the first record with the given key. */
     private ConsumerRecord<String, String> awaitRecord(String key) {
         Map<String, Object> props = Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
@@ -141,7 +141,7 @@ class AccountOutboxIntegrationTest {
     @Test
     void statusEvent_isEmittedOnlyWhenStatusActuallyChanges() throws Exception {
         String id = createAccountViaApi();
-        for (String status : List.of("ACTIVE", "BLOCKED")) { // ACTIVE -> no-op, BLOCKED -> зміна
+        for (String status : List.of("ACTIVE", "BLOCKED")) { // ACTIVE -> no-op, BLOCKED -> change
             mvc.perform(patch("/api/v1/accounts/{id}/status", id).contentType(MediaType.APPLICATION_JSON)
                     .content("{\"status\":\"%s\"}".formatted(status))).andExpect(status().isOk());
         }
@@ -168,7 +168,7 @@ class AccountOutboxIntegrationTest {
         assertThrows(IllegalTransactionStateException.class, () -> outboxService.record("AccountOpened", a));
     }
 
-    /** Таблиці, рядки яких оновлюються одразу після вставки, мають запас місця на сторінці (V10__fillfactor.sql). */
+    /** Tables whose rows are updated right after insert keep free space on the page (V10__fillfactor.sql). */
     @Test
     void hotTables_haveRoomForSamePageUpdates() {
         for (String table : new String[]{"outbox_events", "accounts", "fund_reservations", "ledger_entries"}) {

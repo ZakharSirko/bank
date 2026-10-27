@@ -31,8 +31,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Наскрізні тести саги: HTTP -> outbox -> Kafka -> симулятор учасників -> Kafka -> оркестратор -> PostgreSQL.
- * Сценарій вибирається копійчаною частиною суми (див. ParticipantSimulator). Таймаути скорочено до секунд.
+ * End-to-end saga tests: HTTP -> outbox -> Kafka -> participant simulator -> Kafka -> orchestrator -> PostgreSQL.
+ * The cents of the amount pick the scenario (see ParticipantSimulator). Timeouts are cut to seconds.
  */
 @SpringBootTest(properties = {
         "transfer.saga.step-timeout=1s",
@@ -58,7 +58,9 @@ class TransferSagaKafkaIntegrationTest {
     @Autowired WebApplicationContext context;
     MockMvc mvc;
 
-    /** Перекази створює клієнт: усі запити - від CLIENT1, рішення оператора - явно від operator(). */
+    /**
+     * Transfers are created by a client: every request comes from CLIENT1, operator decisions explicitly from operator().
+     */
     @BeforeEach
     void authenticate() {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
@@ -145,10 +147,10 @@ class TransferSagaKafkaIntegrationTest {
 
     @Test
     void duplicateDeliveries_doNotApplyTransitionsTwice() throws Exception {
-        String id = submit("1000.17"); // кожна відповідь учасника приходить двічі з тим самим eventId
+        String id = submit("1000.17"); // every participant reply arrives twice with the same eventId
 
         awaitStatus(id, "COMPLETED");
-        // дубліки встигають дійти: чекаємо трохи й переконуємось, що нічого не змінилось
+        // let the duplicates arrive: wait a little and make sure nothing changed
         Thread.sleep(2000);
         assertEquals("COMPLETED", statusOf(id));
         assertEquals(List.of("FRAUD_CHECK", "RESERVING", "CREDITING", "COMPLETING", "COMPLETED"), trail(id));
@@ -156,13 +158,13 @@ class TransferSagaKafkaIntegrationTest {
 
     @Test
     void silentParticipant_triggersRetries_thenOperatorEscalation() throws Exception {
-        String id = submit("1000.18"); // CreditBeneficiary лишається без відповіді
+        String id = submit("1000.18"); // CreditBeneficiary gets no reply
 
         awaitStatus(id, "ACTION_REQUIRED");
         assertEquals(List.of("FRAUD_CHECK", "RESERVING", "CREDITING", "ACTION_REQUIRED"), trail(id));
 
         Integer sent = jdbc.queryForObject(
                 "SELECT count(*) FROM outbox_events WHERE event_type = 'CreditBeneficiary'", Integer.class);
-        assertEquals(3, sent, "перша відправка + 2 повтори");
+        assertEquals(3, sent, "first send + 2 retries");
     }
 }

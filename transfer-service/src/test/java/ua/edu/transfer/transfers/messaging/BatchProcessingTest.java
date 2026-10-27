@@ -53,17 +53,17 @@ class BatchProcessingTest {
 
         BatchListenerFailedException e = catchThrowableOfType(() -> batch.process(recs, r -> {
             if (r.offset() == 2) {
-                throw new JsonParseException(null, "bad payload");   // перевірений виняток, як від ObjectMapper
+                throw new JsonParseException(null, "bad payload");   // a checked exception, as from ObjectMapper
             }
             handled.add(r.offset());
         }), BatchListenerFailedException.class);
 
         assertThat(e.getIndex()).isEqualTo(2);
-        assertThat(e.getCause()).isInstanceOf(JsonParseException.class);   // класифікація «не повторювати -> DLT»
-        // спроба пачкою (0, 1, далі збій -> відкіт), потім поодинці 0 і 1 у власних транзакціях; 3 і 4 не чіпаємо
+        assertThat(e.getCause()).isInstanceOf(JsonParseException.class);   // classified as "do not retry -> DLT"
+        // a batch attempt (0, 1, then the failure -> rollback), then 0 and 1 alone in their own transactions; 3 and 4 untouched
         assertThat(handled).containsExactly(0L, 1L, 0L, 1L);
-        verify(txManager, times(2)).rollback(any());                     // пачка і сам отруйний запис
-        verify(txManager, times(2)).commit(any());                       // записи 0 і 1
+        verify(txManager, times(2)).rollback(any());                     // the batch and the poison record itself
+        verify(txManager, times(2)).commit(any());                       // records 0 and 1
     }
 
     @Test

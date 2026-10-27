@@ -15,11 +15,11 @@ public class Transfer {
     @Id
     private UUID id;
 
-    /** Унікальний у межах ініціатора (індекс ux_transfers_initiator_idempotency_key). */
+    /** Unique per initiator (index ux_transfers_initiator_idempotency_key). */
     @Column(name = "idempotency_key", nullable = false, updatable = false, length = 100)
     private String idempotencyKey;
 
-    /** Хто створив переказ: claim "sub" з JWT. null - перекази, створені до появи автентифікації. */
+    /** Who created the transfer: the JWT "sub". null for transfers created before authentication existed. */
     @Column(name = "initiator_id", updatable = false)
     private UUID initiatorId;
 
@@ -46,15 +46,15 @@ public class Transfer {
     @Column(length = REASON_MAX)
     private String reason;
 
-    /** Скільки разів команду поточного кроку вже відправляли повторно. */
+    /** How many times the current step's command has been re-sent. */
     @Column(nullable = false)
     private int attempts;
 
-    /** Коли сканер має перевірити відповідь учасника; null, якщо крок не очікує відповіді. */
+    /** When the timeout scanner should check for the participant's reply; null when the step waits for none. */
     @Column(name = "next_retry_at")
     private Instant nextRetryAt;
 
-    /** Раунд команд саги: збільшується при ручному розв'язанні, щоб нові команди мали нові commandId. */
+    /** Saga command round: incremented on manual resolution so new commands get new commandIds. */
     @Column(name = "command_round", nullable = false)
     private int commandRound;
 
@@ -62,14 +62,16 @@ public class Transfer {
     @Column(name = "saga_version", nullable = false, updatable = false, length = 20)
     private SagaVersion sagaVersion = SagaVersion.ORCHESTRATION;
 
-    /** v3: результат антифроду (APPROVED / REVIEW / REJECTED) і резерву (RESERVED / FAILED), поки обидва не відомі. */
+    /**
+     * v3: fraud outcome (APPROVED / REVIEW / REJECTED) and reserve outcome (RESERVED / FAILED) until both are known.
+     */
     @Column(name = "fraud_outcome", length = 10)
     private String fraudOutcome;
 
     @Column(name = "funds_outcome", length = 10)
     private String fundsOutcome;
 
-    /** v3 (RASS): обраний режим, оцінка ризику p̂, кошик ознак і причина рішення. */
+    /** v3 (RASS): chosen mode, risk estimate p-hat, feature bucket and decision reason. */
     @Column(name = "saga_mode", length = 12)
     private String sagaMode;
 
@@ -88,7 +90,7 @@ public class Transfer {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
-    /** Перший перехід у кінцевий стан (для тривалості саги end-to-end). */
+    /** First entry into a terminal state (end-to-end saga duration). */
     @Column(name = "completed_at")
     private Instant completedAt;
 
@@ -140,7 +142,7 @@ public class Transfer {
         this.updatedAt = now;
     }
 
-    /** v3: рішення RASS для цього переказу. */
+    /** v3: the RASS decision for this transfer. */
     public void decideMode(String mode, double riskEstimate, String bucket, String reason) {
         this.sagaMode = mode;
         this.riskEstimate = java.math.BigDecimal.valueOf(riskEstimate).setScale(5, java.math.RoundingMode.HALF_UP);
@@ -148,7 +150,7 @@ public class Transfer {
         this.decisionReason = reason;
     }
 
-    /** v3: результат переказу враховано в оцінці ризику (рівно один раз на переказ). */
+    /** v3: the outcome was fed to the risk estimate (exactly once per transfer). */
     public boolean markRiskObserved() {
         if (riskObserved) {
             return false;
@@ -157,12 +159,12 @@ public class Transfer {
         return true;
     }
 
-    /** Причина без зміни стану (v3: антифрод уже відповів, а резерв ще ні). */
+    /** A reason without a state change (v3: the fraud check replied, the reservation not yet). */
     public void noteReason(String reason) {
         this.reason = abbreviate(reason);
     }
 
-    /** v3: запам'ятовує результат одного з паралельних кроків. */
+    /** v3: records the outcome of one of the parallel steps. */
     public void recordOutcomes(String fraudOutcome, String fundsOutcome) {
         this.fraudOutcome = fraudOutcome;
         this.fundsOutcome = fundsOutcome;
