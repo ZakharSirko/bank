@@ -599,8 +599,8 @@ def db_stats(e):
     out = {}
     for db in DB_STATS_DBS:
         row = sql(e, db, """SELECT d.xact_commit, d.xact_rollback, d.tup_inserted, d.tup_updated, d.tup_deleted,
-            w.wal_records, w.wal_bytes, w.wal_write, w.wal_sync FROM pg_stat_database d, pg_stat_wal w
-            WHERE d.datname = current_database()""").split("|")
+            w.wal_records, w.wal_bytes, w.wal_write, w.wal_sync, w.wal_fpi, b.checkpoints_timed + b.checkpoints_req
+            FROM pg_stat_database d, pg_stat_wal w, pg_stat_bgwriter b WHERE d.datname = current_database()""").split("|")
         out[db] = [float(x) for x in row]
     return out
 
@@ -608,7 +608,7 @@ def db_stats(e):
 def write_db_stats(e, policy, rep, rate, before, after, t0, t1):
     n = int(sql(e, "transfer-db", f"SELECT count(*) FROM transfers WHERE created_at >= '{t0}' AND created_at < '{t1}'"))
     names = ["commits", "rollbacks", "rows_inserted", "rows_updated", "rows_deleted", "wal_records", "wal_bytes",
-             "wal_writes", "wal_syncs"]
+             "wal_writes", "wal_syncs", "wal_fpi", "checkpoints"]
     for db in DB_STATS_DBS:
         delta = [a - b for a, b in zip(after[db], before[db])]
         row = {"policy": policy, "rep": rep, "rate": rate, "db": db, "transfers": n}
@@ -681,6 +681,11 @@ def mixed(e, policy, rep, version, dests, fresh, block, sampler):
 
 
 def finish_session(e, policy, rep):
+    # профілі JFR (PROFILE_JFR_OPTS з dumponexit=true,filename=/tmp/profile.jfr): коректна зупинка сервісу скидає запис,
+    # файл забирається зі зупиненого контейнера до його видалення
+    for service in filter(None, os.environ.get("JFR_SERVICES", "").split(",")):
+        dc(e, "stop", "-t", "60", service)
+        dc(e, "cp", f"{service}:/tmp/profile.jfr", os.path.join(RES, "raw", f"profile_{policy}_{service}.jfr"))
     copy_csv(e, "transfer-db", "SELECT id, saga_version, saga_mode, status, reason, created_at, completed_at, risk_bucket, "
              "risk_estimate, decision_reason, fraud_outcome, funds_outcome FROM transfers ORDER BY created_at",
              os.path.join(RES, "raw", f"transfers_{policy}_r{rep}.csv"))
