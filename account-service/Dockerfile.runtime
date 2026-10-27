@@ -1,5 +1,5 @@
 # Image from a prebuilt jar (root docker-compose.yml, profile apps): run `mvn -DskipTests package` first.
-# The Dockerfile next to it builds from sources (repository root as context) for this folder's docker-compose.yml.
+# The Dockerfile next to it builds from sources instead (repository root as context, no local Maven needed).
 FROM eclipse-temurin:21-jre
 WORKDIR /app
 RUN useradd --system --uid 10001 app

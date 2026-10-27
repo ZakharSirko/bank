@@ -163,6 +163,9 @@ services:
   # so every request passes the gateway's token check, CORS, rate limiting and circuit breaker.
   account-service:
     profiles: ["apps"]
+    # image name: local builds get bank/<service>:local; CD deploys pull ghcr.io/<owner>/<service>:<tag>
+    # (IMAGE_REGISTRY=ghcr.io/<owner> IMAGE_TAG=sha-<commit>, see CI-CD.md)
+    image: ${IMAGE_REGISTRY:-bank}/account-service:${IMAGE_TAG:-local}
     build:
       context: ./account-service
       dockerfile: Dockerfile.runtime
@@ -209,6 +212,7 @@ services:
 
   transfer-service:
     profiles: ["apps"]
+    image: ${IMAGE_REGISTRY:-bank}/transfer-service:${IMAGE_TAG:-local}
     build: ./transfer-service
     environment:
       DB_URL: jdbc:postgresql://transfer-db:5432/transfer_db
@@ -257,6 +261,7 @@ services:
 
   transaction-service:
     profiles: ["apps"]
+    image: ${IMAGE_REGISTRY:-bank}/transaction-service:${IMAGE_TAG:-local}
     build: ./transaction-service
     environment:
       MONGO_URI: mongodb://history-db:27017/history_db
@@ -292,6 +297,7 @@ services:
 
   fraud-service:
     profiles: ["apps"]
+    image: ${IMAGE_REGISTRY:-bank}/fraud-service:${IMAGE_TAG:-local}
     build: ./fraud-service
     environment:
       DB_URL: jdbc:postgresql://fraud-db:5432/fraud_db
@@ -329,6 +335,7 @@ services:
 
   api-gateway:
     profiles: ["apps"]
+    image: ${IMAGE_REGISTRY:-bank}/api-gateway:${IMAGE_TAG:-local}
     build: ./api-gateway
     ports:
       - "${GATEWAY_PORT:-8088}:8088"

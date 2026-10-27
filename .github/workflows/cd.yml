@@ -1,0 +1,193 @@
+# CD: after CI passes on master (and on version tags v*), builds the images of the five services from their jars and
+# publishes them to GitHub Container Registry: ghcr.io/<owner>/<service>:sha-<commit>, :latest (master), :<version> (tags).
+# Optional deployment to a server over SSH with the root docker-compose.yml (Environment "production", manual approval);
+# skipped when the DEPLOY_* secrets are not set. Details: CI-CD.md.
+name: CD
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [master]
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: cd-${{ github.event.workflow_run.head_branch || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  MAVEN_ARGS: -B -ntp
+  # the commit to publish: CI's commit for workflow_run, otherwise the pushed/dispatched one
+  COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+jobs:
+  jars:
+    name: service jars
+    # after CI only when it succeeded on a push to master (not on a pull request into it)
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COMMIT }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      # tests already ran in CI for this commit
+      - name: Package
+        run: mvn package -DskipTests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jars
+          path: |
+            account-service/target/account-service-*.jar
+            transfer-service/target/transfer-service-*.jar
+            fraud-service/target/fraud-service-*.jar
+            transaction-service/target/transaction-service-*.jar
+            api-gateway/target/api-gateway-*.jar
+          if-no-files-found: error
+          retention-days: 1
+
+  images:
+    name: image ${{ matrix.service }}
+    needs: jars
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: account-service
+            dockerfile: account-service/Dockerfile.runtime
+          - service: transfer-service
+            dockerfile: transfer-service/Dockerfile
+          - service: fraud-service
+            dockerfile: fraud-service/Dockerfile
+          - service: transaction-service
+            dockerfile: transaction-service/Dockerfile
+          - service: api-gateway
+            dockerfile: api-gateway/Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COMMIT }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: jars
+      - name: Image name
+        id: name
+        run: |
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "image=ghcr.io/${owner}/${{ matrix.service }}" >> "$GITHUB_OUTPUT"
+          echo "short=$(echo "$COMMIT" | cut -c1-7)" >> "$GITHUB_OUTPUT"
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ${{ steps.name.outputs.image }}
+          tags: |
+            type=raw,value=sha-${{ steps.name.outputs.short }}
+            type=raw,value=latest,enable=${{ github.event_name == 'workflow_run' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.revision=${{ env.COMMIT }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.service }}
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,scope=${{ matrix.service }},mode=max
+
+  deploy-check:
+    name: deploy configured?
+    needs: images
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
+    steps:
+      - id: check
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          if [ -n "$HOST" ] && [ -n "$USER" ] && [ -n "$KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Deployment skipped: DEPLOY_HOST / DEPLOY_USER / DEPLOY_SSH_KEY are not set." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  deploy:
+    name: deploy (production)
+    needs: deploy-check
+    if: needs.deploy-check.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    env:
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || 'bank' }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+      DEPLOY_PROFILES: ${{ vars.DEPLOY_PROFILES || 'apps' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COMMIT }}
+      - name: SSH key
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          if [ -n "$KNOWN_HOSTS" ]; then printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts; else ssh-keyscan -p "$DEPLOY_PORT" "$HOST" > ~/.ssh/known_hosts; fi
+      # the compose file and the configuration it mounts; secrets stay in DEPLOY_PATH/.env on the server
+      - name: Copy compose and configuration
+        env:
+          TARGET: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
+        run: |
+          ssh -i ~/.ssh/deploy -p "$DEPLOY_PORT" "$TARGET" "mkdir -p '$DEPLOY_PATH'"
+          scp -i ~/.ssh/deploy -P "$DEPLOY_PORT" -r docker-compose.yml infra observability "$TARGET:$DEPLOY_PATH/"
+      - name: Pull and start
+        env:
+          TARGET: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          tag="sha-$(echo "$COMMIT" | cut -c1-7)"
+          profiles=$(for p in $(echo "$DEPLOY_PROFILES" | tr ',' ' '); do printf -- '--profile %s ' "$p"; done)
+          ssh -i ~/.ssh/deploy -p "$DEPLOY_PORT" "$TARGET" bash -s <<EOF
+          set -euo pipefail
+          cd '$DEPLOY_PATH'
+          echo '$TOKEN' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin
+          export IMAGE_REGISTRY='ghcr.io/$owner' IMAGE_TAG='$tag'
+          docker compose $profiles pull --quiet
+          docker compose $profiles up -d --no-build --remove-orphans --wait --wait-timeout 300
+          docker compose $profiles ps
+          docker logout ghcr.io
+          EOF
+          echo "Deployed $tag to ${{ secrets.DEPLOY_HOST }}" >> "$GITHUB_STEP_SUMMARY"
