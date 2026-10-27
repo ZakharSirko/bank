@@ -848,6 +848,7 @@ sampling програє (+14 %): апріорі Beta(1, 9) важить трет
 
 ```bash
 # jar-и сервісів (з кореня репозиторію; Maven і JDK 21+)
+# (гілка refactor і новіші: спершу спільний модуль) mvn -f common/pom.xml install
 for m in account-service transfer-service transaction-service fraud-service api-gateway; do (cd $m && mvn -q -DskipTests package); done
 python saga-comparison/run_experiments.py 3     # ≈ 3 год; продовжується з місця зупинки (results/done/)
 python saga-comparison/analyze.py               # results/summary_*.csv, results/charts/*.png

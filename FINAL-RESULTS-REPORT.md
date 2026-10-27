@@ -445,6 +445,7 @@ A/B на v3, той самий день і та сама збірка, по од
 
 ```bash
 # jar-и (з кореня репозиторію; JDK 21+, Maven)
+# (гілка refactor і новіші: спершу спільний модуль) mvn -f common/pom.xml install
 for m in account-service transfer-service transaction-service fraud-service api-gateway; do (cd $m && mvn -q -DskipTests package); done
 # навантаження, реалістичний профіль, 3 повторення (~45 хв)
 RESULTS_DIR=results-final/load POLICIES=v1,v2,v3-adaptive-thompson EXPERIMENTS=load SWEEP_RATES=100,300,500,600,700 LOAD_S=25 \

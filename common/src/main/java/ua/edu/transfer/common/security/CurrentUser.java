@@ -1,4 +1,4 @@
-package ua.edu.transfer.account.security;
+package ua.edu.transfer.common.security;
 
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -7,7 +7,7 @@ import org.springframework.security.core.GrantedAuthority;
 import java.util.Set;
 import java.util.UUID;
 
-/** Хто робить запит: id користувача (sub з JWT) і чи це працівник банку. */
+/** The caller: user id (JWT "sub") and whether it is bank staff. */
 public final class CurrentUser {
 
     private static final Set<String> STAFF = Set.of("ROLE_OPERATOR", "ROLE_ADMIN");
@@ -23,13 +23,13 @@ public final class CurrentUser {
         }
     }
 
-    /** Клієнт банку: працює лише зі своїми ресурсами. Токен без жодної відомої ролі не дає доступу. */
+    /** A bank client works only with its own resources; a token without any known role grants nothing. */
     public static boolean isClient(Authentication auth) {
         return auth != null && auth.getAuthorities().stream()
                 .anyMatch(a -> "ROLE_CLIENT".equals(a.getAuthority()));
     }
 
-    /** OPERATOR або ADMIN: бачать і обслуговують рахунки всіх клієнтів. */
+    /** OPERATOR or ADMIN: may see and serve the resources of all clients. */
     public static boolean isStaff(Authentication auth) {
         return auth != null && auth.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)

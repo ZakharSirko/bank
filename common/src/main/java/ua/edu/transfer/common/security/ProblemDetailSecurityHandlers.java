@@ -1,4 +1,4 @@
-package ua.edu.transfer.account.security;
+package ua.edu.transfer.common.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
@@ -16,8 +16,8 @@ import java.io.IOException;
 import java.net.URI;
 
 /**
- * 401 і 403 з фільтрів безпеки в тому самому форматі RFC 7807, що й ApiExceptionHandler.
- * Заголовок WWW-Authenticate (RFC 6750) виставляють стандартні обробники Spring Security.
+ * 401 and 403 raised by the security filters, in the same RFC 7807 format as the controller errors. The standard
+ * bearer-token handlers run first so the WWW-Authenticate header (RFC 6750) is still set.
  */
 public class ProblemDetailSecurityHandlers implements AuthenticationEntryPoint, AccessDeniedHandler {
 

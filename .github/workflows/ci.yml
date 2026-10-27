@@ -32,7 +32,12 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
-          cache-dependency-path: ${{ matrix.module }}/pom.xml
+          cache-dependency-path: |
+            common/pom.xml
+            ${{ matrix.module }}/pom.xml
+      # shared module (../common) is a standalone Maven project: install it before the service build
+      - name: Install common
+        run: mvn -B -ntp -f common/pom.xml install
       # Testcontainers (Postgres, Kafka, Mongo, Redis) працює з Docker, що вже є на ubuntu-latest
       - name: Build and test
         working-directory: ${{ matrix.module }}

@@ -1,4 +1,4 @@
-package ua.edu.transfer.account.security;
+package ua.edu.transfer.common.security;
 
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.security.core.GrantedAuthority;
@@ -9,7 +9,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
-/** Ролі realm з Keycloak (claim realm_access.roles) -> ROLE_*: CLIENT, OPERATOR, ADMIN. */
+/** Keycloak realm roles (claim realm_access.roles) to ROLE_* authorities: CLIENT, OPERATOR, ADMIN. */
 public class KeycloakRealmRoleConverter implements Converter<Jwt, Collection<GrantedAuthority>> {
 
     @Override

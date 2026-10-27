@@ -1,4 +1,4 @@
-package ua.edu.transfer.transfers.web;
+package ua.edu.transfer.common.web;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -15,8 +15,9 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * Кореляційний id: X-Request-Id від API Gateway (або новий, якщо запит прийшов в обхід gateway)
- * потрапляє в MDC, тобто в кожен рядок логу цього запиту (logging.pattern.correlation), і у відповідь.
+ * Correlation id: X-Request-Id from the gateway (or a new one for requests that bypass it) goes into the MDC, so every
+ * log line of the request carries it (logging.pattern.correlation), and back into the response. Untrusted values that
+ * do not look like an id are replaced, so the header cannot inject anything into the logs.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)

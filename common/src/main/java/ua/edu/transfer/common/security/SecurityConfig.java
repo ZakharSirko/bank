@@ -1,4 +1,4 @@
-package ua.edu.transfer.fraud.security;
+package ua.edu.transfer.common.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
@@ -12,10 +12,9 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.web.SecurityFilterChain;
 
 /**
- * OAuth2 Resource Server: кожен запит несе JWT від Keycloak (realm "bank"); підпис перевіряється
- * за JWKS видавця (spring.security.oauth2.resourceserver.jwt.issuer-uri). Сесій і CSRF немає:
- * API stateless, токен у заголовку Authorization, а не в cookie.
- * Грубе правило тут ("автентифікований"), детальні правила доступу - @PreAuthorize на контролерах.
+ * Resource server for the servlet services: every request carries a Keycloak JWT (realm "bank"), verified against the
+ * issuer's JWKS. Stateless, so no session and no CSRF (the token is in the Authorization header, not a cookie).
+ * Only the coarse rule lives here; per-resource rules are {@code @PreAuthorize} on the controllers.
  */
 @Configuration
 @EnableMethodSecurity
@@ -31,7 +30,7 @@ public class SecurityConfig {
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(PUBLIC).permitAll()
-                        // службовий порт (docker): доступний лише у внутрішній мережі, без маршруту в gateway
+                        // the management port is only reachable inside the docker network and has no gateway route
                         .requestMatchers(request -> managementPort > 0 && request.getLocalPort() == managementPort).permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers("/actuator/**").hasRole("ADMIN")
@@ -44,8 +43,8 @@ public class SecurityConfig {
         return http.build();
     }
 
-    /** Ім'я принципала = claim "sub" (id користувача в Keycloak), ролі - з realm_access.roles. */
-    static JwtAuthenticationConverter jwtAuthenticationConverter() {
+    /** Principal name = "sub" (the Keycloak user id); roles come from realm_access.roles. */
+    public static JwtAuthenticationConverter jwtAuthenticationConverter() {
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(new KeycloakRealmRoleConverter());
         return converter;

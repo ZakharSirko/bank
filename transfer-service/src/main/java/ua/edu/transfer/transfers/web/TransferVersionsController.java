@@ -16,7 +16,7 @@ import ua.edu.transfer.transfers.dto.CreateResult;
 import ua.edu.transfer.transfers.dto.CreateTransferRequest;
 import ua.edu.transfer.transfers.dto.TransferMapper;
 import ua.edu.transfer.transfers.dto.TransferResponse;
-import ua.edu.transfer.transfers.security.CurrentUser;
+import ua.edu.transfer.common.security.CurrentUser;
 import ua.edu.transfer.transfers.service.TransferCommandService;
 
 import java.net.URI;

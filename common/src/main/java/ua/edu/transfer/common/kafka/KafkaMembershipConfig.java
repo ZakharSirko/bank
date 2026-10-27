@@ -1,4 +1,4 @@
-package ua.edu.transfer.account.config;
+package ua.edu.transfer.common.kafka;
 
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.springframework.beans.factory.annotation.Value;
@@ -8,13 +8,12 @@ import org.springframework.kafka.config.ContainerCustomizer;
 import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
 
 /**
- * Статичне членство в групах Kafka (app.kafka.group-instance-id, змінна KAFKA_GROUP_INSTANCE_ID). Після падіння і рестарту
- * учасник з тим самим group.instance.id одразу отримує свої партиції: брокер не чекає session timeout, щоб вилучити
- * «мертвого», і не перерозподіляє партиції між рештою.
+ * Static group membership (app.kafka.group-instance-id / KAFKA_GROUP_INSTANCE_ID): a member restarted with the same
+ * group.instance.id gets its partitions back at once, without waiting for the session timeout or a rebalance.
  * <p>
- * Кожен контейнер слухача отримує власний id (id репліки + його топіки), а Spring додає -n для кожного потоку
- * concurrency: кілька контейнерів однієї групи з однаковим id брокер відкидав би як дублікати (FencedInstanceIdException).
- * id має бути стабільним і унікальним для репліки; порожній - звичайне динамічне членство.
+ * Each listener container gets its own id (replica id + its topics; Spring appends -n per concurrency thread): containers
+ * of one group sharing an id would be fenced by the broker (FencedInstanceIdException). The id must be stable and unique
+ * per replica; blank means ordinary dynamic membership.
  */
 @Configuration
 public class KafkaMembershipConfig {

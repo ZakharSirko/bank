@@ -1,5 +1,6 @@
 package ua.edu.transfer.account.security;
 
+import ua.edu.transfer.common.security.CurrentUser;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;

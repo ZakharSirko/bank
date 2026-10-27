@@ -1,5 +1,6 @@
 package ua.edu.transfer.transfers.security;
 
+import ua.edu.transfer.common.security.CurrentUser;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import ua.edu.transfer.transfers.repository.TransferRepository;

@@ -8,7 +8,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 
 import java.time.Clock;
 
-@SpringBootApplication
+@SpringBootApplication(scanBasePackages = {"ua.edu.transfer.fraud", "ua.edu.transfer.common.security",
+        "ua.edu.transfer.common.web", "ua.edu.transfer.common.kafka"})
 @EnableScheduling
 @ConfigurationPropertiesScan
 public class FraudServiceApplication {

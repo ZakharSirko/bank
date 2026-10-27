@@ -17,7 +17,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import ua.edu.transfer.history.TestJwt;
 import ua.edu.transfer.history.security.HistoryAccess;
-import ua.edu.transfer.history.security.SecurityConfig;
+import ua.edu.transfer.common.security.SecurityConfig;
 import ua.edu.transfer.history.domain.*;
 import ua.edu.transfer.history.dto.IngestResult;
 import ua.edu.transfer.history.dto.IngestTransactionRequest;

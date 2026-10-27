@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import ua.edu.transfer.transfers.dto.*;
 import ua.edu.transfer.transfers.saga.TransferSagaService;
-import ua.edu.transfer.transfers.security.CurrentUser;
+import ua.edu.transfer.common.security.CurrentUser;
 import ua.edu.transfer.transfers.security.TransferAccess;
 import ua.edu.transfer.transfers.service.TransferCommandService;
 import ua.edu.transfer.transfers.service.TransferQueryService;

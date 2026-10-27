@@ -14,7 +14,7 @@ import org.springframework.web.context.WebApplicationContext;
 import org.junit.jupiter.api.BeforeEach;
 import ua.edu.transfer.account.TestJwt;
 import ua.edu.transfer.account.security.AccountAccess;
-import ua.edu.transfer.account.security.SecurityConfig;
+import ua.edu.transfer.common.security.SecurityConfig;
 import ua.edu.transfer.account.domain.Account;
 import ua.edu.transfer.account.domain.CurrencyCode;
 import ua.edu.transfer.account.exception.AccountNotFoundException;

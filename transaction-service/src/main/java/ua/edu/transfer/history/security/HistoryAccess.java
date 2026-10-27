@@ -1,5 +1,6 @@
 package ua.edu.transfer.history.security;
 
+import ua.edu.transfer.common.security.CurrentUser;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;

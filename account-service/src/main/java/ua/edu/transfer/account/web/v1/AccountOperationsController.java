@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.*;
 import ua.edu.transfer.account.dto.DepositRequest;
 import ua.edu.transfer.account.dto.DepositResponse;
 import ua.edu.transfer.account.dto.TransferStateResponse;
-import ua.edu.transfer.account.security.CurrentUser;
+import ua.edu.transfer.common.security.CurrentUser;
 import ua.edu.transfer.account.service.DepositService;
 import ua.edu.transfer.account.service.TransferStateService;
 

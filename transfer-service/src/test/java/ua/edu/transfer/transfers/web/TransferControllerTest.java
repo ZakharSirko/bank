@@ -14,7 +14,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import ua.edu.transfer.transfers.TestJwt;
 import ua.edu.transfer.transfers.repository.TransferRepository;
-import ua.edu.transfer.transfers.security.SecurityConfig;
+import ua.edu.transfer.common.security.SecurityConfig;
 import ua.edu.transfer.transfers.security.TransferAccess;
 import ua.edu.transfer.transfers.domain.CurrencyCode;
 import ua.edu.transfer.transfers.domain.Transfer;
