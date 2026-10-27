@@ -1,6 +1,6 @@
 # CI: compiles the whole reactor from the root aggregator, then tests each module in its own job (matrix, Testcontainers on
 # the runner's Docker), checks the experiment scripts and the configuration files. The slow resilience system tests run
-# nightly and on demand (system-tests.yml); images are built and published by cd.yml.
+# on demand (system-tests.yml); images are built and published by cd.yml.
 name: CI
 
 on:
