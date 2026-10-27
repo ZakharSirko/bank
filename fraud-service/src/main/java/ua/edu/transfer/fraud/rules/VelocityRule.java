@@ -26,18 +26,18 @@ public class VelocityRule implements FraudRule {
     }
 
     @Override
-    public List<RuleHit> evaluate(CheckContext c) {
+    public List<RuleHit> evaluate(CheckContext context) {
         List<RuleHit> hits = new ArrayList<>();
-        long count = c.recentCount() + 1;
+        long count = context.recentCount() + 1;
         if (count > props.maxCount()) {
             hits.add(new RuleHit(FREQUENCY, props.countWeight(),
                     count + " transfers in " + props.window().toMinutes() + " min (max " + props.maxCount() + ")"));
         }
-        BigDecimal limit = props.maxAmount().get(c.currency());
-        BigDecimal total = c.recentAmount().add(c.amount());
+        BigDecimal limit = props.maxAmount().get(context.currency());
+        BigDecimal total = context.recentAmount().add(context.amount());
         if (limit != null && total.compareTo(limit) > 0) {
             hits.add(new RuleHit(VOLUME, props.amountWeight(),
-                    total.stripTrailingZeros().toPlainString() + " " + c.currency() + " in "
+                    total.stripTrailingZeros().toPlainString() + " " + context.currency() + " in "
                             + props.window().toMinutes() + " min (max " + limit + ")"));
         }
         return hits;

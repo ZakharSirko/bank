@@ -57,8 +57,8 @@ final class RulesFixture {
             this.amount = amount;
         }
 
-        Builder currency(CurrencyCode c) { this.currency = c; return this; }
-        Builder at(Instant i) { this.at = i; return this; }
+        Builder currency(CurrencyCode currency) { this.currency = currency; return this; }
+        Builder at(Instant instant) { this.at = instant; return this; }
         Builder recent(long count, String sum) { this.recentCount = count; this.recentAmount = new BigDecimal(sum); return this; }
         Builder newRecipient() { this.recipientKnown = false; return this; }
         Builder sourceBlocked() { this.sourceBlocked = true; return this; }

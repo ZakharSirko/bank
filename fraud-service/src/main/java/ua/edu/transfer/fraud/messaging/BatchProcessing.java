@@ -40,20 +40,20 @@ public class BatchProcessing {
     public void process(List<ConsumerRecord<String, String>> records, RecordHandler handler) {
         if (records.size() > 1) {
             try {
-                tx.executeWithoutResult(status -> records.forEach(r -> run(handler, r)));
+                tx.executeWithoutResult(status -> records.forEach(record -> run(handler, record)));
                 return;
             } catch (RuntimeException batchFailure) {
                 log.debug("Batch of {} records rolled back ({}), processing them one by one", records.size(),
                         batchFailure.toString());
             }
         }
-        for (int i = 0; i < records.size(); i++) {
-            ConsumerRecord<String, String> record = records.get(i);
+        for (int index = 0; index < records.size(); index++) {
+            ConsumerRecord<String, String> record = records.get(index);
             try {
                 tx.executeWithoutResult(status -> run(handler, record));
-            } catch (RuntimeException e) {
+            } catch (RuntimeException exception) {
                 throw new BatchListenerFailedException("Record " + record.topic() + "-" + record.partition() + "@"
-                        + record.offset() + " failed", unwrap(e), i);
+                        + record.offset() + " failed", unwrap(exception), index);
             }
         }
     }
@@ -61,15 +61,15 @@ public class BatchProcessing {
     private static void run(RecordHandler handler, ConsumerRecord<String, String> record) {
         try {
             handler.handle(record);
-        } catch (RuntimeException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new RecordFailedException(e);
+        } catch (RuntimeException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw new RecordFailedException(exception);
         }
     }
 
-    private static Throwable unwrap(RuntimeException e) {
-        return e instanceof RecordFailedException ? e.getCause() : e;
+    private static Throwable unwrap(RuntimeException exception) {
+        return exception instanceof RecordFailedException ? exception.getCause() : exception;
     }
 
     /**

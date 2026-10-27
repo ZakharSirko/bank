@@ -24,16 +24,16 @@ public class AmountRule implements FraudRule {
     }
 
     @Override
-    public List<RuleHit> evaluate(CheckContext c) {
-        BigDecimal veryLarge = props.veryLarge().get(c.currency());
-        if (veryLarge != null && c.amount().compareTo(veryLarge) >= 0) {
+    public List<RuleHit> evaluate(CheckContext context) {
+        BigDecimal veryLarge = props.veryLarge().get(context.currency());
+        if (veryLarge != null && context.amount().compareTo(veryLarge) >= 0) {
             return List.of(new RuleHit(VERY_LARGE, props.veryLargeWeight(),
-                    "amount " + c.amount().stripTrailingZeros().toPlainString() + " >= " + veryLarge + " " + c.currency()));
+                    "amount " + context.amount().stripTrailingZeros().toPlainString() + " >= " + veryLarge + " " + context.currency()));
         }
-        BigDecimal large = props.large().get(c.currency());
-        if (large != null && c.amount().compareTo(large) >= 0) {
+        BigDecimal large = props.large().get(context.currency());
+        if (large != null && context.amount().compareTo(large) >= 0) {
             return List.of(new RuleHit(LARGE, props.largeWeight(),
-                    "amount " + c.amount().stripTrailingZeros().toPlainString() + " >= " + large + " " + c.currency()));
+                    "amount " + context.amount().stripTrailingZeros().toPlainString() + " >= " + large + " " + context.currency()));
         }
         return List.of();
     }

@@ -7,7 +7,7 @@ import java.util.UUID;
 
 public record BlockedAccountResponse(UUID accountId, String reason, String addedBy, Instant addedAt) {
 
-    public static BlockedAccountResponse of(BlockedAccount b) {
-        return new BlockedAccountResponse(b.getAccountId(), b.getReason(), b.getAddedBy(), b.getAddedAt());
+    public static BlockedAccountResponse of(BlockedAccount blocked) {
+        return new BlockedAccountResponse(blocked.getAccountId(), blocked.getReason(), blocked.getAddedBy(), blocked.getAddedAt());
     }
 }

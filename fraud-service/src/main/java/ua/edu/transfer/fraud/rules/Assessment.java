@@ -12,7 +12,7 @@ public record Assessment(int score, Decision decision, List<RuleHit> hits) {
 
     /** "LARGE_AMOUNT:60,NEW_RECIPIENT:30", as stored in the database. */
     public String rulesWithWeights() {
-        return hits.stream().map(h -> h.code() + ":" + h.weight()).collect(Collectors.joining(","));
+        return hits.stream().map(hit -> hit.code() + ":" + hit.weight()).collect(Collectors.joining(","));
     }
 
     public List<String> codes() {

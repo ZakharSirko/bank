@@ -17,40 +17,40 @@ class RiskEngineTest {
 
     @Test
     void ordinaryTransfer_isApproved_withoutReason() {
-        Assessment a = engine.assess(context("300").build());
-        assertThat(a.decision()).isEqualTo(Decision.APPROVE);
-        assertThat(a.score()).isZero();
-        assertThat(a.reason()).isNull();
+        Assessment assessment = engine.assess(context("300").build());
+        assertThat(assessment.decision()).isEqualTo(Decision.APPROVE);
+        assertThat(assessment.score()).isZero();
+        assertThat(assessment.reason()).isNull();
     }
 
     @Test
     void newRecipientAlone_staysBelowReview() {
-        Assessment a = engine.assess(context("15000").newRecipient().build());
-        assertThat(a.score()).isEqualTo(30);
-        assertThat(a.decision()).isEqualTo(Decision.APPROVE);
+        Assessment assessment = engine.assess(context("15000").newRecipient().build());
+        assertThat(assessment.score()).isEqualTo(30);
+        assertThat(assessment.decision()).isEqualTo(Decision.APPROVE);
     }
 
     @Test
     void newRecipientAtNight_addsUpToReview() {
-        Assessment a = engine.assess(context("25000").newRecipient().at(NIGHT).build());
-        assertThat(a.score()).isEqualTo(50);
-        assertThat(a.decision()).isEqualTo(Decision.REVIEW);
-        assertThat(a.reason()).isEqualTo("FRAUD_REVIEW:NEW_RECIPIENT,NIGHT_TIME;score=50");
+        Assessment assessment = engine.assess(context("25000").newRecipient().at(NIGHT).build());
+        assertThat(assessment.score()).isEqualTo(50);
+        assertThat(assessment.decision()).isEqualTo(Decision.REVIEW);
+        assertThat(assessment.reason()).isEqualTo("FRAUD_REVIEW:NEW_RECIPIENT,NIGHT_TIME;score=50");
     }
 
     @Test
     void largeAmount_toNewRecipient_isReview_withBothReasons() {
-        Assessment a = engine.assess(context("60000").newRecipient().build());
-        assertThat(a.score()).isEqualTo(90);
-        assertThat(a.decision()).isEqualTo(Decision.REVIEW);
-        assertThat(a.rulesWithWeights()).isEqualTo("LARGE_AMOUNT:60,NEW_RECIPIENT:30");
+        Assessment assessment = engine.assess(context("60000").newRecipient().build());
+        assertThat(assessment.score()).isEqualTo(90);
+        assertThat(assessment.decision()).isEqualTo(Decision.REVIEW);
+        assertThat(assessment.rulesWithWeights()).isEqualTo("LARGE_AMOUNT:60,NEW_RECIPIENT:30");
     }
 
     @Test
     void largeAmount_newRecipient_atNight_crossesReject() {
-        Assessment a = engine.assess(context("60000").newRecipient().at(NIGHT).build());
-        assertThat(a.score()).isEqualTo(110);
-        assertThat(a.decision()).isEqualTo(Decision.REJECT);
+        Assessment assessment = engine.assess(context("60000").newRecipient().at(NIGHT).build());
+        assertThat(assessment.score()).isEqualTo(110);
+        assertThat(assessment.decision()).isEqualTo(Decision.REJECT);
     }
 
     @Test
@@ -63,17 +63,17 @@ class RiskEngineTest {
 
     @Test
     void frequencyAndVolumeTogether_reject() {
-        Assessment a = engine.assess(context("5000").recent(12, "99000").build());
-        assertThat(a.score()).isEqualTo(100);
-        assertThat(a.decision()).isEqualTo(Decision.REJECT);
+        Assessment assessment = engine.assess(context("5000").recent(12, "99000").build());
+        assertThat(assessment.score()).isEqualTo(100);
+        assertThat(assessment.decision()).isEqualTo(Decision.REJECT);
     }
 
     @Test
     void reason_neverExceeds100Characters() {
-        Assessment a = new Assessment(250, Decision.REJECT, List.of(
+        Assessment assessment = new Assessment(250, Decision.REJECT, List.of(
                 new RuleHit("VERY_LARGE_AMOUNT", 100, null), new RuleHit("HIGH_FREQUENCY", 50, null),
                 new RuleHit("HIGH_VOLUME", 50, null), new RuleHit("NEW_RECIPIENT", 30, null),
                 new RuleHit("NIGHT_TIME", 20, null), new RuleHit("BLOCKLISTED_ACCOUNT", 100, null)));
-        assertThat(a.reason()).hasSizeLessThanOrEqualTo(100).startsWith("FRAUD_REJECT:VERY_LARGE_AMOUNT").endsWith(";score=250");
+        assertThat(assessment.reason()).hasSizeLessThanOrEqualTo(100).startsWith("FRAUD_REJECT:VERY_LARGE_AMOUNT").endsWith(";score=250");
     }
 }

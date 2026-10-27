@@ -23,7 +23,7 @@ public final class AssessmentView {
         }
         return Arrays.stream(rules.split(","))
                 .map(pair -> pair.split(":"))
-                .map(p -> new RuleHit(p[0], p.length > 1 ? Integer.parseInt(p[1]) : 0, null))
+                .map(parts -> new RuleHit(parts[0], parts.length > 1 ? Integer.parseInt(parts[1]) : 0, null))
                 .toList();
     }
 }

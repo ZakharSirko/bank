@@ -112,9 +112,9 @@ class FraudKafkaIntegrationTest {
             consumer.subscribe(List.of(topic));
             long deadline = System.currentTimeMillis() + 30_000;
             while (found.size() < expected && System.currentTimeMillis() < deadline) {
-                consumer.poll(Duration.ofMillis(500)).forEach(r -> { if (transfer.toString().equals(r.key())) found.add(r); });
+                consumer.poll(Duration.ofMillis(500)).forEach(record -> { if (transfer.toString().equals(record.key())) found.add(record); });
             }
-            consumer.poll(Duration.ofMillis(1_000)).forEach(r -> { if (transfer.toString().equals(r.key())) found.add(r); });
+            consumer.poll(Duration.ofMillis(1_000)).forEach(record -> { if (transfer.toString().equals(record.key())) found.add(record); });
         }
         assertThat(found).as("replies for %s", transfer).hasSizeGreaterThanOrEqualTo(expected);
         return found;
@@ -136,9 +136,9 @@ class FraudKafkaIntegrationTest {
         assertThat((String) JsonPath.read(reply.value(), "$.transferId")).isEqualTo(transfer.toString());
         assertThat((String) JsonPath.read(reply.value(), "$.eventId")).isNotBlank();
         assertThat((Object) JsonPath.read(reply.value(), "$.reason")).isNull();
-        assertThat(checks.findById(transfer)).get().satisfies(c -> {
-            assertThat(c.getDecision()).isEqualTo(Decision.APPROVE);
-            assertThat(c.getScore()).isZero();
+        assertThat(checks.findById(transfer)).get().satisfies(check -> {
+            assertThat(check.getDecision()).isEqualTo(Decision.APPROVE);
+            assertThat(check.getScore()).isZero();
         });
     }
 
@@ -181,7 +181,7 @@ class FraudKafkaIntegrationTest {
         UUID initiator = UUID.randomUUID();
         UUID source = UUID.randomUUID();
         UUID destination = UUID.randomUUID();
-        for (int i = 0; i < 10; i++) {
+        for (int index = 0; index < 10; index++) {
             assertThat((String) JsonPath.read(check(initiator, source, destination, "10.00").value(), "$.eventType"))
                     .isEqualTo("FraudApproved");
         }
@@ -218,7 +218,7 @@ class FraudKafkaIntegrationTest {
         UUID destination = UUID.randomUUID();
         // 15 000 to a new recipient: only NEW_RECIPIENT (30), no large amount and no window volume breach
         assertThat((String) JsonPath.read(check(initiator, source, destination, "15000").value(), "$.reason")).isNull();
-        assertThat(checks.findAll()).singleElement().satisfies(c -> assertThat(c.getRules()).isEqualTo("NEW_RECIPIENT:30"));
+        assertThat(checks.findAll()).singleElement().satisfies(check -> assertThat(check.getRules()).isEqualTo("NEW_RECIPIENT:30"));
 
         kafkaTemplate.send("transfer.events", UUID.randomUUID().toString(), """
                 {"eventId":"%s","eventType":"TransferCompleted","transferId":"%s","sourceAccountId":"%s",
@@ -244,7 +244,7 @@ class FraudKafkaIntegrationTest {
                 """.formatted(UUID.randomUUID(), transfer, source, destination, UUID.randomUUID())).get();
 
         ConsumerRecord<String, String> decision = records("transfer.choreography", transfer, 2).stream()
-                .filter(r -> !r.value().contains("TransferRequested")).findFirst().orElseThrow();
+                .filter(record -> !record.value().contains("TransferRequested")).findFirst().orElseThrow();
         assertThat((String) JsonPath.read(decision.value(), "$.eventType")).isEqualTo("FraudRejected");
         assertThat((String) JsonPath.read(decision.value(), "$.reason")).startsWith("FRAUD_REJECT:VERY_LARGE_AMOUNT");
         assertThat((String) JsonPath.read(decision.value(), "$.destinationAccountId")).isEqualTo(destination.toString());

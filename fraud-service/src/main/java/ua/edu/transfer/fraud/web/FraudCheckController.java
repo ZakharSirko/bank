@@ -57,22 +57,22 @@ public class FraudCheckController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
             @PageableDefault(size = 20, sort = "checkedAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        pageable.getSort().forEach(o -> {
-            if (!SORTABLE.contains(o.getProperty())) {
-                throw new InvalidRequestException("Sorting by '" + o.getProperty() + "' is not supported. Allowed: " + SORTABLE);
+        pageable.getSort().forEach(order -> {
+            if (!SORTABLE.contains(order.getProperty())) {
+                throw new InvalidRequestException("Sorting by '" + order.getProperty() + "' is not supported. Allowed: " + SORTABLE);
             }
         });
         Pageable bounded = PageRequest.of(pageable.getPageNumber(), Math.min(pageable.getPageSize(), PageResponse.MAX_PAGE_SIZE),
                 pageable.getSort().and(Sort.by("transferId")));
         Specification<FraudCheck> spec = (root, query, cb) -> {
-            List<Predicate> p = new ArrayList<>();
-            if (decision != null) p.add(cb.equal(root.get("decision"), decision));
-            if (initiatorId != null) p.add(cb.equal(root.get("initiatorId"), initiatorId));
-            if (accountId != null) p.add(cb.or(cb.equal(root.get("sourceAccountId"), accountId),
+            List<Predicate> predicates = new ArrayList<>();
+            if (decision != null) predicates.add(cb.equal(root.get("decision"), decision));
+            if (initiatorId != null) predicates.add(cb.equal(root.get("initiatorId"), initiatorId));
+            if (accountId != null) predicates.add(cb.or(cb.equal(root.get("sourceAccountId"), accountId),
                     cb.equal(root.get("destinationAccountId"), accountId)));
-            if (from != null) p.add(cb.greaterThanOrEqualTo(root.get("checkedAt"), from));
-            if (to != null) p.add(cb.lessThan(root.get("checkedAt"), to));
-            return cb.and(p.toArray(Predicate[]::new));
+            if (from != null) predicates.add(cb.greaterThanOrEqualTo(root.get("checkedAt"), from));
+            if (to != null) predicates.add(cb.lessThan(root.get("checkedAt"), to));
+            return cb.and(predicates.toArray(Predicate[]::new));
         };
         return PageResponse.from(checks.findAll(spec, bounded).map(FraudCheckResponse::of));
     }

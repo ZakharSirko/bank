@@ -27,35 +27,35 @@ public class KafkaConfig {
 
     // transfer-service declares fraud.commands, fraud.events and transfer.events too; creation is idempotent
     @Bean
-    NewTopic fraudCommandsTopic(TopicProperties t) {
-        return topic(t.fraudCommands());
+    NewTopic fraudCommandsTopic(TopicProperties topics) {
+        return topic(topics.fraudCommands());
     }
 
     @Bean
-    NewTopic fraudEventsTopic(TopicProperties t) {
-        return topic(t.fraudEvents());
+    NewTopic fraudEventsTopic(TopicProperties topics) {
+        return topic(topics.fraudEvents());
     }
 
     /** v2 (choreography): saga events of a transfer (also declared by transfer-service, idempotently). */
     @Bean
-    NewTopic choreographyTopic(TopicProperties t) {
-        return topic(t.choreography());
+    NewTopic choreographyTopic(TopicProperties topics) {
+        return topic(topics.choreography());
     }
 
     @Bean
-    NewTopic transferEventsTopic(TopicProperties t) {
-        return topic(t.transferEvents());
+    NewTopic transferEventsTopic(TopicProperties topics) {
+        return topic(topics.transferEvents());
     }
 
     /** A DLT needs at least as many partitions as its source: by default a record goes to the same partition. */
     @Bean
-    NewTopic fraudCommandsDlt(TopicProperties t) {
-        return topic(t.fraudCommands() + ".DLT");
+    NewTopic fraudCommandsDlt(TopicProperties topics) {
+        return topic(topics.fraudCommands() + ".DLT");
     }
 
     @Bean
-    NewTopic transferEventsDlt(TopicProperties t) {
-        return topic(t.transferEvents() + ".DLT");
+    NewTopic transferEventsDlt(TopicProperties topics) {
+        return topic(topics.transferEvents() + ".DLT");
     }
 
     /**

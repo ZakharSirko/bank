@@ -24,12 +24,12 @@ public class NightTimeRule implements FraudRule {
     }
 
     @Override
-    public List<RuleHit> evaluate(CheckContext c) {
-        BigDecimal threshold = props.threshold().get(c.currency());
-        if (!props.enabled() || threshold == null || c.amount().compareTo(threshold) < 0) {
+    public List<RuleHit> evaluate(CheckContext context) {
+        BigDecimal threshold = props.threshold().get(context.currency());
+        if (!props.enabled() || threshold == null || context.amount().compareTo(threshold) < 0) {
             return List.of();
         }
-        LocalTime local = c.checkedAt().atZone(props.zone()).toLocalTime();
+        LocalTime local = context.checkedAt().atZone(props.zone()).toLocalTime();
         boolean night = props.from().isBefore(props.to())
                 ? !local.isBefore(props.from()) && local.isBefore(props.to())
                 : !local.isBefore(props.from()) || local.isBefore(props.to());

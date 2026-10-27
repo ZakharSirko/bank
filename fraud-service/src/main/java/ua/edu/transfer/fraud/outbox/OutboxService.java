@@ -54,8 +54,8 @@ public class OutboxService {
             repository.save(event);
             // the publisher wakes up after the commit (or when the event becomes available)
             events.publishEvent(extraLatency.isZero() ? OutboxEnqueued.INSTANCE : new OutboxEnqueued(extraLatency));
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Cannot serialize " + eventType, e);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("Cannot serialize " + eventType, exception);
         }
     }
 }

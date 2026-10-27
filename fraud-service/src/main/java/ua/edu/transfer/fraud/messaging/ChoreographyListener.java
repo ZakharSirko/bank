@@ -36,18 +36,19 @@ public class ChoreographyListener {
     }
 
     private void onEvent(ConsumerRecord<String, String> record) throws JsonProcessingException {
-        ChoreographyEvent e = mapper.readValue(record.value(), ChoreographyEvent.class);
-        if (!"TransferRequested".equals(e.eventType())) {
+        ChoreographyEvent event = mapper.readValue(record.value(), ChoreographyEvent.class);
+        if (!"TransferRequested".equals(event.eventType())) {
             return;
         }
-        if (e.eventId() == null || e.transferId() == null || e.amount() == null
-                || e.sourceAccountId() == null || e.destinationAccountId() == null) {
+        if (event.eventId() == null || event.transferId() == null || event.amount() == null
+                || event.sourceAccountId() == null || event.destinationAccountId() == null) {
             throw new IllegalArgumentException("Incomplete TransferRequested event"); // -> DLT
         }
         FraudCommand command = new FraudCommand(
-                UUID.nameUUIDFromBytes((e.eventId() + ":" + FraudCommand.CHECK_FRAUD).getBytes(StandardCharsets.UTF_8)),
-                FraudCommand.CHECK_FRAUD, e.transferId(), e.sourceAccountId(), e.sourceAccountId(), e.destinationAccountId(),
-                new FraudCommand.Amount(e.amount().value(), e.amount().currency()), 0, e.occurredAt(), e.initiatorId());
+                UUID.nameUUIDFromBytes((event.eventId() + ":" + FraudCommand.CHECK_FRAUD).getBytes(StandardCharsets.UTF_8)),
+                FraudCommand.CHECK_FRAUD, event.transferId(), event.sourceAccountId(), event.sourceAccountId(),
+                        event.destinationAccountId(),
+                new FraudCommand.Amount(event.amount().value(), event.amount().currency()), 0, event.occurredAt(), event.initiatorId());
         service.check(command, true);
     }
 }

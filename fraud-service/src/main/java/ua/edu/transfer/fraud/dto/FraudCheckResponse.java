@@ -29,10 +29,10 @@ public record FraudCheckResponse(
     public record Rule(String code, int weight) {
     }
 
-    public static FraudCheckResponse of(FraudCheck c) {
-        return new FraudCheckResponse(c.getTransferId(), c.getInitiatorId(), c.getSourceAccountId(),
-                c.getDestinationAccountId(), new Money(c.getAmount(), c.getCurrency()), c.getScore(), c.getDecision(),
-                AssessmentView.hits(c.getRules()).stream().map(h -> new Rule(h.code(), h.weight())).toList(),
-                AssessmentView.of(c).reason(), c.getCheckedAt());
+    public static FraudCheckResponse of(FraudCheck check) {
+        return new FraudCheckResponse(check.getTransferId(), check.getInitiatorId(), check.getSourceAccountId(),
+                check.getDestinationAccountId(), new Money(check.getAmount(), check.getCurrency()), check.getScore(), check.getDecision(),
+                AssessmentView.hits(check.getRules()).stream().map(hit -> new Rule(hit.code(), hit.weight())).toList(),
+                AssessmentView.of(check).reason(), check.getCheckedAt());
     }
 }

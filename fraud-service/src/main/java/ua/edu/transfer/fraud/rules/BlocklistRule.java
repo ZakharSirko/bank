@@ -19,13 +19,13 @@ public class BlocklistRule implements FraudRule {
     }
 
     @Override
-    public List<RuleHit> evaluate(CheckContext c) {
-        if (c.sourceBlocked()) {
-            return List.of(new RuleHit(BLOCKLISTED, props.weight(), "source account " + c.sourceAccountId() + " is blocklisted"));
+    public List<RuleHit> evaluate(CheckContext context) {
+        if (context.sourceBlocked()) {
+            return List.of(new RuleHit(BLOCKLISTED, props.weight(), "source account " + context.sourceAccountId() + " is blocklisted"));
         }
-        if (c.destinationBlocked()) {
+        if (context.destinationBlocked()) {
             return List.of(new RuleHit(BLOCKLISTED, props.weight(),
-                    "destination account " + c.destinationAccountId() + " is blocklisted"));
+                    "destination account " + context.destinationAccountId() + " is blocklisted"));
         }
         return List.of();
     }

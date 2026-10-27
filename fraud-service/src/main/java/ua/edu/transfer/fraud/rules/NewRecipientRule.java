@@ -24,12 +24,12 @@ public class NewRecipientRule implements FraudRule {
     }
 
     @Override
-    public List<RuleHit> evaluate(CheckContext c) {
-        BigDecimal threshold = props.threshold().get(c.currency());
-        if (c.recipientKnown() || threshold == null || c.amount().compareTo(threshold) < 0) {
+    public List<RuleHit> evaluate(CheckContext context) {
+        BigDecimal threshold = props.threshold().get(context.currency());
+        if (context.recipientKnown() || threshold == null || context.amount().compareTo(threshold) < 0) {
             return List.of();
         }
         return List.of(new RuleHit(NEW_RECIPIENT, props.weight(),
-                "first transfer to " + c.destinationAccountId() + " above " + threshold + " " + c.currency()));
+                "first transfer to " + context.destinationAccountId() + " above " + threshold + " " + context.currency()));
     }
 }

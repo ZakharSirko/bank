@@ -30,17 +30,17 @@ class BatchProcessingTest {
         when(txManager.getTransaction(any())).thenAnswer(inv -> new SimpleTransactionStatus());
     }
 
-    private static List<ConsumerRecord<String, String>> records(int n) {
+    private static List<ConsumerRecord<String, String>> records(int count) {
         List<ConsumerRecord<String, String>> list = new ArrayList<>();
-        for (int i = 0; i < n; i++) {
-            list.add(new ConsumerRecord<>("t", 0, i, "k" + i, "v" + i));
+        for (int index = 0; index < count; index++) {
+            list.add(new ConsumerRecord<>("t", 0, index, "k" + index, "v" + index));
         }
         return list;
     }
 
     @Test
     void wholeBatchInOneTransaction() {
-        batch.process(records(5), r -> handled.add(r.offset()));
+        batch.process(records(5), record -> handled.add(record.offset()));
 
         assertThat(handled).containsExactly(0L, 1L, 2L, 3L, 4L);
         verify(txManager, times(1)).getTransaction(any());
@@ -51,15 +51,15 @@ class BatchProcessingTest {
     void poisonRecord_rollsTheBatchBack_commitsTheRecordsBeforeIt_andReportsItsIndex() {
         List<ConsumerRecord<String, String>> recs = records(5);
 
-        BatchListenerFailedException e = catchThrowableOfType(() -> batch.process(recs, r -> {
-            if (r.offset() == 2) {
+        BatchListenerFailedException failure = catchThrowableOfType(() -> batch.process(recs, record -> {
+            if (record.offset() == 2) {
                 throw new JsonParseException(null, "bad payload");   // a checked exception, as from ObjectMapper
             }
-            handled.add(r.offset());
+            handled.add(record.offset());
         }), BatchListenerFailedException.class);
 
-        assertThat(e.getIndex()).isEqualTo(2);
-        assertThat(e.getCause()).isInstanceOf(JsonParseException.class);   // classified as "do not retry -> DLT"
+        assertThat(failure.getIndex()).isEqualTo(2);
+        assertThat(failure.getCause()).isInstanceOf(JsonParseException.class);   // classified as "do not retry -> DLT"
         // a batch attempt (0, 1, then the failure -> rollback), then 0 and 1 alone in their own transactions; 3 and 4 untouched
         assertThat(handled).containsExactly(0L, 1L, 0L, 1L);
         verify(txManager, times(2)).rollback(any());                     // the batch and the poison record itself
@@ -68,7 +68,7 @@ class BatchProcessingTest {
 
     @Test
     void singleRecord_isProcessedOnceInItsOwnTransaction() {
-        batch.process(records(1), r -> handled.add(r.offset()));
+        batch.process(records(1), record -> handled.add(record.offset()));
         assertThat(handled).containsExactly(0L);
         verify(txManager, times(1)).commit(any());
     }

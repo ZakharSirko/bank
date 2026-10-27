@@ -27,11 +27,11 @@ public final class TestJwt {
     }
 
     public static RequestPostProcessor admin() {
-        return jwt().jwt(j -> j.subject(ADMIN.toString()))
+        return jwt().jwt(token -> token.subject(ADMIN.toString()))
                 .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"), new SimpleGrantedAuthority("ROLE_OPERATOR"));
     }
 
     private static RequestPostProcessor user(UUID id, String role) {
-        return jwt().jwt(j -> j.subject(id.toString())).authorities(new SimpleGrantedAuthority(role));
+        return jwt().jwt(token -> token.subject(id.toString())).authorities(new SimpleGrantedAuthority(role));
     }
 }
