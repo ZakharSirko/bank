@@ -31,7 +31,7 @@
       <artifactId>spring-boot-starter-web</artifactId>
     </dependency>
 
-    <!-- Спостережуваність: actuator (health, probes), метрики Prometheus, трасування OpenTelemetry (OTLP) -->
+    <!-- observability: actuator (health, probes), Prometheus metrics, OpenTelemetry tracing (OTLP) -->
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>
@@ -48,7 +48,7 @@
       <groupId>io.opentelemetry</groupId>
       <artifactId>opentelemetry-exporter-otlp</artifactId>
     </dependency>
-    <!-- метрики circuit breaker-а кешу (resilience4j_circuitbreaker_*), як у gateway -->
+    <!-- metrics of the cache circuit breaker (resilience4j_circuitbreaker_*), as in the gateway -->
     <dependency>
       <groupId>io.github.resilience4j</groupId>
       <artifactId>resilience4j-micrometer</artifactId>
@@ -62,7 +62,7 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
     </dependency>
-    <!-- circuit breaker навколо Redis-кешу (ResilientCacheManager) -->
+    <!-- circuit breaker around the Redis cache (ResilientCacheManager) -->
     <dependency>
       <groupId>io.github.resilience4j</groupId>
       <artifactId>resilience4j-circuitbreaker</artifactId>
@@ -97,7 +97,7 @@
       <artifactId>spring-security-test</artifactId>
       <scope>test</scope>
     </dependency>
-    <!-- контракти Kafka-повідомлень (JSON Schema з ../contracts/kafka) -->
+    <!-- Kafka message contracts (JSON Schemas in ../contracts/kafka) -->
     <dependency>
       <groupId>com.networknt</groupId>
       <artifactId>json-schema-validator</artifactId>
@@ -143,7 +143,7 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
-          <!-- Mockito (Byte Buddy зі Spring Boot 3.3) офіційно підтримує JDK до 23; на JDK 24+ без цього моки не створюються -->
+          <!-- Mockito (Byte Buddy of Spring Boot 3.3) officially supports JDK up to 23; on JDK 24+ mocks fail without this -->
           <argLine>-Dnet.bytebuddy.experimental=true</argLine>
         </configuration>
       </plugin>

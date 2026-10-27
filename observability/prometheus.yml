@@ -1,5 +1,5 @@
-# Prometheus: метрики застосунків з внутрішнього службового порту 9090 (/actuator/prometheus).
-# Порт не опублікований на хості й не має маршруту в gateway, тож автентифікація тут не потрібна.
+# Prometheus: application metrics from the internal management port 9090 (/actuator/prometheus).
+# The port is not published on the host and has no gateway route, so no authentication is needed here.
 global:
   scrape_interval: 5s
   evaluation_interval: 5s

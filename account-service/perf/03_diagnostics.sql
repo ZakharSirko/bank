@@ -1,6 +1,6 @@
--- Пошук вузьких місць на боці PostgreSQL.
--- Потрібен docker-compose.perf.yml. Один раз: CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
--- Перед навантаженням: SELECT pg_stat_statements_reset();
+-- Finding bottlenecks on the PostgreSQL side.
+-- Needs docker-compose.perf.yml. Once: CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+-- Before the load: SELECT pg_stat_statements_reset();
 
 -- 1. Top queries by total time
 SELECT calls,

@@ -1,12 +1,12 @@
-// Навантаження для порівняння версій саги (запускає saga-comparison/run_experiments.py у мережі compose).
-// Змінні: VERSION (v1|v2|v3), RATE (переказів/с), DURATION, NAME, FUNDS_FAIL (частка переказів з порожнього рахунку),
-// MODE (uniform|mixed), NEW_SHARE, NEW_AMOUNT (лише mixed).
-// Рахунки (створені драйвером) - /data/accounts.json: { sources: [...], empty: "...", destinations: [...] }; кількість
-// відправників задає драйвер (SOURCES), відправник обирається рівномірно.
-// Частку відмов антифроду задає драйвер через чорний список отримувачів (призначення обирається рівномірно).
-// Реалістичний профіль (драйвер з CLIENTS > 1): у accounts.json ще tokens (токен власника кожного відправника), destCdf
-// (Zipf-популярність отримувачів), known (відомі отримувачі кожного відправника) з часткою knownShare і amounts
-// ([сума, частка] кошиків RASS). Великі масиви - SharedArray: одна копія на всі VU.
+// Load for the saga version comparison (started by saga-comparison/run_experiments.py inside the compose network).
+// Variables: VERSION (v1|v2|v3), RATE (transfers/s), DURATION, NAME, FUNDS_FAIL (share of transfers from an empty account),
+// MODE (uniform|mixed), NEW_SHARE, NEW_AMOUNT (mixed only).
+// Accounts (created by the driver) in /data/accounts.json: { sources: [...], empty: "...", destinations: [...] }; the driver
+// sets the number of senders (SOURCES), a sender is picked uniformly.
+// The driver sets the fraud refusal share through the recipient blocklist (destinations are picked uniformly).
+// Realistic profile (driver with CLIENTS > 1): accounts.json also has tokens (the owner token of each sender), destCdf
+// (Zipf popularity of recipients), known (known recipients of each sender) with share knownShare, and amounts
+// ([amount, share] of the RASS buckets). Big arrays are SharedArrays: one copy for all VUs.
 import exec from 'k6/execution';
 import { SharedArray } from 'k6/data';
 import http from 'k6/http';
@@ -19,8 +19,8 @@ const RATE = Number(__ENV.RATE || 10);
 const DURATION = __ENV.DURATION || '60s';
 const NAME = __ENV.NAME || 'run';
 const FUNDS_FAIL = Number(__ENV.FUNDS_FAIL || 0);
-// MODE=mixed: у кожному десятку ітерацій NEW_SHARE·10 «великих» переказів (NEW_AMOUNT) - кожен новому отримувачу з fresh
-// (рахунок, що ще не отримував успішних переказів: кошик лишається new); решта - як uniform (1.00 відомим отримувачам)
+// MODE=mixed: in every ten iterations NEW_SHARE*10 "large" transfers (NEW_AMOUNT), each to a new recipient from fresh
+// (an account without successful incoming transfers, so the bucket stays new); the rest as uniform (1.00 to known recipients)
 const MODE = __ENV.MODE || 'uniform';
 const NEW_PER_10 = Math.round(Number(__ENV.NEW_SHARE || 0) * 10);
 const NEW_AMOUNT = Number(__ENV.NEW_AMOUNT || 15000);
@@ -62,7 +62,7 @@ function uuid() {
 
 export function setup() {
   if (META.realistic) {
-    return { token: null };           // токен власника кожного відправника - у accounts.json
+    return { token: null };           // the owner token of each sender is in accounts.json
   }
   const res = http.post(KC, { grant_type: 'password', client_id: 'bank-cli', client_secret: 'bank-cli-dev-secret',
     username: 'client1', password: 'client1' });
@@ -114,7 +114,7 @@ export default function (data) {
   failedShare.add(!ok);
 }
 
-/** Перший індекс, де cdf[i] >= u (вибір рангу за кумулятивними ймовірностями). */
+/** First index where cdf[i] >= u (picks a rank from cumulative probabilities). */
 function lowerBound(cdf, u) {
   let lo = 0;
   let hi = cdf.length - 1;
@@ -129,7 +129,7 @@ function lowerBound(cdf, u) {
   return lo;
 }
 
-/** Сума за частками кошиків [[сума, частка], ...]; без них - 1.00 (попередній профіль). */
+/** An amount by bucket shares [[amount, share], ...]; without them 1.00 (the previous profile). */
 function pickAmount(mix) {
   if (mix.length === 0) {
     return 1.00;

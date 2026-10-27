@@ -1,6 +1,6 @@
-# CI: збирає й тестує кожен модуль окремо (матриця), потім системні тести відмовостійкості.
-# Кореневого агрегатора немає свідомо: модулі - незалежні Maven-проєкти (свій pom і parent spring-boot-starter-parent),
-# а матриця дає паралельні job-и і окремий звіт на кожен модуль.
+# CI: builds and tests each module separately (matrix), then the resilience system tests.
+# There is deliberately no root aggregator: modules are independent Maven projects (own pom, parent spring-boot-starter-parent),
+# and the matrix gives parallel jobs and a report per module. The shared common module is installed first.
 name: CI
 
 on:
@@ -38,7 +38,7 @@ jobs:
       # shared module (../common) is a standalone Maven project: install it before the service build
       - name: Install common
         run: mvn -B -ntp -f common/pom.xml install
-      # Testcontainers (Postgres, Kafka, Mongo, Redis) працює з Docker, що вже є на ubuntu-latest
+      # Testcontainers (Postgres, Kafka, Mongo, Redis) uses the Docker already present on ubuntu-latest
       - name: Build and test
         working-directory: ${{ matrix.module }}
         run: mvn -B -ntp verify
@@ -70,7 +70,7 @@ jobs:
           java-version: "21"
           cache: maven
           cache-dependency-path: system-tests/pom.xml
-      # jar-и сервісів, уже перевірені в job-і module: системні тести збирають з них образи
+      # service jars already verified by the module job: the system tests build images from them
       - uses: actions/download-artifact@v4
         with:
           pattern: jar-*

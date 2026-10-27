@@ -1,7 +1,7 @@
--- Експерименти з планами виконання (psql, потрібні \gset і \echo):
+-- Execution plan experiments (psql; needs \gset and \echo):
 --   psql -h localhost -U postgres -d account_db -f perf/02_explain.sql > perf/explain_output.txt
--- Для кожного блоку зафіксуйте: тип вузла, estimated vs actual rows, Buffers, Execution Time.
--- EXPLAIN ANALYZE ВИКОНУЄ запит. Для INSERT/UPDATE/DELETE загортайте в BEGIN ... ROLLBACK.
+-- For each block record: node type, estimated vs actual rows, Buffers, Execution Time.
+-- EXPLAIN ANALYZE EXECUTES the query. Wrap INSERT/UPDATE/DELETE in BEGIN ... ROLLBACK.
 
 SELECT id AS some_id FROM accounts OFFSET 500000 LIMIT 1 \gset
 SELECT iban AS some_iban FROM accounts OFFSET 400000 LIMIT 1 \gset

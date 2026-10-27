@@ -1,7 +1,7 @@
--- 1 000 000 рахунків: ~100 000 власників (по ~10 рахунків), валюта 80/10/10,
--- статуси ~90% ACTIVE / ~8% BLOCKED / 2% CLOSED.
--- Запуск: psql -h localhost -U postgres -d account_db -f perf/01_seed.sql
--- УВАГА: очищує таблицю accounts.
+-- 1 000 000 accounts: ~100 000 owners (~10 accounts each), currencies 80/10/10,
+-- statuses ~90% ACTIVE / ~8% BLOCKED / 2% CLOSED.
+-- Run: psql -h localhost -U postgres -d account_db -f perf/01_seed.sql
+-- WARNING: empties the accounts table.
 TRUNCATE TABLE accounts;
 
 INSERT INTO accounts (id, owner_id, iban, currency, name, balance, daily_limit,

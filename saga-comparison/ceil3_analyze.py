@@ -1,11 +1,11 @@
-"""Підйом стелі, етап 3: трасування 10 %, покрокові логи DEBUG, fillfactor; порівняння з R3 (етап 2).
+"""Ceiling, stage 3: 10 % tracing, step logs at DEBUG, fillfactor; compared with R3 (stage 2).
 
 python saga-comparison/ceil3_analyze.py  ->  results-ceil3/ceil3.md, results-ceil3/charts/*.png
-Вхід:
-  R3      results-ceil2/r3      - етап 2 (DEFERRED + бюджет 8), трасування 100 %, INFO-логи; 2 повторення
-  R4      results-ceil3/final   - етап 3 з поточними типовими значеннями
-  A/B     results-ceil3/trace-100, trace-10   - v3: та сама збірка, трасування 100 % проти 10 %
-  WAL     results-ceil3/diag-wal, diag-wal-ff - WAL на запит до і після fillfactor (v3, 500/с)
+Input:
+  R3      results-ceil2/r3      - stage 2 (DEFERRED + budget 8), 100 % tracing, INFO logs; 2 repeats
+  R4      results-ceil3/final   - stage 3 with the current defaults
+  A/B     results-ceil3/trace-100, trace-10   - v3: same build, 100 % vs 10 % tracing
+  WAL     results-ceil3/diag-wal, diag-wal-ff - WAL per statement before and after fillfactor (v3, 500/s)
 """
 import os
 from collections import defaultdict
@@ -48,7 +48,7 @@ def fmt(x, d=0):
 
 r3, r4 = read(R3, "runs.csv"), read(R4, "runs.csv")
 
-# ---- стеля: R3 - середнє двох повторень стелі кожного повторення; R4 - одне повторення
+# ---- ceiling: R3 is the mean of two repeats' ceilings; R4 is one repeat
 out.append("## Стеля пропускної здатності, переказів/с\n")
 rows = []
 for p in ORDER:
@@ -61,7 +61,7 @@ for p in ORDER:
                  f"{100 * (c4 / c3.mean() - 1):+.0f} %" if best is not None else "—"])
 table(["Версія", "R3: середнє (повт. 1 / 2)", "R4", "Зміна"], rows)
 
-# ---- за рівнями
+# ---- per load level
 out.append("**За рівнями навантаження** (R3 - середнє двох повторень; завершено/с; p50 / p95, мс; 429; CPU сума, %):\n")
 rows = []
 for p in ORDER:
@@ -77,7 +77,7 @@ for p in ORDER:
                      f"{cell(a, 'cpu_total_pct')} → {cell(b, 'cpu_total_pct')}"])
 table(["Версія", "Навантаження/с", "Завершено/с", "p50 / p95, мс", "429", "CPU сума, %"], rows)
 
-# ---- CPU на переказ
+# ---- CPU per transfer
 rows = []
 for p in ORDER:
     for rate in (400, 500):
@@ -89,13 +89,13 @@ for p in ORDER:
 out.append("**CPU усіх контейнерів на один завершений переказ, мс** (R3 → R4):\n")
 table(["Версія", "Навантаження/с", "CPU-мс на переказ"], rows)
 
-# ---- інваріант
+# ---- invariant
 out.append("**Інваріант грошей R4** (баланси + незгорнуті − депозити; активних резервів):\n")
 table(["Версія", "Різниця", "Резервів", "ERROR у логах"],
       [[NAME.get(r["policy"], r["policy"]), r["money_balance_minus_deposits"], r["reservations_left"], r["errors"]]
        for _, r in read(R4, "sessions.csv").iterrows()])
 
-# ---- A/B трасування (v3)
+# ---- tracing A/B (v3)
 ab = []
 for tag, d in (("100 %", "trace-100"), ("10 %", "trace-10")):
     x = read(os.path.join(OUT, d), "runs.csv")
@@ -107,7 +107,7 @@ if ab:
     out.append("## A/B трасування (v3 RASS-TS, та сама збірка, 1 повторення)\n")
     table(["Трасування", "Навантаження/с", "Завершено/с", "p50 / p95, мс", "429", "CPU сума, %", "CPU-мс на переказ"], ab)
 
-# ---- WAL на запит до/після fillfactor
+# ---- WAL per statement before/after fillfactor
 for db in ("transfer-db", "account-db"):
     frames = []
     for tag, d in (("до", "diag-wal"), ("fillfactor 70", "diag-wal-ff")):
@@ -135,7 +135,7 @@ if rows:
     table(["Серія", "Версія", "БД", "Коміти", "Вставлено рядків", "Оновлено рядків", "WAL, КБ", "fsync WAL"], rows)
 
 
-# ---- очікування при 500/с (R4)
+# ---- waits at 500/s (R4)
 def activity_class(state, wtype, wevent):
     if state == "idle":
         return None
@@ -166,7 +166,7 @@ if not act.empty:
     table(["Стан / очікування"] + [f"{db}, {NAME[p]}" for p, db in cols],
           [[k] + [fmt(agg.get((p, db, k), 0), 1) for p, db in cols] for k in sorted(keys)])
 
-# ---- CPU за контейнерами при 500/с
+# ---- CPU per container at 500/s
 res3, res4 = read(R3, "resources.csv"), read(R4, "resources.csv")
 rows = []
 for c in ["transfer-service", "transfer-db", "account-service", "account-db", "fraud-service", "fraud-db", "kafka",
@@ -180,7 +180,7 @@ for c in ["transfer-service", "transfer-db", "account-service", "account-db", "f
 out.append("**CPU за контейнерами при 500/с, % одного ядра** (R3 → R4):\n")
 table(["Контейнер"] + [NAME[p] for p in ORDER], rows)
 
-# ---- графік
+# ---- chart
 fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), sharey=True)
 for ax, p in zip(axes, ORDER):
     a = r3[r3["policy"] == p].groupby("rate")["throughput_completed_per_s"].mean()

@@ -1,4 +1,4 @@
-# Накладка для вимірювань: docker compose -f docker-compose.yml -f docker-compose.perf.yml up -d
+# Overlay for measurements: docker compose -f docker-compose.yml -f docker-compose.perf.yml up -d
 services:
   account-db:
     command:

@@ -1,13 +1,13 @@
-"""Фінальна кампанія (гілка final-opt): зведення для FINAL-RESULTS-REPORT.md.
+"""Final campaign (branch final-opt): summaries for FINAL-RESULTS-REPORT.md.
 
 python saga-comparison/analyze.py saga-comparison/results-final/load
 DRIFT_PHASE_S=30 python saga-comparison/analyze.py saga-comparison/results-final/risk
 python saga-comparison/final_analyze.py   ->  results-final/final.md, results-final/charts/*.png
-Вхід:
-  results-final/load        - реалістичний профіль, 100-700/с, v1 / v2 / v3 RASS-TS, 3 повторення
-  results-final/risk        - дрейф, бізнес-відмови, змішані кошики; антифрод і резерв +300 мс; усі політики, 2 повторення
-  results-final/resilience  - сценарії збоїв (system-tests, Toxiproxy), 2 повторення
-  results-ceil3/final       - R4 (етап 3), для «до / після» фінальної оптимізації
+Input:
+  results-final/load        - realistic profile, 100-700/s, v1 / v2 / v3 RASS-TS, 3 repeats
+  results-final/risk        - drift, business failures, mixed buckets; fraud and reserve +300 ms; all policies, 2 repeats
+  results-final/resilience  - failure scenarios (system-tests, Toxiproxy), 2 repeats
+  results-ceil3/final       - R4 (stage 3), for the "before / after" of the final optimisation
 """
 import glob
 import json
@@ -53,7 +53,7 @@ def fmt(x, d=0):
 
 
 def ms(s, d=0, k=1.0):
-    """середнє ± стандартне відхилення (за повтореннями)."""
+    """mean ± standard deviation (over repeats)."""
     s = s.dropna() * k
     if s.empty:
         return "—"
@@ -63,7 +63,7 @@ def ms(s, d=0, k=1.0):
 load = read(LOAD, "runs.csv")
 load = load[load["experiment"] == "load"] if not load.empty else load
 
-# ---- стеля: максимум завершених/с за рівнями в кожному повторенні
+# ---- ceiling: max completed/s over levels in each repeat
 out.append("## Стеля пропускної здатності (реалістичний профіль, 3 повторення)\n")
 r4 = read(HERE, "results-ceil3", "final", "runs.csv")
 rows, ceil = [], {}
@@ -79,7 +79,7 @@ for p in ORDER:
 table(["Версія", "Стеля, переказів/с (середнє ± σ)", "Повторення 1 / 2 / 3", "При навантаженні, /с",
        "R4 (етап 3)", "Зміна"], rows)
 
-# ---- за рівнями
+# ---- per load level
 out.append("**За рівнями навантаження** (середнє ± σ трьох повторень):\n")
 rows = []
 for p in ORDER:
@@ -91,7 +91,7 @@ for p in ORDER:
 table(["Версія", "Навантаження/с", "Завершено/с", "p50, мс", "p95, мс", "p99, мс", "429, %", "CPU-мс на переказ",
        "Частка спекуляцій"], rows)
 
-# ---- R4 (етап 3, 1 повторення) -> фінал (середнє 3 повторень) за рівнями
+# ---- R4 (stage 3, 1 repeat) -> final (mean of 3 repeats) per level
 rows = []
 for p in ORDER:
     for rate in (500, 600, 700):
@@ -107,7 +107,7 @@ for p in ORDER:
 out.append("**R4 (етап 3, 1 повторення) → фінал (середнє 3 повторень)** при тому самому навантаженні:\n")
 table(["Версія", "Навантаження/с", "Завершено/с", "p50 / p95, мс", "429, %", "CPU-мс на переказ"], rows)
 
-# ---- графіки навантаження
+# ---- load charts
 for metric, ylabel, fname, log in (("throughput_completed_per_s", "Завершено переказів/с", "final_throughput.png", False),
                                    ("e2e_p95_ms", "p95 тривалості саги, мс", "final_p95.png", True),
                                    ("e2e_p50_ms", "p50 тривалості саги, мс", "final_p50.png", True)):
@@ -128,8 +128,8 @@ for metric, ylabel, fname, log in (("throughput_completed_per_s", "Заверш�
     fig.savefig(os.path.join(CH, fname), dpi=150)
     plt.close(fig)
 
-# ---- історія стелі (значення з попередніх звітів; останній стовпчик - ця кампанія)
-HISTORY = [  # етап, звіт, v1, v2, v3
+# ---- ceiling history (values from earlier reports; the last column is this campaign)
+HISTORY = [  # stage, report, v1, v2, v3
     ("до оптимізацій", "OUTBOX-KAFKA-OPT-REPORT.md («до»)", 28.1, 33.7, 29.3),
     ("outbox і Kafka", "OUTBOX-KAFKA-OPT-REPORT.md", 78.6, 75.7, 93.6),
     ("пропускна здатність", "THROUGHPUT-OPT-REPORT.md", 133, 150, 140),
@@ -162,7 +162,7 @@ table(["Етап", "Звіт", NAME["v1"], NAME["v2"], NAME["v3-adaptive-thompso
       [[h[0], h[1], h[2], h[3], h[4]] for h in HISTORY] + [["**фінал**", "FINAL-RESULTS-REPORT.md"] +
                                                           [f"**{fmt(v)}**" for v in final]])
 
-# ---- ризик: зведення analyze.py
+# ---- risk: analyze.py summaries
 for name, title in (("summary_failmix.csv", "Бізнес-відмови (20 % антифрод + 10 % брак коштів, 20/с)"),
                     ("summary_drift_cost.csv", "Дрейф ризику: середня тривалість, компенсації, J"),
                     ("summary_drift_regret.csv", "Дрейф ризику: відставання від найкращої фіксованої політики"),
@@ -178,7 +178,7 @@ for name, title in (("summary_failmix.csv", "Бізнес-відмови (20 % �
         s["policy"] = s["policy"].map(lambda x: NAME.get(x, x))
     table(list(s.columns), [[fmt(v, 2) if isinstance(v, float) else v for v in r] for r in s.itertuples(index=False)])
 
-# ---- інваріант грошей і ERROR у логах
+# ---- money invariant and ERRORs in logs
 out.append("## Інваріант грошей у кожній сесії\n")
 rows = []
 for tag, d in (("навантаження", LOAD), ("ризик", RISK)):
@@ -188,7 +188,7 @@ for tag, d in (("навантаження", LOAD), ("ризик", RISK)):
                      r["reservations_left"], sum(json.loads(r["errors"]).values())])
 table(["Серія", "Політика", "Повт.", "Баланси + незгорнуті − депозити", "Активних резервів", "ERROR у логах (5 сервісів)"], rows)
 
-# ---- збої
+# ---- failures
 res = [pd.read_csv(f).assign(rep=i + 1) for i, f in enumerate(sorted(glob.glob(os.path.join(OUT, "resilience", "resilience_r*.csv"))))]
 if res:
     r = pd.concat(res)
@@ -203,7 +203,7 @@ if res:
           [[x.version, x.scenario, x.transfers, x.completed, f"{fmt(x.settle, 1)} ({fmt(x.settle_min, 1)}–{fmt(x.settle_max, 1)})",
             x.violations] for x in t.itertuples()])
 
-# ---- графіки analyze.py -> results-final/charts
+# ---- analyze.py charts -> results-final/charts
 for d, prefix in ((LOAD, "load_"), (RISK, "risk_")):
     for f in glob.glob(os.path.join(d, "charts", "*.png")):
         name = os.path.basename(f)

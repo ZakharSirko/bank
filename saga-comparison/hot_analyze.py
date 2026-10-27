@@ -1,7 +1,7 @@
-"""Аналіз серії «гарячих рахунків» (results-hot): 10 vs 1000 рахунків-відправників, commit_delay, діагностика очікувань.
+"""Analysis of the "hot accounts" series (results-hot): 10 vs 1000 sender accounts, commit_delay, wait diagnostics.
 
-python saga-comparison/hot_analyze.py   ->  results-hot/hot.md (таблиці для звіту), results-hot/charts/*.png
-Вхід: results-hot/s10, s1000, s1000-commit-delay (кожна - тека run_experiments.py з SOURCES, DIAG_RATE).
+python saga-comparison/hot_analyze.py   ->  results-hot/hot.md (report tables), results-hot/charts/*.png
+Input: results-hot/s10, s1000, s1000-commit-delay (each a run_experiments.py folder with SOURCES, DIAG_RATE).
 """
 import os
 import re
@@ -45,7 +45,7 @@ def fmt(x, d=0):
     return "—" if x is None or pd.isna(x) else f"{x:.{d}f}"
 
 
-# ---- стеля і затримки: 10 vs 1000
+# ---- ceiling and latency: 10 vs 1000
 out.append("## Пропускна здатність і затримка: 10 vs 1000 відправників\n")
 rows = []
 for p in ORDER:
@@ -78,7 +78,7 @@ for p in ORDER:
 table(["Версія", "Серія", "Навантаження/с", "Переказів", "Завершено", "Завершено/с", "p50, мс", "p95, мс", "429, %",
        "Компенсацій/1000", "Не завершено", "CPU сума, %", "CPU account, %", "CPU transfer, %"], rows)
 
-# інваріант грошей
+# money invariant
 out.append("**Інваріант грошей** (сума балансів − сума депозитів; активних резервів після сесії):\n")
 rows = []
 for s in SERIES:
@@ -87,7 +87,7 @@ for s in SERIES:
         rows.append([SERIES[s], NAME.get(r["policy"], r["policy"]), r["money_balance_minus_deposits"], r["reservations_left"]])
 table(["Серія", "Версія", "Різниця", "Резервів лишилось"], rows)
 
-# ---- графіки
+# ---- charts
 for metric, label, fname in (("throughput_completed_per_s", "Завершено переказів/с", "hot_throughput.png"),
                              ("e2e_p50_ms", "Медіана e2e, мс", "hot_median.png")):
     fig, ax = plt.subplots(figsize=(8, 4.5))
@@ -127,7 +127,7 @@ if not cd.empty:
                     + [f"{fmt(100 * b['http_error_share'], 1)} → {fmt(100 * a['http_error_share'], 1)}"])
     table(["Навантаження/с", "Завершено/с", "p50, мс", "p95, мс", "CPU сума, %", "429, %"], rows)
 
-# ---- діагностика очікувань
+# ---- wait diagnostics
 out.append(f"## Чого чекають з'єднання БД ({NAME[DIAG_POLICY]}, фаза 200/с)\n")
 out.append("Середня кількість з'єднань у кожному стані за зразок (pg_stat_activity, раз на ~2 с):\n")
 
@@ -193,7 +193,7 @@ for s in ("s10", "s1000"):
         rows.append([SERIES[s], db, n, fmt(w, 1), mx])
 table(["Серія", "БД", "Зразків", "Очікує замка (середнє)", "Максимум"], rows)
 
-# ---- найдорожчі запити
+# ---- most expensive statements
 out.append("Найдорожчі запити account-db за фазу (pg_stat_statements; час виконання включає очікування замків):\n")
 for s in ("s10", "s1000"):
     p = os.path.join(HOT, s, "raw", f"statements_{DIAG_POLICY}_account-db_load200.csv")
@@ -205,7 +205,7 @@ for s in ("s10", "s1000"):
           [[r["calls"], fmt(r["total_ms"]), fmt(r["mean_ms"], 2), "`" + str(r["query"])[:110].replace("|", "/") + "`"]
            for _, r in st.iterrows()])
 
-# ---- знімки потоків account-service
+# ---- account-service thread dumps
 GROUPS = (("споживачі Kafka", re.compile(r"-C-\d+$")), ("смуги outbox", re.compile(r"^outbox-publisher-\d+$")),
           ("HTTP (Tomcat)", re.compile(r"^http-nio-.*exec-\d+$")))
 

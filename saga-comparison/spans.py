@@ -1,12 +1,12 @@
-"""Span-и Jaeger на один переказ для кожної версії саги (якісна метрика: скільки роботи бачить трасування).
+"""Jaeger spans per transfer for each saga version (a qualitative metric: how much work tracing sees).
 
-Потрібен запущений стек з профілем apps (Jaeger входить у нього). Змінні: GW (http://localhost:8088), KC_BASE
-(http://localhost:8180), JAEGER (http://localhost:16686), PROJECT (проєкт compose для читання логів), N (переказів на версію).
-Правило частоти антифроду має бути зняте (FRAUD_VELOCITY_MAX_COUNT=1000000000): інакше після 10 переказів client1 за 10 хв
-наступні йдуть на ручну перевірку і trace обривається.
-Стек має трасувати КОЖЕН запит: типова частка - 10 %, тож запускати з TRACING_SAMPLING_PROBABILITY=1.0, напр.
+Needs a running stack with profile apps (Jaeger is part of it). Variables: GW (http://localhost:8088), KC_BASE
+(http://localhost:8180), JAEGER (http://localhost:16686), PROJECT (compose project for reading logs), N (transfers per version).
+The fraud velocity rule must be lifted (FRAUD_VELOCITY_MAX_COUNT=1000000000): otherwise after 10 transfers of client1
+within 10 min the next ones go to manual review and the trace stops.
+The stack must trace EVERY request: the default share is 10 %, so start it with TRACING_SAMPLING_PROBABILITY=1.0, e.g.
 TRACING_SAMPLING_PROBABILITY=1.0 FRAUD_VELOCITY_MAX_COUNT=1000000000 docker compose --profile apps up -d
-python saga-comparison/spans.py  ->  results/spans.csv (по рядку на переказ; VERSIONS=v3 OUT=… - окремі версії) і зведення в консолі
+python saga-comparison/spans.py  ->  results/spans.csv (one row per transfer; VERSIONS=v3 OUT=... for single versions) and a console summary
 """
 import csv
 import json
@@ -73,7 +73,7 @@ def main():
                 if t["status"] in TERMINAL:
                     break
                 time.sleep(0.5)
-            time.sleep(6)  # хвіст trace: transaction-service, події стану, експорт span-ів батчами
+            time.sleep(6)  # trace tail: transaction-service, state events, batched span export
             tid = trace_id(t["id"])
             try:
                 data = json.load(urllib.request.urlopen(f"{JAEGER}/api/traces/{tid}"))["data"][0] if tid else {"spans": [], "processes": {}}

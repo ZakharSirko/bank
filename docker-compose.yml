@@ -1,33 +1,33 @@
-# Спільна інфраструктура трьох сервісів: docker compose up -d
+# Shared infrastructure of the services: docker compose up -d
 #
-#   сервіс               порт хоста  використовує
+#   service              host port   used by
 #   account-db           5433        account-service      (8080)
 #   transfer-db          5434        transfer-service     (8083)
 #   fraud-db             5435        fraud-service        (8084)
 #   history-db (mongo)   27017       transaction-service  (8081)
-#   redis                6379        account-service (кеш рахунків), transaction-service (кеш статистики)
-#   kafka                9092        усі три (з хоста); 29092 - для контейнерів у цій мережі
-#   keycloak             8180        усі три (видавець JWT, realm bank; адмінка admin/admin)
+#   redis                6379        account-service (account cache), transaction-service (statistics cache)
+#   kafka                9092        all services (from the host); 29092 for containers in this network
+#   keycloak             8180        all services (JWT issuer, realm bank; admin console admin/admin by default)
 #   kafka-ui             8090        docker compose --profile tools up -d
-#   api-gateway          8088        єдина точка входу (профіль apps; сервіси - лише у внутрішній мережі)
-#   jaeger               16686       UI трасування (профілі apps і observability); OTLP 4318 - лише внутрішній
-#   prometheus           9091        метрики (профіль observability): docker compose --profile apps --profile observability up -d
-#   grafana              3001        дашборд «Bank overview» (профіль observability; admin/admin)
+#   api-gateway          8088        the only entry point (profile apps; services only on the internal network)
+#   jaeger               16686       tracing UI (profiles apps and observability); OTLP 4318 internal only
+#   prometheus           9091        metrics (profile observability): docker compose --profile apps --profile observability up -d
+#   grafana              3001        "Bank overview" dashboard (profile observability; admin/admin by default)
 #
-# Actuator застосунків (health, prometheus) - на внутрішньому порту 9090 кожного контейнера: не опублікований
-# і без маршруту в gateway; його читають healthcheck-и compose і Prometheus.
+# Application actuators (health, prometheus) listen on internal port 9090 of each container: not published and
+# without a gateway route; compose healthchecks and Prometheus read it.
 #
-# Порти хоста можна змінити змінними ACCOUNT_DB_PORT, TRANSFER_DB_PORT, FRAUD_DB_PORT, MONGO_PORT, REDIS_PORT, KAFKA_PORT,
-# KEYCLOAK_PORT, KAFKA_UI_PORT, JAEGER_UI_PORT, PROMETHEUS_PORT, GRAFANA_PORT (наприклад, якщо 27017 зайнятий локально встановленою MongoDB); тоді сервісам передати
-# DB_URL / MONGO_URI / REDIS_PORT / KAFKA_BOOTSTRAP / JWT_ISSUER_URI з тими самими портами.
-# Сервіси: або з хоста (mvn spring-boot:run, dev), або в контейнерах: docker compose --profile apps up -d --build.
-# Файли docker-compose.yml у теках сервісів лишились для автономного запуску; разом з цим
-# файлом їх не піднімати: вони займають ті самі порти.
+# Host ports can be changed with ACCOUNT_DB_PORT, TRANSFER_DB_PORT, FRAUD_DB_PORT, MONGO_PORT, REDIS_PORT, KAFKA_PORT,
+# KEYCLOAK_PORT, KAFKA_UI_PORT, JAEGER_UI_PORT, PROMETHEUS_PORT, GRAFANA_PORT (e.g. when a local MongoDB holds 27017); then pass
+# DB_URL / MONGO_URI / REDIS_PORT / KAFKA_BOOTSTRAP / JWT_ISSUER_URI with the same ports to services run from the host.
+# Services run either from the host (mvn spring-boot:run, dev) or in containers: docker compose --profile apps up -d --build.
+# The docker-compose.yml files inside service folders are for running a service alone; never start them together with
+# this file: they use the same ports. Secrets and passwords: see .env.example (development values only).
 
 services:
   account-db:
     image: postgres:16-alpine
-    # commit_delay/commit_siblings - групування комітів (типово вимкнено, PG_COMMIT_DELAY у мкс; synchronous_commit не змінюється)
+    # commit_delay/commit_siblings: commit grouping (off by default, PG_COMMIT_DELAY in microseconds; synchronous_commit is never changed)
     command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "max_connections=200", "-c", "commit_delay=${PG_COMMIT_DELAY:-0}", "-c", "commit_siblings=${PG_COMMIT_SIBLINGS:-5}",
               "-c", "shared_buffers=${PG_SHARED_BUFFERS:-128MB}", "-c", "wal_buffers=${PG_WAL_BUFFERS:--1}",
               "-c", "wal_compression=${PG_WAL_COMPRESSION:-off}", "-c", "max_wal_size=${PG_MAX_WAL_SIZE:-1GB}",
@@ -111,7 +111,7 @@ services:
       timeout: 3s
       retries: 10
 
-  # Одна Kafka (KRaft, без ZooKeeper) для всіх сервісів.
+  # One Kafka (KRaft, no ZooKeeper) for all services.
   kafka:
     image: apache/kafka:latest
     hostname: kafka
@@ -129,13 +129,13 @@ services:
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
-      # топіки створюють самі сервіси (NewTopic, 3 партиції); автостворення приховувало б помилки в назвах
+      # the services create their topics (NewTopic); auto-creation would hide typos in topic names
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
-    # без тому: дані Kafka живуть, доки живе контейнер (як і в compose account-service)
+    # no volume: Kafka data lives as long as the container
 
-  # Identity provider (OAuth2/OIDC). Realm "bank" імпортується з infra/keycloak/realm-bank.json:
-  # ролі CLIENT/OPERATOR/ADMIN, dev-користувачі, клієнти bank-web (PKCE) і bank-cli (лише для dev).
-  # Сервіси перевіряють токени за issuer http://localhost:${KEYCLOAK_PORT:-8180}/realms/bank (JWT_ISSUER_URI).
+  # Identity provider (OAuth2/OIDC). Realm "bank" is imported from infra/keycloak/realm-bank.json:
+  # roles CLIENT/OPERATOR/ADMIN, dev users, clients bank-web (PKCE) and bank-cli (dev only).
+  # Services validate tokens against issuer http://localhost:${KEYCLOAK_PORT:-8180}/realms/bank (JWT_ISSUER_URI).
   keycloak:
     image: quay.io/keycloak/keycloak:25.0.6
     command: ["start-dev", "--import-realm"]
@@ -143,8 +143,8 @@ services:
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
       KC_HEALTH_ENABLED: "true"
-      # iss у токенах завжди публічна адреса, хоч би звідки прийшов запит; внутрішні виклики
-      # (http://keycloak:8080 з контейнерів gateway і сервісів) теж працюють
+      # iss in tokens is always the public address, wherever the request came from; internal calls
+      # (http://keycloak:8080 from the gateway and service containers) work too
       KC_HOSTNAME: http://localhost:${KEYCLOAK_PORT:-8180}
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
     ports:
@@ -157,10 +157,10 @@ services:
       timeout: 5s
       retries: 30
 
-  # ---------- Застосунки (профіль apps): docker compose --profile apps up -d --build ----------
-  # Перед збиранням образів: mvn -DskipTests package у кожній теці сервісу (образи копіюють готовий jar).
-  # Назовні опубліковано лише api-gateway; сервіси доступні тільки з внутрішньої мережі compose,
-  # тож усі запити проходять через перевірку токена, CORS, rate limiting і circuit breaker gateway.
+  # ---------- Applications (profile apps): docker compose --profile apps up -d --build ----------
+  # Before building images: mvn -f common/pom.xml install, then mvn -DskipTests package in each service (images copy the jar).
+  # Only api-gateway is published; the services are reachable from the internal compose network only,
+  # so every request passes the gateway's token check, CORS, rate limiting and circuit breaker.
   account-service:
     profiles: ["apps"]
     build:
@@ -172,27 +172,27 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       KAFKA_BOOTSTRAP: kafka:29092
-      # статичне членство в групах Kafka: одна репліка сервісу -> стабільний id; рестарт без ребалансу
+      # static Kafka group membership: one replica per service -> a stable id; restarts without a rebalance
       KAFKA_GROUP_INSTANCE_ID: account-service
-      # штучна затримка відповіді на резерв (модель виклику холду в core banking, експерименти RASS); 0 - без затримки
+      # artificial delay of reserve replies (a slow core-banking hold, RASS experiments); 0: none
       ACCOUNT_RESERVE_EXTRA_LATENCY_MS: ${ACCOUNT_RESERVE_EXTRA_LATENCY_MS:-0}
-      # зарахування: DEFERRED (типово) - проводкою без замка рахунку отримувача, у баланс її згортає CreditFolder;
-      # DIRECT - як раніше (для абляції)
+      # credits: DEFERRED (default) books them without locking the beneficiary, CreditFolder folds them into the balance;
+      # DIRECT credits under the beneficiary's account lock (ablation)
       CREDITS_MODE: ${CREDITS_MODE:-DEFERRED}
-      # бюджет різних рахунків на транзакцію пачки команд саги (типово 8); 0 - без обмеження
+      # budget of distinct accounts per command-batch transaction (default 8); 0: unlimited
       BATCH_MAX_DISTINCT_ACCOUNTS: ${BATCH_MAX_DISTINCT_ACCOUNTS:-8}
       JWT_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8180}/realms/bank
       JWT_JWK_SET_URI: http://keycloak:8080/realms/bank/protocol/openid-connect/certs
       SERVER_PORT: "8080"
       SHOW_SQL: "false"
-      # спостережуваність: actuator на внутрішньому порту, трасування в Jaeger (OTLP)
+      # observability: actuator on the internal port, traces to Jaeger (OTLP)
       MANAGEMENT_SERVER_PORT: "9090"
       MANAGEMENT_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
-      # частка трасованих запитів: 0.1 типово; TRACING_SAMPLING_PROBABILITY=1.0 - кожен запит (spans.py, ручна перевірка)
+      # traced share of requests: 0.1 by default; TRACING_SAMPLING_PROBABILITY=1.0 traces every request (spans.py, manual checks)
       TRACING_SAMPLING_PROBABILITY: ${TRACING_SAMPLING_PROBABILITY:-0.1}
-      # профілювання (порожньо - вимкнено): напр. -XX:StartFlightRecording=...,filename=/tmp/profile.jfr
+      # profiling (empty = off), e.g. -XX:StartFlightRecording=...,filename=/tmp/profile.jfr
       JAVA_TOOL_OPTIONS: ${PROFILE_JFR_OPTS:-}
-      # пакетна вибірка Kafka (типово 8 КБ / 10 мс; 1 / 500 - типова поведінка Kafka)
+      # Kafka fetch batching (default 8 KB / 10 ms; 1 / 500 is Kafka's default behaviour)
       KAFKA_FETCH_MIN_BYTES: ${KAFKA_FETCH_MIN_BYTES:-8192}
       KAFKA_FETCH_MAX_WAIT_MS: ${KAFKA_FETCH_MAX_WAIT_MS:-10}
     healthcheck:
@@ -214,19 +214,19 @@ services:
       DB_URL: jdbc:postgresql://transfer-db:5432/transfer_db
       DB_PASSWORD: ${DB_PASSWORD:-boomlog123321}
       KAFKA_BOOTSTRAP: kafka:29092
-      # статичне членство в групах Kafka: одна репліка сервісу -> стабільний id; рестарт без ребалансу
+      # static Kafka group membership: one replica per service -> a stable id; restarts without a rebalance
       KAFKA_GROUP_INSTANCE_ID: transfer-service
-      # допуск: більше саг у дорозі - нові перекази отримують 429
+      # admission: with more sagas in flight new transfers get 429
       SAGA_MAX_IN_FLIGHT: ${SAGA_MAX_IN_FLIGHT:-500}
       JWT_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8180}/realms/bank
       JWT_JWK_SET_URI: http://keycloak:8080/realms/bank/protocol/openid-connect/certs
       SERVER_PORT: "8080"
-      # без профілю simulator: учасники саги - справжні account-service і fraud-service
-      # (заглушки FraudServiceSimulator / AccountServiceSimulator лишаються для тестів transfer-service)
-      # таймаут кроку саги і кількість повторів (для e2e їх можна скоротити)
+      # no simulator profile: the saga participants are the real account-service and fraud-service
+      # (the FraudServiceSimulator / AccountServiceSimulator stand-ins remain for transfer-service tests)
+      # saga step timeout and retry count (can be shortened for e2e)
       TRANSFER_SAGA_STEPTIMEOUT: ${SAGA_STEP_TIMEOUT:-10s}
       TRANSFER_SAGA_MAXATTEMPTS: ${SAGA_MAX_ATTEMPTS:-5}
-      # версії саги для порівняння: v2 - скільки чекати подій до позначки STALLED; v3 (RASS) - політика й параметри
+      # saga versions for the comparison: v2 how long to wait for events before STALLED; v3 (RASS) policy and parameters
       SAGA_CHOREOGRAPHY_STALL_TIMEOUT: ${SAGA_CHOREOGRAPHY_STALL_TIMEOUT:-60s}
       SAGA_V3_MODE: ${SAGA_V3_MODE:-ADAPTIVE}
       SAGA_V3_LAMBDA: ${SAGA_V3_LAMBDA:-0.2}
@@ -234,14 +234,14 @@ services:
       SAGA_V3_DECAY: ${SAGA_V3_DECAY:-0.99}
       SAGA_V3_EXPLORATION: ${SAGA_V3_EXPLORATION:-THOMPSON}
       SAGA_V3_COLD_START_CALIBRATION: ${SAGA_V3_COLD_START_CALIBRATION:-true}
-      # спостережуваність: actuator на внутрішньому порту, трасування в Jaeger (OTLP)
+      # observability: actuator on the internal port, traces to Jaeger (OTLP)
       MANAGEMENT_SERVER_PORT: "9090"
       MANAGEMENT_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
-      # частка трасованих запитів: 0.1 типово; TRACING_SAMPLING_PROBABILITY=1.0 - кожен запит (spans.py, ручна перевірка)
+      # traced share of requests: 0.1 by default; TRACING_SAMPLING_PROBABILITY=1.0 traces every request (spans.py, manual checks)
       TRACING_SAMPLING_PROBABILITY: ${TRACING_SAMPLING_PROBABILITY:-0.1}
-      # профілювання (порожньо - вимкнено): напр. -XX:StartFlightRecording=...,filename=/tmp/profile.jfr
+      # profiling (empty = off), e.g. -XX:StartFlightRecording=...,filename=/tmp/profile.jfr
       JAVA_TOOL_OPTIONS: ${PROFILE_JFR_OPTS:-}
-      # пакетна вибірка Kafka (типово 8 КБ / 10 мс; 1 / 500 - типова поведінка Kafka)
+      # Kafka fetch batching (default 8 KB / 10 ms; 1 / 500 is Kafka's default behaviour)
       KAFKA_FETCH_MIN_BYTES: ${KAFKA_FETCH_MIN_BYTES:-8192}
       KAFKA_FETCH_MAX_WAIT_MS: ${KAFKA_FETCH_MAX_WAIT_MS:-10}
     healthcheck:
@@ -263,19 +263,19 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       KAFKA_BOOTSTRAP: kafka:29092
-      # статичне членство в групах Kafka: одна репліка сервісу -> стабільний id; рестарт без ребалансу
+      # static Kafka group membership: one replica per service -> a stable id; restarts without a rebalance
       KAFKA_GROUP_INSTANCE_ID: transaction-service
       JWT_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8180}/realms/bank
       JWT_JWK_SET_URI: http://keycloak:8080/realms/bank/protocol/openid-connect/certs
       SERVER_PORT: "8080"
-      # спостережуваність: actuator на внутрішньому порту, трасування в Jaeger (OTLP)
+      # observability: actuator on the internal port, traces to Jaeger (OTLP)
       MANAGEMENT_SERVER_PORT: "9090"
       MANAGEMENT_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
-      # частка трасованих запитів: 0.1 типово; TRACING_SAMPLING_PROBABILITY=1.0 - кожен запит (spans.py, ручна перевірка)
+      # traced share of requests: 0.1 by default; TRACING_SAMPLING_PROBABILITY=1.0 traces every request (spans.py, manual checks)
       TRACING_SAMPLING_PROBABILITY: ${TRACING_SAMPLING_PROBABILITY:-0.1}
-      # профілювання (порожньо - вимкнено): напр. -XX:StartFlightRecording=...,filename=/tmp/profile.jfr
+      # profiling (empty = off), e.g. -XX:StartFlightRecording=...,filename=/tmp/profile.jfr
       JAVA_TOOL_OPTIONS: ${PROFILE_JFR_OPTS:-}
-      # пакетна вибірка Kafka (типово 8 КБ / 10 мс; 1 / 500 - типова поведінка Kafka)
+      # Kafka fetch batching (default 8 KB / 10 ms; 1 / 500 is Kafka's default behaviour)
       KAFKA_FETCH_MIN_BYTES: ${KAFKA_FETCH_MIN_BYTES:-8192}
       KAFKA_FETCH_MAX_WAIT_MS: ${KAFKA_FETCH_MAX_WAIT_MS:-10}
     healthcheck:
@@ -297,23 +297,23 @@ services:
       DB_URL: jdbc:postgresql://fraud-db:5432/fraud_db
       DB_PASSWORD: ${DB_PASSWORD:-boomlog123321}
       KAFKA_BOOTSTRAP: kafka:29092
-      # статичне членство в групах Kafka: одна репліка сервісу -> стабільний id; рестарт без ребалансу
+      # static Kafka group membership: one replica per service -> a stable id; restarts without a rebalance
       KAFKA_GROUP_INSTANCE_ID: fraud-service
       JWT_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8180}/realms/bank
       JWT_JWK_SET_URI: http://keycloak:8080/realms/bank/protocol/openid-connect/certs
       SERVER_PORT: "8080"
       FRAUD_VELOCITY_MAX_COUNT: ${FRAUD_VELOCITY_MAX_COUNT:-10}
       FRAUD_VELOCITY_MAX_AMOUNT_UAH: ${FRAUD_VELOCITY_MAX_AMOUNT_UAH:-100000}
-      # штучна затримка рішення антифроду (модель ML-скорингу, експерименти RASS); 0 - без затримки
+      # artificial fraud-decision delay (ML scoring model, RASS experiments); 0: none
       FRAUD_EXTRA_LATENCY_MS: ${FRAUD_EXTRA_LATENCY_MS:-0}
-      # спостережуваність: actuator на внутрішньому порту, трасування в Jaeger (OTLP)
+      # observability: actuator on the internal port, traces to Jaeger (OTLP)
       MANAGEMENT_SERVER_PORT: "9090"
       MANAGEMENT_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
-      # частка трасованих запитів: 0.1 типово; TRACING_SAMPLING_PROBABILITY=1.0 - кожен запит (spans.py, ручна перевірка)
+      # traced share of requests: 0.1 by default; TRACING_SAMPLING_PROBABILITY=1.0 traces every request (spans.py, manual checks)
       TRACING_SAMPLING_PROBABILITY: ${TRACING_SAMPLING_PROBABILITY:-0.1}
-      # профілювання (порожньо - вимкнено): напр. -XX:StartFlightRecording=...,filename=/tmp/profile.jfr
+      # profiling (empty = off), e.g. -XX:StartFlightRecording=...,filename=/tmp/profile.jfr
       JAVA_TOOL_OPTIONS: ${PROFILE_JFR_OPTS:-}
-      # пакетна вибірка Kafka (типово 8 КБ / 10 мс; 1 / 500 - типова поведінка Kafka)
+      # Kafka fetch batching (default 8 KB / 10 ms; 1 / 500 is Kafka's default behaviour)
       KAFKA_FETCH_MIN_BYTES: ${KAFKA_FETCH_MIN_BYTES:-8192}
       KAFKA_FETCH_MAX_WAIT_MS: ${KAFKA_FETCH_MAX_WAIT_MS:-10}
     healthcheck:
@@ -345,19 +345,19 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:3000}
-      # ліміти запитів на користувача (за замовчуванням як у application.properties; підняти - для навантажувального тесту)
+      # per-user request limits (defaults as in application.properties; raise them for load tests)
       RATE_LIMIT_API_RPS: ${RATE_LIMIT_API_RPS:-20}
       RATE_LIMIT_API_BURST: ${RATE_LIMIT_API_BURST:-40}
       RATE_LIMIT_TRANSFER_RPS: ${RATE_LIMIT_TRANSFER_RPS:-2}
       RATE_LIMIT_TRANSFER_BURST: ${RATE_LIMIT_TRANSFER_BURST:-5}
-      # спостережуваність: actuator на внутрішньому порту, трасування в Jaeger (OTLP)
+      # observability: actuator on the internal port, traces to Jaeger (OTLP)
       MANAGEMENT_SERVER_PORT: "9090"
       MANAGEMENT_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
-      # частка трасованих запитів: 0.1 типово; TRACING_SAMPLING_PROBABILITY=1.0 - кожен запит (spans.py, ручна перевірка)
+      # traced share of requests: 0.1 by default; TRACING_SAMPLING_PROBABILITY=1.0 traces every request (spans.py, manual checks)
       TRACING_SAMPLING_PROBABILITY: ${TRACING_SAMPLING_PROBABILITY:-0.1}
-      # профілювання (порожньо - вимкнено): напр. -XX:StartFlightRecording=...,filename=/tmp/profile.jfr
+      # profiling (empty = off), e.g. -XX:StartFlightRecording=...,filename=/tmp/profile.jfr
       JAVA_TOOL_OPTIONS: ${PROFILE_JFR_OPTS:-}
-      # пакетна вибірка Kafka (типово 8 КБ / 10 мс; 1 / 500 - типова поведінка Kafka)
+      # Kafka fetch batching (default 8 KB / 10 ms; 1 / 500 is Kafka's default behaviour)
       KAFKA_FETCH_MIN_BYTES: ${KAFKA_FETCH_MIN_BYTES:-8192}
       KAFKA_FETCH_MAX_WAIT_MS: ${KAFKA_FETCH_MAX_WAIT_MS:-10}
     healthcheck:
@@ -369,14 +369,14 @@ services:
     depends_on:
       redis: { condition: service_healthy }
       keycloak: { condition: service_healthy }
-      # gateway стартує, коли сервіси готові (readiness: застосунок піднявся і БД доступна)
+      # the gateway starts once the services are ready (readiness: application up and database reachable)
       account-service: { condition: service_healthy }
       transfer-service: { condition: service_healthy }
       transaction-service: { condition: service_healthy }
       fraud-service: { condition: service_healthy }
 
-  # ---------- Спостережуваність ----------
-  # Jaeger запускається разом із застосунками (вони завжди експортують trace-и), Prometheus і Grafana - профіль observability.
+  # ---------- Observability ----------
+  # Jaeger starts with the applications (they always export traces); Prometheus and Grafana come with profile observability.
   jaeger:
     image: jaegertracing/all-in-one:1.62.0
     profiles: ["apps", "observability"]

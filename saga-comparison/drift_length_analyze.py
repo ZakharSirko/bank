@@ -1,21 +1,22 @@
-"""Дрейф ризику з різною довжиною фаз: як відставання RASS від найкращої фіксованої політики залежить від тривалості режиму.
+"""Risk drift with different phase lengths: how the regret of RASS against the best fixed policy depends on the regime length.
 
 python saga-comparison/drift_length_analyze.py  ->  results-final/drift_length.md, results-final/drift_length_*.csv,
                                                      results-final/charts/drift_*.png
-Вхід (усе - старий профіль, 20 переказів/с, антифрод і резерв +300 мс, чорний список 1 -> 15 -> 1 отримувач):
-  results-final/risk          - фази 30 с (фінальна ризикова серія), 2 повторення
-  results-final/drift-60      - фази 60 с, 2 повторення
-  results-final/drift-120     - фази 120 с, 3 повторення
-  results-final/drift-60-g95  - фази 60 с, RASS з γ = 0.95 (пам'ять ~20 спостережень), 2 повторення
-  results-final/drift-120-v12 - фази 120 с, v1 і v2 (довідково), 1 повторення
+Input (all on the old profile, 20 transfers/s, fraud and reserve +300 ms, blocklist 1 -> 15 -> 1 recipient):
+  results-final/risk          - 30 s phases (the final risk series), 2 repeats
+  results-final/drift-60      - 60 s phases, 2 repeats
+  results-final/drift-120     - 120 s phases, 3 repeats
+  results-final/drift-60-g95  - 60 s phases, RASS with γ = 0.95 (memory ~20 observations), 2 repeats
+  results-final/drift-120-v12 - 120 s phases, v1 and v2 (reference), 1 repeat
 
-Запізнення перемикання міряється за сирими даними кожного переказу з роздільністю 1 с: від фактичної межі фази 30 %
-(точка зміни частки відмов, найменша сума квадратів двох сегментів у вікні ±15 с навколо заданої межі) до моменту, коли
-частка спекулятивних рішень (ковзне середнє 3 с) перетинає 0.5, і окремо - коли p̂ кошика перетинає поріг p*. Прогноз - з моделі Beta-Bernoulli із забуванням (розд. 3.3):
+The switching lag is measured from the raw data of every transfer at 1 s resolution: from the actual bound of the 30 %
+phase (change point of the refusal share: the least sum of squares of two segments within ±15 s of the nominal bound)
+until the speculative share (3 s moving average) crosses 0.5, and separately until the bucket's p̂ crosses p*. The
+prediction comes from the Beta-Bernoulli model with forgetting (section 3.3):
   α_k + β_k = α0 + β0 + n,  n = 1 / (1 − γ);   p̂_k = (α0 + n·(a·p1 + (1 − a)·p2)) / (α0 + β0 + n),  a = γ^k
   p̂_k = p*  ->  a* = (n·p2 + α0 − p*·(α0 + β0 + n)) / (n·(p2 − p1)),  k* = ln a* / ln γ,  t* = k* / r + d
-де p1, p2 - частка відмов кошика до і після зміни, r - спостережень кошика за секунду, d - затримка спостереження
-(тривалість саги до результату антифроду).
+where p1, p2 are the bucket's refusal shares before and after the change, r the bucket's observations per second and d
+the observation delay (saga time until the fraud outcome).
 """
 import os
 import re
@@ -31,7 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "results-final")
 CH = os.path.join(OUT, "charts")
 os.makedirs(CH, exist_ok=True)
-SERIES = [  # (тег, тека, довжина фази, γ)
+SERIES = [  # (tag, folder, phase length, γ)
     ("30 с", "risk", 30, 0.99),
     ("60 с", "drift-60", 60, 0.99),
     ("120 с", "drift-120", 120, 0.99),
@@ -42,7 +43,7 @@ TS, EPS, SPEC, CONS = "v3-adaptive-thompson", "v3-adaptive-epsilon", "v3-specula
 NAME = {"v1": "v1 оркестрація", "v2": "v2 хореографія", TS: "RASS-TS", EPS: "RASS ε-greedy",
         SPEC: "завжди спекулятивна", CONS: "завжди консервативна"}
 COLOR = {"v1": "#1f77b4", "v2": "#ff7f0e", TS: "#2ca02c", EPS: "#bcbd22", SPEC: "#9467bd", CONS: "#8c564b"}
-LAMBDA, KAPPA_MS = 0.2, 1500.0                     # як analyze.py: J = λ·тривалість + κ·частка компенсацій
+LAMBDA, KAPPA_MS = 0.2, 1500.0                     # as in analyze.py: J = λ·duration + κ·compensation share
 PRIOR_A, PRIOR_B = 1.0, 9.0
 PHASES = ["1: 2 %", "2: 30 %", "3: 2 %"]
 out = []
@@ -93,7 +94,7 @@ def sessions(folder):
 
 
 def change_point(d, around):
-    """Момент зміни частки відмов у вікні ±15 с: розбиття на два сегменти з найменшою сумою квадратів відхилень."""
+    """When the refusal share changes within ±15 s: the split into two segments with the least sum of squared deviations."""
     w = d[d["sec"].between(around - 15, around + 15)].sort_values("sec")
     x = w["fail"].to_numpy(float)
     if len(x) < 20:
@@ -114,7 +115,7 @@ def j_of(g):
 
 
 def threshold(d):
-    """p* = λ·ΔL / C_comp із причин рішень: «... pC=<p·C><<λ·ΔL>» і p (p̂ для RULE, p~ для THOMPSON)."""
+    """p* = λ·ΔL / C_comp from the decision reasons "... pC=<p·C><<λ·ΔL>" and p (p̂ for RULE, p~ for THOMPSON)."""
     vals = []
     for reason, phat in zip(d["decision_reason"].astype(str), d["risk_estimate"]):
         m = re.search(r"(?:p~=([0-9.]+) )?pC=([0-9.]+)[<>=]+([0-9.]+)", reason)
@@ -122,12 +123,12 @@ def threshold(d):
             continue
         p = float(m.group(1)) if m.group(1) else float(phat)
         pc, gain = float(m.group(2)), float(m.group(3))
-        if p >= 0.05 and pc > 0:                  # округлення pC до цілих - відносна похибка < 2 %
+        if p >= 0.05 and pc > 0:                  # pC is rounded to integers: relative error < 2 %
             vals.append(gain / (pc / p))
     return float(np.median(vals)) if vals else np.nan
 
 
-# ---------------------------------------------------------------- J за фазами, відставання, запізнення
+# ---------------------------------------------------------------- J per phase, regret, lag
 jrows, lagrows, ts_rows = [], [], []
 for tag, folder, T, gamma in SERIES:
     for policy, rep, d in sessions(folder):
@@ -142,7 +143,7 @@ for tag, folder, T, gamma in SERIES:
         jrows.append(row)
         if not policy.startswith("v3-adaptive"):
             continue
-        # фактичні межі фази 30 % - точки зміни частки відмов (майже всі перекази старого профілю - кошик lt1k|known)
+        # actual bounds of the 30 % phase: change points of the refusal share (almost all transfers of the old profile are in lt1k|known)
         known = d[d["risk_bucket"].astype(str).str.endswith("|known")]
         on, off = change_point(known, T), change_point(known, 2 * T)
         sec = d.assign(s=np.floor(d["sec"]).astype(int)).groupby("s").agg(spec=("spec", "mean"))
@@ -184,7 +185,7 @@ def predicted_lag(p1, p2, p_star, gamma, rate, delay):
     return np.log(a) / np.log(gamma) / rate + delay
 
 
-# ---------------------------------------------------------------- таблиця J і відставань
+# ---------------------------------------------------------------- J and regret table
 out.append("## J за фазами, мс (середнє ± σ за повтореннями)\n")
 rows, regret = [], []
 for tag, folder, T, gamma in SERIES:
@@ -211,7 +212,7 @@ table(["Фази", "Політика", "Повт.", "J фаза 1 (2 %)", "J ф�
 rg = pd.DataFrame(regret)
 rg.to_csv(os.path.join(OUT, "drift_length_regret.csv"), index=False, float_format="%.3f")
 
-# ---------------------------------------------------------------- запізнення: виміряне і прогноз
+# ---------------------------------------------------------------- lag: measured and predicted
 out.append("## Запізнення перемикання, с: виміряне (1 с) і прогноз моделі забування\n")
 rows = []
 for (tag, p), g in lag.groupby(["series", "policy"], sort=False):
@@ -225,7 +226,7 @@ table(["Фази", "Політика", "Повт.", "p*", "p кошика: 2 % �
        "Прогноз ↓, с", "p̂ перетнув p* ↓, с", "Рішення ↓ (частка спекуляцій < 0.5), с",
        "Прогноз ↑, с", "p̂ ↑, с", "Рішення ↑, с", "Частка спекуляцій у фазі 30 %", "… без перших 20 с"], rows)
 
-# ---------------------------------------------------------------- графік 1: відставання від довжини фази + прогноз
+# ---------------------------------------------------------------- chart 1: regret vs phase length + prediction
 main = rg[rg["gamma"] == 0.99]
 if not main.empty:
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.5))
@@ -236,7 +237,7 @@ if not main.empty:
             g = main[main["policy"] == p].groupby("T")[col]
             ax.errorbar(g.mean().index, g.mean().values, yerr=g.std().fillna(0).values, marker="o", capsize=3,
                         color=COLOR[p], label=NAME[p] + " (виміряно)")
-        # прогноз: лише ціна запізнення - t↓·(J_S2 − J_C2) + t↑·(J_C3 − J_S3) на 3T переказо-секунд
+        # prediction: only the cost of the lag, t↓·(J_S2 − J_C2) + t↑·(J_C3 − J_S3) over 3T transfer-seconds
         fx = jd[(jd["gamma"] == 0.99) & jd["policy"].isin([SPEC, CONS])]
         if not fx.empty and not lag.empty:
             m = lambda p, ph: fx[fx["policy"] == p][f"J {ph}"].mean()  # noqa: E731
@@ -262,7 +263,7 @@ if not main.empty:
     fig.savefig(os.path.join(CH, "drift_regret_vs_phase.png"), dpi=150)
     plt.close(fig)
 
-# ---------------------------------------------------------------- графік 2: 1-секундний ряд на межах фази 30 %
+# ---------------------------------------------------------------- chart 2: 1-second series at the bounds of the 30 % phase
 if not tsd.empty:
     fig, axes = plt.subplots(2, 2, figsize=(12, 7), sharey="row")
     lg = lag[(lag["series"] == "120 с") & (lag["policy"] == TS)]
@@ -297,7 +298,7 @@ if not tsd.empty:
     fig.savefig(os.path.join(CH, "drift_switch_1s.png"), dpi=150)
     plt.close(fig)
 
-# ---------------------------------------------------------------- графік 3: J за фазами при 120 с; графік 4: γ
+# ---------------------------------------------------------------- chart 3: J per phase at 120 s; chart 4: γ
 for tag, fname, title in (("120 с", "drift_J_phases_120.png", "J за фазами, фази по 120 с"),):
     s = jd[jd["T"] == 120]
     pols = [p for p in ["v1", "v2", SPEC, CONS, TS, EPS] if p in set(s["policy"])]

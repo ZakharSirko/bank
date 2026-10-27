@@ -1,11 +1,11 @@
-"""Серії підйому стелі, етап 2: реалістичний профіль, бюджет рахунків пачки, відкладені зарахування.
+"""Ceiling series, stage 2: realistic profile, batch account budget, deferred credits.
 
-python saga-comparison/ceil2_analyze.py  ->  results-ceil2/ceil2.md (таблиці для звіту), results-ceil2/charts/*.png
-Серії (кожна - тека run_experiments.py):
-  R0  results-ceil/s1000 + s1000-high  - попередній профіль (1 клієнт, 1000 відправників, 50 отримувачів), DIRECT
-  R1  results-ceil2/r1  - реалістичний профіль, поточна поведінка (DIRECT, без бюджету)
-  R2  results-ceil2/r2  - + бюджет рахунків пачки
-  R3  results-ceil2/r3  - + відкладені зарахування (DEFERRED)
+python saga-comparison/ceil2_analyze.py  ->  results-ceil2/ceil2.md (report tables), results-ceil2/charts/*.png
+Series (each a run_experiments.py folder):
+  R0  results-ceil/s1000 + s1000-high  - previous profile (1 client, 1000 senders, 50 recipients), DIRECT
+  R1  results-ceil2/r1  - realistic profile, behaviour at the time (DIRECT, no budget)
+  R2  results-ceil2/r2  - + batch account budget
+  R3  results-ceil2/r3  - + deferred credits (DEFERRED)
 """
 import os
 import re
@@ -60,11 +60,11 @@ for key, label, dirs in SERIES:
     df = read_all(dirs, "runs.csv")
     all_reps[key] = df
     if not df.empty:
-        # основні таблиці - перше повторення (R2 має лише його); R0: рівні 400-600 - з окремої сесії s1000-high
+        # main tables use the first repeat (R2 has only that one); R0: levels 400-600 come from the separate session s1000-high
         df = df[df["rep"] == 1].drop_duplicates(subset=["policy", "rate"], keep="first")
     runs[key] = df
 
-# ---- стеля
+# ---- ceiling
 out.append("## Стеля пропускної здатності, переказів/с (найбільше «завершено/с» серед рівнів)\n")
 rows = []
 for p in ORDER:
@@ -80,7 +80,7 @@ for p in ORDER:
     rows.append(row)
 table(["Версія"] + [f"{k}: {label}" for k, label, _ in SERIES], rows)
 
-# ---- повторення: стеля кожного повторення, середнє і розкид
+# ---- repeats: ceiling per repeat, mean and spread
 rep_rows, rate_rows = [], []
 for key, label, _ in SERIES:
     d = all_reps[key]
@@ -105,7 +105,7 @@ if rep_rows:
     out.append("**За рівнями, обидва повторення** (завершено/с; p95, мс; частка 429 — повторення 1 / 2):\n")
     table(["Серія", "Версія", "Навантаження/с", "Завершено/с", "Середнє", "p95, мс", "429"], rate_rows)
 
-# ---- за рівнями
+# ---- per load level
 out.append("**За рівнями навантаження** (завершено/с; p50 / p95, мс; частка 429):\n")
 rows = []
 for p in ORDER:
@@ -119,7 +119,7 @@ for p in ORDER:
                          fmt(r["cpu_total_pct"])])
 table(["Версія", "Серія", "Навантаження/с", "Завершено/с", "p50 / p95, мс", "429", "CPU сума, %"], rows)
 
-# ---- інваріант
+# ---- invariant
 out.append("**Інваріант грошей після кожної сесії** (баланси + незгорнуті зарахування − депозити; активних резервів):\n")
 rows = []
 for key, _, dirs in SERIES[1:]:
@@ -129,7 +129,7 @@ for key, _, dirs in SERIES[1:]:
                      r["errors"]])
 table(["Серія", "Версія", "Повторення", "Різниця", "Резервів", "ERROR у логах"], rows)
 
-# ---- CPU за контейнерами при 500/с
+# ---- CPU per container at 500/s
 rows = []
 containers = ["transfer-service", "transfer-db", "account-service", "account-db", "fraud-service", "fraud-db", "kafka",
               "api-gateway", "keycloak"]
@@ -147,7 +147,7 @@ for c in containers:
 out.append(f"**CPU за контейнерами при {DIAG_RATE}/с, % одного ядра** (v1 / v2 / v3):\n")
 table(["Контейнер"] + [k for k, _, _ in SERIES], rows)
 
-# ---- графік
+# ---- chart
 fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), sharey=True)
 for ax, p in zip(axes, ORDER):
     for key, label, _ in SERIES:
@@ -165,7 +165,7 @@ fig.tight_layout()
 fig.savefig(os.path.join(CH, "ceil2_throughput.png"), dpi=150)
 plt.close(fig)
 
-# ---- профіль: кошики RASS і частка спекуляцій (v3, із сирих переказів)
+# ---- profile: RASS buckets and speculative share (v3, from raw transfers)
 rows = []
 for key, _, dirs in SERIES:
     for d in dirs:
@@ -184,7 +184,7 @@ if rows:
     table(["Серія", "Переказів", "Кошики", "Спекулятивних"], rows)
 
 
-# ---- діагностика при DIAG_RATE
+# ---- diagnostics at DIAG_RATE
 def activity_class(state, wtype, wevent):
     if state == "idle":
         return "idle (вільні з'єднання пулу)"

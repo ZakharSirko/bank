@@ -1,9 +1,9 @@
-"""Порівняння «до / після» оптимізації outbox і Kafka: дві теки результатів (кожна вже оброблена analyze.py).
+""""Before / after" comparison of the outbox and Kafka optimisation: two results folders (each already processed by analyze.py).
 
-python saga-comparison/compare.py [before-dir] [after-dir]   (типово results і results-opt)
-->  <after>/compare.md (таблиці для звіту), <after>/compare_*.csv, <after>/charts/compare_*.png
-Змінні: OUT (ім'я md-файлу і префікс графіків/CSV, типово compare), ALIAS=до=після (пара політик із різними назвами, напр.
-v3-adaptive=v3-adaptive-thompson), OVERHEAD_RATE (рівень навантаження для таблиці витрат, типово 30 або найменший спільний).
+python saga-comparison/compare.py [before-dir] [after-dir]   (default results and results-opt)
+->  <after>/compare.md (report tables), <after>/compare_*.csv, <after>/charts/compare_*.png
+Variables: OUT (md file name and chart/CSV prefix, default compare), ALIAS=before=after (a policy pair with different names,
+e.g. v3-adaptive=v3-adaptive-thompson), OVERHEAD_RATE (load level of the overhead table, default 30 or the lowest common one).
 """
 import os
 import sys
@@ -21,7 +21,7 @@ ALL = ["v1", "v2", "v3-adaptive", "v3-adaptive-thompson", "v3-adaptive-epsilon",
 NAME = {"v1": "v1", "v2": "v2", "v3-adaptive": "v3 RASS", "v3-adaptive-thompson": "v3 RASS-TS", "v3-adaptive-epsilon": "v3 RASS-ε",
         "v3-speculative": "v3 SPEC", "v3-conservative": "v3 CONS"}
 OUT = os.environ.get("OUT", "compare")
-# підпис графіків: що порівнюємо (типово - оптимізацію outbox і Kafka)
+# chart caption: what is compared (by default the outbox and Kafka optimisation)
 WHAT = os.environ.get("WHAT", "оптимізації outbox і Kafka")
 ALIAS = dict(a.split("=") for a in os.environ["ALIAS"].split(",")) if os.environ.get("ALIAS") else {}
 out = []
@@ -50,7 +50,7 @@ def table(header, rows):
 lb = pd.read_csv(os.path.join(BEFORE, "summary_load.csv"))
 la = pd.read_csv(os.path.join(AFTER, "summary_load.csv"))
 rates = sorted(set(lb["rate"]) | set(la["rate"]))
-# пари політик (до, після): однакові назви або пара з ALIAS; NAME - за назвою «після»
+# policy pairs (before, after): equal names or a pair from ALIAS; NAME by the "after" name
 PAIRS = [(p, p) for p in ALL if p in set(lb["policy"]) and p in set(la["policy"])]
 for b_name, a_name in ALIAS.items():
     if b_name in set(lb["policy"]) and a_name in set(la["policy"]):
@@ -78,7 +78,7 @@ for col, title, fmt in (("e2e_p50_ms", "Медіана e2e, мс", ms), ("e2e_p9
             rows.append([f"{NAME[p]} {tag}"] + [cell(df, p, r, col, fmt) for r in rates])
     table(["Політика"] + [f"{r}/с" for r in rates], rows)
 
-# стеля: найбільша пропускна здатність за всіма рівнями навантаження
+# ceiling: the highest throughput over all load levels
 rows = []
 ceil = []
 for p in ORDER:
@@ -93,7 +93,7 @@ out.append("**Стеля пропускної здатності** (найбіл
 table(["Політика", "До", "Після", "Зміна"], rows)
 pd.DataFrame(ceil).to_csv(os.path.join(AFTER, f"{OUT}_ceiling.csv"), index=False)
 
-# накладні витрати на переказ при спільному рівні навантаження (типово 30/с: нижче насичення «до» в основних серіях)
+# overhead per transfer at a common load level (default 30/s: below the "before" saturation in the main series)
 common = sorted(set(lb["rate"]) & set(la["rate"]))
 ORATE = int(os.environ.get("OVERHEAD_RATE", 30 if 30 in common else common[0]))
 rows = []
@@ -107,7 +107,7 @@ for p in ORDER:
 out.append(f"**Накладні витрати при {ORATE}/с** (до → після):\n")
 table(["Політика", "Повідомлень саги", "Повідомлень усього", "Рядків БД", "CPU сумарно, %", "CPU Kafka, %"], rows)
 
-# CPU за контейнерами при найбільшому спільному навантаженні (середнє за фазу, % одного ядра)
+# CPU per container at the highest common load (phase mean, % of one core)
 rb_path, ra_path = os.path.join(BEFORE, "resources.csv"), os.path.join(AFTER, "resources.csv")
 if os.path.exists(rb_path) and os.path.exists(ra_path):
     top = common[-1]
@@ -126,7 +126,7 @@ if os.path.exists(rb_path) and os.path.exists(ra_path):
     out.append(f"**CPU за контейнерами при {top}/с, % одного ядра** (середнє за фазу; до → після):\n")
     table(["Контейнер"] + [NAME[p] for p in ORDER], rows)
 
-# дрейф: вартість J (лише якщо обидві серії мають дрейф)
+# drift: cost J (only when both series have a drift)
 if os.path.exists(os.path.join(BEFORE, "summary_drift_cost.csv")) and os.path.exists(os.path.join(AFTER, "summary_drift_cost.csv")):
   db = pd.read_csv(os.path.join(BEFORE, "summary_drift_cost.csv"))
   da = pd.read_csv(os.path.join(AFTER, "summary_drift_cost.csv"))
@@ -147,8 +147,8 @@ if os.path.exists(os.path.join(BEFORE, "summary_drift_cost.csv")) and os.path.ex
   out.append("**RASS відносно кращої фіксованої політики** (від'ємне - RASS дешевша):\n")
   table(["Фаза", "До", "Після"], rows)
 
-# відновлення після збоїв (системні тести)
-# «до» - старий код на тих самих (детермінованих) сценаріях, що й «після»; файл лежить поряд із результатами «після»
+# recovery after failures (system tests)
+# "before" is the old code on the same (deterministic) scenarios as "after"; the file sits next to the "after" results
 rb = os.path.join(AFTER, "resilience_before.csv")
 if not os.path.exists(rb):
     rb = os.path.join(BEFORE, "resilience.csv")
@@ -172,7 +172,7 @@ if os.path.exists(rb) and os.path.exists(ra):
     out.append(f"**Відновлення після збою, с** (системні тести; до → після; порушень інваріанта після: {viol}):\n")
     table(["Сценарій", "v1", "v2", "v3"], rows)
 
-# графіки «до / після»: медіана за навантаженням і стеля пропускної здатності
+# "before / after" charts: median by load and throughput ceiling
 CH = os.path.join(AFTER, "charts")
 os.makedirs(CH, exist_ok=True)
 COLOR = {"v1": "#1f77b4", "v2": "#ff7f0e", "v3-adaptive": "#2ca02c", "v3-adaptive-thompson": "#2ca02c",

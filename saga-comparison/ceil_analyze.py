@@ -1,8 +1,8 @@
-"""До/після оптимізації стелі (пакетна статистика RASS + пакетні транзакції account-service), 1000 відправників.
+"""Before/after the ceiling optimisation (batched RASS statistics + account-service batch transactions), 1000 senders.
 
-python saga-comparison/ceil_analyze.py   ->  results-ceil/ceil.md (таблиці для звіту), results-ceil/charts/*.png
-«До» - results-hot/s1000 (та сама конфігурація прогону), «після» - results-ceil/s1000 (100-300/с) і
-results-ceil/s1000-high (400-600/с: пошук нової стелі, діагностика при 500/с).
+python saga-comparison/ceil_analyze.py   ->  results-ceil/ceil.md (report tables), results-ceil/charts/*.png
+"Before" is results-hot/s1000 (same run configuration), "after" results-ceil/s1000 (100-300/s) and
+results-ceil/s1000-high (400-600/s: finding the new ceiling, diagnostics at 500/s).
 """
 import os
 import re
@@ -25,7 +25,7 @@ ORDER = ["v1", "v2", "v3-adaptive-thompson"]
 NAME = {"v1": "v1", "v2": "v2", "v3-adaptive-thompson": "v3 RASS-TS"}
 COLOR = {"v1": "#1f77b4", "v2": "#ff7f0e", "v3-adaptive-thompson": "#2ca02c"}
 DIAG = "v3-adaptive-thompson"
-# діагностика: (підпис, тека, рівень навантаження фази)
+# diagnostics: (label, folder, load level of the phase)
 DIAG_SETS = (("до, 200/с", BEFORE, 200), ("після, 200/с", AFTER, 200), ("після, 500/с", HIGH, 500))
 
 out = []
@@ -58,7 +58,7 @@ def at(df, p, r, col):
     return d[col].iloc[0] if not d.empty else None
 
 
-# ---- стеля
+# ---- ceiling
 out.append("## Стеля пропускної здатності (1000 відправників)\n")
 rows = []
 for p in ORDER:
@@ -72,7 +72,7 @@ for p in ORDER:
     rows.append([NAME[p]] + cells + [f"{100 * (a / b - 1):+.0f} %" if b else "—"])
 table(["Версія", "До", "Після", "Зміна"], rows)
 
-# ---- за рівнями
+# ---- per load level
 out.append("**За рівнями навантаження** (до → після; рівні 250 і 400-600/с є лише «після»):\n")
 rows = []
 rates = sorted(set(rb["rate"]) | set(ra["rate"]))
@@ -89,13 +89,13 @@ for p in ORDER:
                      pair("http_error_share", 1, 100), pair("cpu_total_pct")])
 table(["Версія", "Навантаження/с", "Завершено/с", "p50, мс", "p95, мс", "429, %", "CPU сума, %"], rows)
 
-# ---- інваріант
+# ---- invariant
 out.append("**Інваріант грошей після сесії** (сума балансів − депозити; активних резервів):\n")
 table(["Серія", "Версія", "Різниця", "Резервів"],
       [[label, NAME.get(r["policy"], r["policy"]), r["money_balance_minus_deposits"], r["reservations_left"]]
        for label, d in (("100-300/с", AFTER), ("400-600/с", HIGH)) for _, r in read(d, "sessions.csv").iterrows()])
 
-# ---- CPU за контейнерами при 300/с
+# ---- CPU per container at 300/s
 resb, resa = read(BEFORE, "resources.csv"), read(AFTER, "resources.csv")
 containers = ["transfer-service", "transfer-db", "account-service", "account-db", "fraud-service", "fraud-db", "kafka",
               "transaction-service", "api-gateway"]
@@ -110,7 +110,7 @@ for c in containers:
 out.append("**CPU за контейнерами при 300/с, % одного ядра** (до → після):\n")
 table(["Контейнер"] + [NAME[p] for p in ORDER], rows)
 
-# ---- графік стелі
+# ---- ceiling chart
 fig, ax = plt.subplots(figsize=(8, 4.5))
 for p in ORDER:
     for tag, df, style in (("до", rb, "--"), ("після", ra, "-")):
@@ -128,7 +128,7 @@ fig.savefig(os.path.join(CH, "ceil_throughput.png"), dpi=150)
 plt.close(fig)
 
 
-# ---- очікування з'єднань
+# ---- connection waits
 def activity_class(state, wtype, wevent):
     if state == "idle":
         return "idle (вільні з'єднання пулу)"
@@ -176,7 +176,7 @@ if cols:
     fig.savefig(os.path.join(CH, "ceil_wait_events.png"), dpi=150)
     plt.close(fig)
 
-# ---- найдорожчі запити після
+# ---- most expensive statements after
 for db in ("transfer-db", "account-db"):
     rows = []
     for tag, d, rate in DIAG_SETS:
@@ -189,7 +189,7 @@ for db in ("transfer-db", "account-db"):
         table(["", "Викликів", "Сумарно, мс", "Середнє, мс", "Запит"], rows)
 
 
-# ---- стани потоків
+# ---- thread states
 def thread_class(state, frames):
     text = "\n".join(frames)
     if "HikariPool.getConnection" in text:

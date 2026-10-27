@@ -1,10 +1,10 @@
-// Навантажувальний тест Account Service. Один сценарій за запуск:
+// Load test of account-service. One scenario per run:
 //   k6 run -e SCENARIO=readById   -e MAX_RATE=2000 perf/k6-accounts.js
 //   k6 run -e SCENARIO=readByIdHot  -e MAX_RATE=500  perf/k6-accounts.js
 //   k6 run -e SCENARIO=listFilter -e MAX_RATE=800  perf/k6-accounts.js
 //   k6 run -e SCENARIO=deepPage   -e MAX_RATE=100  perf/k6-accounts.js
 //   k6 run -e SCENARIO=create     -e MAX_RATE=500  perf/k6-accounts.js
-// Експорт: додайте --summary-export=perf/result-<scenario>.json
+// Export: add --summary-export=perf/result-<scenario>.json
 import http from 'k6/http';
 import { check } from 'k6';
 import { uuidv4 } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
@@ -13,12 +13,12 @@ const BASE = __ENV.BASE_URL || 'http://localhost:8080';
 const SCENARIO = __ENV.SCENARIO || 'readByIdHot';
 const MAX_RATE = parseInt(__ENV.MAX_RATE || '500');
 
-// Цільові p95 (мс). NFR-03: створення <= 300 мс.
+// Target p95 (ms). NFR-03: create <= 300 ms.
 const P95 = { readById: 100, readByIdHot: 100, listFilter: 300, deepPage: 1000, create: 300 };
 
-// ramping-arrival-rate задає кількість запитів за секунду незалежно від швидкості відповідей
-// (відкрита модель): при деградації сервера latency чесно зростає, а не «підлаштовується»
-// під сервер, як у closed-моделі з фіксованими VU (coordinated omission).
+// ramping-arrival-rate sets requests per second regardless of response speed
+// (open model): when the server degrades, latency honestly grows instead of adapting
+// to the server as in a closed model with fixed VUs (coordinated omission).
 export const options = {
   scenarios: {
     [SCENARIO]: {
@@ -29,7 +29,7 @@ export const options = {
       preAllocatedVUs: 50,
       maxVUs: 1000,
       stages: [
-        { target: Math.round(MAX_RATE * 0.1), duration: '30s' }, // прогрів JIT, пулу, кешів
+        { target: Math.round(MAX_RATE * 0.1), duration: '30s' }, // warm up the JIT, pools and caches
         { target: Math.round(MAX_RATE * 0.25), duration: '30s' },
         { target: Math.round(MAX_RATE * 0.5), duration: '30s' },
         { target: Math.round(MAX_RATE * 0.75), duration: '30s' },
@@ -45,7 +45,7 @@ export const options = {
   summaryTrendStats: ['avg', 'min', 'med', 'p(90)', 'p(95)', 'p(99)', 'max'],
 };
 
-// Реальні id та власники з наповненої БД (perf/01_seed.sql).
+// Real ids and owners from the seeded database (perf/01_seed.sql).
 export function setup() {
   const res = http.get(`${BASE}/api/v1/accounts?size=100&sort=createdAt,desc`);
 
@@ -71,7 +71,7 @@ export function listFilter(data) {
   check(r, { 'status 200': (x) => x.status === 200 });
 }
 
-// page=20000 при size=20 -> OFFSET 400 000
+// page=20000 with size=20 -> OFFSET 400 000
 export function deepPage() {
   const r = http.get(`${BASE}/api/v1/accounts?status=ACTIVE&page=20000&size=20&sort=createdAt,desc`,
     { tags: { name: 'GET /accounts?deep' } });

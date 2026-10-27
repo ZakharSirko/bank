@@ -32,7 +32,7 @@
       <artifactId>spring-boot-starter-web</artifactId>
     </dependency>
 
-    <!-- Спостережуваність: actuator (health, probes), метрики Prometheus, трасування OpenTelemetry (OTLP) -->
+    <!-- observability: actuator (health, probes), Prometheus metrics, OpenTelemetry tracing (OTLP) -->
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>
@@ -94,7 +94,7 @@
       <artifactId>spring-security-test</artifactId>
       <scope>test</scope>
     </dependency>
-    <!-- контракти Kafka-повідомлень (JSON Schema з ../contracts/kafka) -->
+    <!-- Kafka message contracts (JSON Schemas in ../contracts/kafka) -->
     <dependency>
       <groupId>com.networknt</groupId>
       <artifactId>json-schema-validator</artifactId>
@@ -133,7 +133,7 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
-          <!-- Mockito (Byte Buddy зі Spring Boot 3.3) офіційно підтримує JDK до 23; на JDK 24+ без цього @MockBean не працює -->
+          <!-- Mockito (Byte Buddy of Spring Boot 3.3) officially supports JDK up to 23; on JDK 24+ @MockBean fails without this -->
           <argLine>-Dnet.bytebuddy.experimental=true</argLine>
         </configuration>
       </plugin>

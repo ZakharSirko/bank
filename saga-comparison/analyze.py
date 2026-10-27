@@ -1,4 +1,4 @@
-"""Аналіз результатів порівняння саг: зведені таблиці (середнє ± стандартне відхилення за повтореннями) і графіки.
+"""Analysis of the saga comparison results: summary tables (mean ± standard deviation over repeats) and charts.
 
 python saga-comparison/analyze.py [results-dir]   ->  <results>/summary_*.csv, <results>/charts/*.png
 """
@@ -24,9 +24,9 @@ LABEL = {"v1": "v1 оркестрація", "v2": "v2 хореографія", "
 COLOR = {"v1": "#1f77b4", "v2": "#ff7f0e", "v3-adaptive": "#2ca02c", "v3-adaptive-thompson": "#2ca02c",
          "v3-adaptive-epsilon": "#bcbd22", "v3-speculative": "#9467bd", "v3-conservative": "#8c564b"}
 ADAPTIVE = ["v3-adaptive", "v3-adaptive-thompson", "v3-adaptive-epsilon"]
-# J = λ·тривалість + κ·частка компенсацій; κ ≈ C_comp RASS (зняття резерву + марне утримання + повідомлення), мс
+# J = λ·duration + κ·compensation share; κ ≈ RASS C_comp (release + wasted hold + messages), ms
 KAPPA_MS = 1500.0
-LAMBDA = 0.2  # λ RASS (saga.v3.lambda): вага затримки відносно вартості компенсації
+LAMBDA = 0.2  # RASS λ (saga.v3.lambda): weight of latency relative to the compensation cost
 
 runs = pd.read_csv(os.path.join(RES, "runs.csv"))
 policies = [p for p in ORDER if p in set(runs["policy"])]
@@ -34,10 +34,10 @@ adaptive = [p for p in ADAPTIVE if p in policies]
 
 
 def window(run):
-    """Перекази одного прогону (сирі дані сесії у вікні t0..t1) з тривалістю до кінцевого стану і ознакою компенсації."""
+    """Transfers of one run (raw session data within t0..t1) with the time to terminal state and a compensation flag."""
     path = os.path.join(RES, "raw", f"transfers_{run['policy']}_r{run['rep']}.csv")
     if not os.path.exists(path):
-        path += ".gz"  # у репозиторії сирі дані стиснуті (gzip -9)
+        path += ".gz"  # raw data is gzip -9 compressed in the repository
     if not os.path.exists(path):
         return None
     raw = pd.read_csv(path, parse_dates=["created_at", "completed_at"], date_format="ISO8601")
@@ -65,8 +65,8 @@ def cost_rows(group_key, groups, run):
 
 
 def regret_table(s_j, key, keys, weights):
-    """J фіксованих і адаптивних політик за групами (фази / кошики), відставання від кращої фіксованої і від оракула,
-    який обирає кращу фіксовану окремо в кожній групі (weights - частки груп)."""
+    """J of the fixed and adaptive policies per group (phases / buckets), regret against the best fixed policy and
+    against the oracle that picks the best fixed policy in each group separately (weights: group shares)."""
     def j(p, k):
         v = s_j[(s_j["policy"] == p) & (s_j[key] == k)]["J_ms_mean"]
         return float(v.iloc[0]) if not v.empty else np.nan
@@ -77,7 +77,7 @@ def regret_table(s_j, key, keys, weights):
         row = {key: k, "J_speculative": js, "J_conservative": jc, "J_best_fixed": best}
         for i, a in enumerate(adaptive):
             ja = j(a, k)
-            if i == 0:  # основна адаптивна - під старими назвами стовпців (compare.py)
+            if i == 0:  # the main adaptive policy keeps the old column names (compare.py)
                 row.update({"J_adaptive": ja, "regret_ms": ja - best,
                             "regret_pct": 100 * (ja - best) / best if best else np.nan})
             row[f"J_{a}"] = ja
@@ -107,7 +107,7 @@ def mean_sd(df, keys, cols):
     return out
 
 
-# ---------------------------------------------------------------- навантаження
+# ---------------------------------------------------------------- load
 load = runs[runs["experiment"] == "load"].copy()
 load_cols = ["e2e_p50_ms", "e2e_p95_ms", "e2e_p99_ms", "e2e_avg_ms", "throughput_completed_per_s", "accept_p50_ms",
              "accept_p95_ms", "accept_p99_ms", "http_error_share", "saga_messages_per_transfer", "all_messages_per_transfer",
@@ -156,10 +156,10 @@ if not load.empty:
     fig.savefig(os.path.join(CH, "overhead_per_transfer.png"), dpi=150)
     plt.close(fig)
 
-# ---------------------------------------------------------------- пропускна здатність outbox
-# Кожен сервіс публікує свій outbox пачками ≤ 100 раз на 500 мс (fixedDelay після пачки) -> стеля < 200 повідомлень/с на сервіс.
-# Повідомлення на переказ за сервісом-видавцем (load без відмов); transfer.choreography у v2: 1 подія transfer-service
-# (TransferRequested), 1 - fraud-service (рішення), решта - account-service.
+# ---------------------------------------------------------------- outbox throughput
+# Each service published its outbox in batches of <= 100 every 500 ms (fixedDelay after a batch) -> ceiling < 200 messages/s per service.
+# Messages per transfer by publishing service (load without refusals); transfer.choreography in v2: 1 event of transfer-service
+# (TransferRequested), 1 of fraud-service (decision), the rest account-service.
 OUTBOX_CAP = 200.0
 msgs_path = os.path.join(RES, "messages.csv")
 if os.path.exists(msgs_path):
@@ -178,7 +178,7 @@ if os.path.exists(msgs_path):
                          "saturation_rate_upper_bound_per_s": round(OUTBOX_CAP / k, 1) if k else None})
     pd.DataFrame(rows).to_csv(os.path.join(RES, "summary_outbox.csv"), index=False)
 
-# ---------------------------------------------------------------- частка відмов
+# ---------------------------------------------------------------- failure mix
 fm = runs[runs["experiment"] == "failmix"].copy()
 if not fm.empty:
     fm["reject_share"] = fm["rejected"] / fm["transfers"]
@@ -202,11 +202,11 @@ if not fm.empty:
     fig.savefig(os.path.join(CH, "failmix.png"), dpi=150)
     plt.close(fig)
 
-# ---------------------------------------------------------------- дрейф
+# ---------------------------------------------------------------- drift
 ts_path = os.path.join(RES, "drift_timeseries.csv")
 if os.path.exists(ts_path):
     ts = pd.read_csv(ts_path)
-    # тривалість фази дрейфу: DRIFT_PHASE_S, як у драйвері; інакше - за тривалістю ряду (основна серія 3×60 с, пілот 3×20 с)
+    # drift phase length: DRIFT_PHASE_S as in the driver; otherwise from the series length (main series 3x60 s, pilot 3x20 s)
     phase_len = int(os.environ["DRIFT_PHASE_S"]) if os.environ.get("DRIFT_PHASE_S") else (60 if ts["t_s"].max() >= 150 else 20)
     ts["phase"] = np.select([ts["t_s"] < phase_len, ts["t_s"] < 2 * phase_len], ["1: 2 %", "2: 30 %"], "3: 2 %")
     ts["comp"] = ts["compensations_per_1000"] * ts["transfers"] / 1000
@@ -217,8 +217,8 @@ if os.path.exists(ts_path):
     s_dr = mean_sd(by, ["policy", "phase"], ["spec", "risk", "p95", "comp_per_1000", "reject"])
     s_dr.to_csv(os.path.join(RES, "summary_drift.csv"), index=False, float_format="%.4f")
 
-    # «поточковий мінімум»: J = λ·E[тривалість до кінцевого стану] + C·частка компенсацій - та сама вартість, яку мінімізує
-    # правило RASS (p̂·C < λ·ΔL). Рахується з сирих даних кожного переказу, окремо за фазами дрейфу і за весь прогін.
+    # "pointwise minimum": J = λ·E[time to terminal state] + C·compensation share, the same cost the RASS rule minimises
+    # (p̂·C < λ·ΔL). Computed from the raw data of every transfer, per drift phase and for the whole run.
     drift_runs = runs[runs["experiment"] == "drift"]
     jrows = []
     for _, run in drift_runs.iterrows():
@@ -237,7 +237,7 @@ if os.path.exists(ts_path):
         rt["phase"] = rt["phase"].replace({"оракул за групами": "оракул за фазами"})
         rt.to_csv(os.path.join(RES, "summary_drift_regret.csv"), index=False, float_format="%.2f")
 
-        # чутливість до вартості компенсації: J за весь прогін для інших κ (важить лише відношення κ/λ)
+        # sensitivity to the compensation cost: J of the whole run for other κ (only the ratio κ/λ matters)
         tot = jd[jd["phase"] == "всього"].groupby("policy")[["mean_latency_ms", "comp_rate"]].mean()
         sens = []
         for kappa in (250, 500, 1000, 1500, 3000, 6000):
@@ -251,7 +251,7 @@ if os.path.exists(ts_path):
             sens.append(row)
         pd.DataFrame(sens).to_csv(os.path.join(RES, "summary_drift_sensitivity.csv"), index=False)
 
-    # запізнення адаптації: скільки секунд після зміни частки відмов частка спекуляцій перетинає 0.5
+    # adaptation lag: seconds after the change of the refusal share until the speculative share crosses 0.5
     lag_rows = []
     for (p, rep), g in ts[ts["policy"].isin(adaptive)].groupby(["policy", "rep"]):
         g = g.sort_values("t_s")
@@ -289,14 +289,14 @@ if os.path.exists(ts_path):
     fig.savefig(os.path.join(CH, "drift.png"), dpi=150)
     plt.close(fig)
 
-# ---------------------------------------------------------------- змішані кошики (неоднорідність ризику, твердження 1)
+# ---------------------------------------------------------------- mixed buckets (heterogeneous risk, claim 1)
 mixed_runs = runs[runs["experiment"] == "mixed"]
 mrows = []
 for _, run in mixed_runs.iterrows():
     d = window(run)
     if d is None:
         continue
-    d["risk_bucket"] = d["risk_bucket"].fillna("—")  # v1, v2: кошиків немає
+    d["risk_bucket"] = d["risk_bucket"].fillna("—")  # v1, v2: no buckets
     mrows += cost_rows("bucket", list(d.groupby("risk_bucket")) + [("всього", d)], run)
 if mrows:
     md = pd.DataFrame(mrows)
@@ -305,12 +305,12 @@ if mrows:
     ref = adaptive[0] if adaptive else "v3-conservative"
     v3 = md[(md["policy"] == ref) & (md["bucket"] != "всього") & (md["bucket"] != "—")]
     w = v3.groupby("bucket")["transfers"].mean()
-    w = w[w >= 20]  # кошики розігріву (одиниці переказів) у оракул не входять
+    w = w[w >= 20]  # warm-up buckets (a handful of transfers) are left out of the oracle
     rt = regret_table(s_m, "bucket", list(w.index) + ["всього"], w)
     rt["bucket"] = rt["bucket"].replace({"оракул за групами": "оракул за кошиками"})
     rt.to_csv(os.path.join(RES, "summary_mixed_regret.csv"), index=False, float_format="%.2f")
 
-    # J за кошиками для політик v3 і лінія оракула (краща фіксована окремо в кожному кошику, зважена часткою кошика)
+    # J per bucket for the v3 policies and the oracle line (best fixed policy per bucket, weighted by bucket share)
     buckets = list(w.index) + ["всього"]
     pol = [p for p in ORDER if p.startswith("v3") and p in set(s_m["policy"])]
     fig, ax = plt.subplots(figsize=(9, 4.5))

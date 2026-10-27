@@ -1,9 +1,9 @@
-// Навантаження на створення переказів через API Gateway (k6).
-// Запуск усередині мережі compose (див. load/README.md):
+// Load on transfer creation through the API gateway (k6).
+// Runs inside the compose network (see load/README.md):
 //   docker run --rm --network <project>_default -v ./load/k6:/scripts -v ./load/results:/out grafana/k6:0.54.0 \
 //     run -e RATE=10 -e NAME=default-limits /scripts/transfers.js
-// Змінні: GW, KC - адреси gateway і Keycloak; RATE - переказів за секунду; READ_RATE - читань рахунку за секунду;
-// DURATION - тривалість; NAME - назва прогону (файл результатів /out/<NAME>.json).
+// Variables: GW, KC: gateway and Keycloak addresses; RATE: transfers per second; READ_RATE: account reads per second;
+// DURATION: duration; NAME: run name (results file /out/<NAME>.json).
 import http from 'k6/http';
 import { check } from 'k6';
 import { Counter, Rate, Trend } from 'k6/metrics';
@@ -17,7 +17,7 @@ const NAME = __ENV.NAME || 'run';
 
 const accepted = new Counter('transfers_accepted');      // 202
 const limited = new Counter('transfers_rate_limited');   // 429
-const failed = new Counter('transfers_failed');          // інші статуси
+const failed = new Counter('transfers_failed');          // other statuses
 const limitedShare = new Rate('transfers_429_share');
 const acceptLatency = new Trend('transfer_accept_ms', true);
 
@@ -33,7 +33,7 @@ export const options = {
     },
   },
   thresholds: {
-    // не «ліміт-пройшов/не пройшов» системи, а сигнал регресії: прийняття переказу швидке
+    // not a pass/fail limit of the system but a regression signal: accepting a transfer is fast
     transfer_accept_ms: ['p(95)<1000'],
     'http_req_duration{scenario:reads}': ['p(95)<500'],
   },
@@ -65,7 +65,7 @@ export function setup() {
     const r = http.post(`${GW}/api/v1/accounts`, JSON.stringify({ ownerId: owners[user], currency: 'UAH', name: `k6 ${user}` }),
       json(t[user]));
     accounts[user] = r.json('id');
-    // поповнення через API (оператор), ідемпотентне за ключем
+    // deposit through the API (operator), idempotent by key
     http.post(`${GW}/api/v1/accounts/${accounts[user]}/deposits`,
       JSON.stringify({ amount: 1000000, currency: 'UAH', comment: 'k6 load test' }),
       json(t.operator, { 'Idempotency-Key': uuid() }));

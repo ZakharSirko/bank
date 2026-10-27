@@ -1,8 +1,8 @@
-"""Якісні метрики версій саги: розмір коду (непорожні рядки без коментарів) за групами файлів і типи повідомлень.
+"""Qualitative metrics of the saga versions: code size (non-empty lines without comments) per file group, and message types.
 
 python saga-comparison/qualitative.py  ->  results/qualitative_loc.csv, results/qualitative_messages.csv
-Файл віднесено до версії, якщо він існує лише заради неї; змішані файли (диспетчер саги, обробник команд рахунків,
-слухач відповідей) - окрема група «спільне», бо їхні гілки для різних версій переплетені.
+A file belongs to a version if it exists only for that version; mixed files (saga dispatcher, account command handler,
+reply listener) form a separate "shared" group because their branches for different versions are intertwined.
 """
 import csv
 import os
@@ -64,7 +64,7 @@ with open(os.path.join(OUT, "qualitative_loc.csv"), "w", newline="", encoding="u
         paths = [find(n) for n in names]
         w.writerow([g, "test", len(paths), sum(code_lines(p) for p in paths), " ".join(names)])
 
-# Повідомлення успішного переказу (команди/події і відповіді в Kafka), за кодом саг; зіставляється з messages.csv
+# Messages of a successful transfer (commands/events and replies in Kafka) per the saga code; compared with messages.csv
 MESSAGES = [
     ("v1", "happy", "CheckFraud>FraudApproved; ReserveFunds>FundsReserved; CreditBeneficiary>Credited; ConfirmDebit>Debited", 8, 4),
     ("v1", "fraud reject", "CheckFraud>FraudRejected", 2, 1),

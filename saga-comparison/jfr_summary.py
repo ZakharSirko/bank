@@ -1,8 +1,8 @@
-"""Профіль CPU за бібліотеками із записів JFR (jdk.ExecutionSample): кожен зразок належить першій (найглибшій) не-JDK
-рамці стеку; зразки лише з рамками JDK (GC, JIT, IO) - окремо.
+"""CPU profile by library from JFR recordings (jdk.ExecutionSample): each sample belongs to the first (deepest)
+non-JDK stack frame; samples with JDK frames only (GC, JIT, IO) are counted separately.
 
 python saga-comparison/jfr_summary.py saga-comparison/results-final-prof/raw/profile_*.jfr
-  -> results-final-prof/jfr_categories.csv (файл, категорія, зразки, частка %); потрібен jfr з JDK (змінна JFR або JAVA_HOME)
+  -> results-final-prof/jfr_categories.csv (file, category, samples, share %); needs jfr from a JDK (JFR or JAVA_HOME)
 """
 import collections
 import csv

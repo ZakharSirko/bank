@@ -1,15 +1,15 @@
-"""Драйвер експериментів порівняння версій саги (v1 оркестрація, v2 хореографія, v3 RASS + абляція).
+"""Experiment driver for the saga version comparison (v1 orchestration, v2 choreography, v3 RASS + ablation).
 
-Для кожної політики і повторення - чистий стек compose (проєкт bank-exp, зсунуті порти), однакові рахунки і розігрів,
-далі в одній сесії: дрейф ризику (2 % -> 30 % -> 2 %), розгортка навантаження, сценарій із часткою відмов.
-Джерело істини - бази сервісів (час створення/завершення переказу, історія, outbox), плюс k6 (прийняття) і docker stats.
+For each policy and repeat: a clean compose stack (project bank-exp, shifted ports), the same accounts and warm-up, then
+in one session: risk drift (2 % -> 30 % -> 2 %), a load sweep, a scenario with a share of refusals. The source of truth
+is the service databases (transfer creation/completion times, history, outbox), plus k6 (acceptance) and docker stats.
 
-Запуск (з кореня репозиторію; jar-и сервісів мають бути зібрані):  python saga-comparison/run_experiments.py [reps]
-Змінні: RESULTS_DIR, SWEEP_RATES=5,10,..., POLICIES=v1,..., LOAD_S, DRIFT_PHASE_S (за замовчуванням - як в основній серії),
-SOURCES (кількість рахунків-відправників, типово 10), DIAG_RATE і DIAG_POLICIES (діагностика очікувань у фазі навантаження
-з цим рівнем: pg_stat_activity, pg_locks, pg_stat_statements, знімки потоків сервісів DIAG_SERVICES, типово account-service).
-Результати: saga-comparison/results/*.csv, results/k6/*.json, results/raw/*.csv. Перерваний прогін продовжується
-з наступної незавершеної сесії (results/done/).
+Run (from the repository root; the service jars must be built):  python saga-comparison/run_experiments.py [reps]
+Variables: RESULTS_DIR, SWEEP_RATES=5,10,..., POLICIES=v1,..., LOAD_S, DRIFT_PHASE_S (defaults as in the main series),
+SOURCES (number of sender accounts, default 10), DIAG_RATE and DIAG_POLICIES (wait diagnostics in the load phase of that
+level: pg_stat_activity, pg_locks, pg_stat_statements, thread dumps of DIAG_SERVICES, default account-service).
+Results: saga-comparison/results/*.csv, results/k6/*.json, results/raw/*.csv. An interrupted run resumes from the next
+unfinished session (results/done/).
 """
 import bisect
 import csv
@@ -28,11 +28,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.join(ROOT, "saga-comparison")
-# PILOT=1: короткий прогін для перевірки конвеєра (інша тека, коротші фази, перші дві політики)
+# PILOT=1: a short run to check the pipeline (another folder, shorter phases, the first two policies)
 PILOT = os.environ.get("PILOT") == "1"
-# RESULTS_DIR - інша тека результатів (напр. серія після оптимізації outbox), щоб не змішувати з наявною
+# RESULTS_DIR: another results folder (e.g. a series after an optimisation), so it does not mix with existing ones
 RES = os.path.join(HERE, os.environ.get("RESULTS_DIR", "results-pilot" if PILOT else "results"))
-DRIFT_PHASE_S = int(os.environ.get("DRIFT_PHASE_S", 20 if PILOT else 60))      # дрейф: три фази по DRIFT_PHASE_S
+DRIFT_PHASE_S = int(os.environ.get("DRIFT_PHASE_S", 20 if PILOT else 60))      # drift: three phases of DRIFT_PHASE_S
 LOAD_S = int(os.environ.get("LOAD_S", 15 if PILOT else 60))
 WORK = os.path.join(HERE, "work")
 PROJECT = "bank-exp"
@@ -42,10 +42,10 @@ KC_MASTER = "http://localhost:18180/realms/master/protocol/openid-connect/token"
 KC_ADMIN = "http://localhost:18180/admin/realms/bank"
 U1, U2 = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
 
-POLICIES = [  # назва, ендпоінт, змінні transfer-service
+POLICIES = [  # name, endpoint, transfer-service variables
     ("v1", "v1", {}),
     ("v2", "v2", {}),
-    # v3-adaptive - ε-greedy, як в основній серії (results, results-opt); -thompson / -epsilon - серія з Thompson sampling
+    # v3-adaptive is ε-greedy, as in the main series (results, results-opt); -thompson / -epsilon: the Thompson sampling series
     ("v3-adaptive", "v3", {"SAGA_V3_MODE": "ADAPTIVE", "SAGA_V3_EXPLORATION": "EPSILON"}),
     ("v3-adaptive-thompson", "v3", {"SAGA_V3_MODE": "ADAPTIVE", "SAGA_V3_EXPLORATION": "THOMPSON"}),
     ("v3-adaptive-epsilon", "v3", {"SAGA_V3_MODE": "ADAPTIVE", "SAGA_V3_EXPLORATION": "EPSILON"}),
@@ -53,26 +53,26 @@ POLICIES = [  # назва, ендпоінт, змінні transfer-service
     ("v3-conservative", "v3", {"SAGA_V3_MODE": "ALWAYS_CONSERVATIVE"}),
 ]
 SWEEP_RATES = [int(r) for r in os.environ["SWEEP_RATES"].split(",")] if os.environ.get("SWEEP_RATES")     else ([5, 30] if PILOT else [5, 10, 20, 30, 50])
-# POLICIES=v1,v3-adaptive - лише ці політики (за замовчуванням - п'ять основної серії)
+# POLICIES=v1,v3-adaptive: only these policies (default: the five of the main series)
 ONLY = set(os.environ["POLICIES"].split(",")) if os.environ.get("POLICIES") else \
     {"v1", "v2", "v3-adaptive", "v3-speculative", "v3-conservative"}
-# EXPERIMENTS=drift,load,failmix,mixed - які експерименти сесії виконувати (mixed - кошики з різним ризиком)
+# EXPERIMENTS=drift,load,failmix,mixed: which experiments a session runs (mixed: buckets with different risk)
 EXPERIMENTS = os.environ.get("EXPERIMENTS", "drift,load,failmix").split(",")
-# mixed: частка «великих» переказів новим отримувачам (кошик 10k-50k|new), їх сума і частка відмов серед цих отримувачів
+# mixed: share of "large" transfers to new recipients (bucket 10k-50k|new), their amount and the refusal share among them
 MIXED_S = int(os.environ.get("MIXED_S", 90))
 MIXED_RATE = 20
 MIXED_NEW_SHARE = 0.3
 MIXED_NEW_AMOUNT = 15000
 MIXED_NEW_REJECT = 0.4
 DESTINATIONS = int(os.environ.get("DESTINATIONS", 50))
-# рахунки-відправники: кожен крок резерву/списання блокує рядок свого рахунку, тож їх кількість - межа паралельності
+# sender accounts: each reserve/debit step locks its account row, so their number bounds the parallelism
 SOURCES = int(os.environ.get("SOURCES", 10))
-# Реалістичний профіль (усі типові значення = попередній профіль: один ініціатор client1, отримувачі рівномірно, 1.00 UAH):
-#   CLIENTS > 1 - стільки окремих клієнтів-ініціаторів (дев-користувачі Keycloak), у кожного SOURCES_PER_CLIENT рахунків;
-#   DEST_DIST=zipf (+ ZIPF_S) - популярність отримувачів за Zipf, а не рівномірно;
-#   AMOUNTS - частки кошиків суми RASS, напр. lt1k:0.7,1k-10k:0.2,10k-50k:0.1 (ge50k не буває: від 50 000 UAH антифрод
-#             завжди дає ручну перевірку оператором, і такі перекази не завершились би без оператора);
-#   KNOWN_SHARE - частка переказів «відомому» отримувачу (одному з KNOWN_PER_CLIENT, яким клієнт уже переказував у розігріві).
+# Realistic profile (all defaults = the previous profile: one initiator client1, uniform recipients, 1.00 UAH):
+#   CLIENTS > 1: that many separate initiating clients (Keycloak dev users), each with SOURCES_PER_CLIENT accounts;
+#   DEST_DIST=zipf (+ ZIPF_S): Zipf recipient popularity instead of uniform;
+#   AMOUNTS: shares of the RASS amount buckets, e.g. lt1k:0.7,1k-10k:0.2,10k-50k:0.1 (no ge50k: from 50 000 UAH the fraud
+#             check always asks for manual review, and such transfers would not finish without an operator);
+#   KNOWN_SHARE: share of transfers to a "known" recipient (one of KNOWN_PER_CLIENT the client paid during warm-up).
 CLIENTS = int(os.environ.get("CLIENTS", 1))
 SOURCES_PER_CLIENT = int(os.environ.get("SOURCES_PER_CLIENT", 1))
 DEST_DIST = os.environ.get("DEST_DIST", "uniform")
@@ -80,17 +80,17 @@ ZIPF_S = float(os.environ.get("ZIPF_S", 1.0))
 AMOUNTS = os.environ.get("AMOUNTS", "")
 KNOWN_SHARE = float(os.environ.get("KNOWN_SHARE", 0))
 KNOWN_PER_CLIENT = int(os.environ.get("KNOWN_PER_CLIENT", 2))
-# сума переказу кожного кошика (нижче порогів антифроду: «новий отримувач» від 10 000 дає 30 балів, ручна перевірка - від 50)
+# transfer amount per bucket (below the fraud thresholds: "new recipient" from 10 000 scores 30, manual review starts at 50)
 BUCKET_AMOUNT = {"lt1k": 1.00, "1k-10k": 5000.00, "10k-50k": 15000.00}
 REALISTIC = CLIENTS > 1
-# рівні навантаження з діагностикою (через кому: DIAG_RATE=300,500)
+# load levels with diagnostics (comma-separated: DIAG_RATE=300,500)
 DIAG_RATES = {int(r) for r in os.environ.get("DIAG_RATE", "0").split(",") if r}
 DIAG_POLICIES = set(os.environ.get("DIAG_POLICIES", "").split(",")) - {""}
 DIAG_SERVICES = os.environ.get("DIAG_SERVICES", "account-service").split(",")
 BASE_ENV = {
     "ACCOUNT_DB_PORT": "15433", "TRANSFER_DB_PORT": "15434", "FRAUD_DB_PORT": "15435", "MONGO_PORT": "27018",
     "REDIS_PORT": "16379", "KAFKA_PORT": "19092", "KEYCLOAK_PORT": "18180", "JAEGER_UI_PORT": "26686",
-    # вимірюємо сагу, а не ліміти: rate limiting gateway і правило частоти антифроду зняті
+    # we measure the saga, not the limits: gateway rate limiting and the fraud velocity rule are lifted
     "RATE_LIMIT_TRANSFER_RPS": "100000", "RATE_LIMIT_TRANSFER_BURST": "100000",
     "RATE_LIMIT_API_RPS": "100000", "RATE_LIMIT_API_BURST": "100000",
     "FRAUD_VELOCITY_MAX_COUNT": "1000000000", "FRAUD_VELOCITY_MAX_AMOUNT_UAH": "1000000000000",
@@ -157,15 +157,15 @@ def token(user):
 
 
 def kc_admin_token():
-    """Токен адміністратора Keycloak (дев-обліковка з docker-compose; master realm, живе ~60 с)."""
+    """Keycloak admin token (dev credentials from docker-compose; master realm, lives ~60 s)."""
     form = urllib.parse.urlencode({"grant_type": "password", "client_id": "admin-cli",
                                    "username": "admin", "password": "admin"}).encode()
     return json.load(urllib.request.urlopen(KC_MASTER, form))["access_token"]
 
 
 def create_clients(n):
-    """n дев-клієнтів реалістичного профілю (loadNNNN, пароль = логін, роль CLIENT): [(id, username)].
-    Створюються через admin API на старті сесії - realm-bank.json і його типові користувачі не змінюються."""
+    """n dev clients of the realistic profile (loadNNNN, password = login, role CLIENT): [(id, username)].
+    Created through the admin API when a session starts; realm-bank.json and its default users stay unchanged."""
     def admin(method, path, body=None):
         return http(method, path, admin_token[0], body, base=KC_ADMIN)
 
@@ -180,21 +180,21 @@ def create_clients(n):
                 "email": f"{name}@bank.local", "credentials": [{"type": "password", "value": name, "temporary": False}]})
             if status in (201, 409):
                 break
-            admin_token[0] = kc_admin_token()           # адмін-токен master живе ~60 с
+            admin_token[0] = kc_admin_token()           # the master admin token lives ~60 s
         uid = admin("GET", f"/users?username={name}&exact=true")[1][0]["id"]
         admin("POST", f"/users/{uid}/role-mappings/realm", [{"id": role["id"], "name": "CLIENT"}])
         return uid, name
 
     result = []
     with ThreadPoolExecutor(16) as pool:
-        for start in range(0, n, 200):                     # пачками: між ними - свіжий адмін-токен
+        for start in range(0, n, 200):                     # in batches, with a fresh admin token between them
             admin_token[0] = kc_admin_token()
             result += list(pool.map(one, range(start, min(n, start + 200))))
     return result
 
 
 def zipf_cdf(n, s):
-    """Кумулятивні ймовірності Zipf(s) для рангів 1..n (k6 обирає отримувача бінарним пошуком)."""
+    """Cumulative Zipf(s) probabilities of ranks 1..n (k6 picks a recipient by binary search)."""
     weights = [1 / (k ** s) for k in range(1, n + 1)]
     total, acc, cdf = sum(weights), 0.0, []
     for w in weights:
@@ -205,7 +205,7 @@ def zipf_cdf(n, s):
 
 
 class StatsSampler(threading.Thread):
-    """docker stats кожні ~3 с; кожен зразок позначений поточною фазою."""
+    """docker stats every ~3 s; each sample is tagged with the current phase."""
 
     def __init__(self):
         super().__init__(daemon=True)
@@ -395,7 +395,7 @@ def session(policy, version, policy_env, rep):
             else:
                 http("DELETE", f"/api/v1/fraud/blocklist/{a}", adm)
 
-    # ---- дрейф ризику: 2 % -> 30 % -> 2 % відмов антифроду (чорний список отримувачів), 20 переказів/с, 180 с
+    # ---- risk drift: 2 % -> 30 % -> 2 % fraud refusals (recipient blocklist), 20 transfers/s
     if "drift" in EXPERIMENTS:
         drift_phase(e, policy, rep, version, dests, block, sampler)
     if "load" in EXPERIMENTS:
@@ -409,24 +409,24 @@ def session(policy, version, policy_env, rep):
 
 
 def legacy_setup(e, version, c1, c2, op):
-    """Попередній профіль: усі відправники - рахунки client1, отримувачі - рахунки client2."""
-    with ThreadPoolExecutor(16) as pool:   # сотні рахунків: паралельно (порядок списку зберігається)
+    """Previous profile: all senders are client1's accounts, recipients are client2's accounts."""
+    with ThreadPoolExecutor(16) as pool:   # hundreds of accounts: in parallel (list order kept)
         sources = list(pool.map(lambda i: http("POST", "/api/v1/accounts", c1, {"ownerId": U1, "currency": "UAH",
                                                                                  "name": f"src{i}"})[1]["id"], range(SOURCES)))
         empty = http("POST", "/api/v1/accounts", c1, {"ownerId": U1, "currency": "UAH", "name": "empty"})[1]["id"]
         dests = [http("POST", "/api/v1/accounts", c2, {"ownerId": U2, "currency": "UAH", "name": f"dst{i}"})[1]["id"] for i in range(DESTINATIONS)]
-        # 5 млн на кожному: з будь-якою кількістю відправників кошти не закінчуються (переказ - 1.00)
+        # 5 million on each: funds never run out with any number of senders (a transfer is 1.00)
         codes = list(pool.map(lambda a: http("POST", f"/api/v1/accounts/{a}/deposits", op, {"amount": 5000000, "currency": "UAH"},
                                              {"Idempotency-Key": str(uuid.uuid4())})[0], sources))
     assert all(c == 201 for c in codes), codes
-    # mixed: кожен «великий» переказ - новому отримувачу (рахунок ще не отримував успішних переказів), тож кошик лишається new
+    # mixed: each "large" transfer goes to a new recipient (no successful incoming transfer yet), so the bucket stays new
     fresh = [http("POST", "/api/v1/accounts", c2, {"ownerId": U2, "currency": "UAH", "name": f"new{i}"})[1]["id"]
              for i in range(int(MIXED_RATE * MIXED_S * MIXED_NEW_SHARE * 1.2) if "mixed" in EXPERIMENTS else 0)]
     os.makedirs(WORK, exist_ok=True)
     with open(os.path.join(WORK, "accounts.json"), "w", encoding="utf-8") as f:
         json.dump({"sources": sources, "empty": empty, "destinations": dests, "fresh": fresh}, f)
 
-    # розігрів: по одному переказу кожному отримувачу (отримувачі стають «відомими», JVM прогріті)
+    # warm-up: one transfer to each recipient (recipients become "known", JVMs warm)
     tw0 = db_now(e)
     for i, d in enumerate(dests):
         http("POST", f"/api/{version}/transfers", c1, {"sourceAccountId": sources[i % SOURCES], "destinationAccountId": d,
@@ -437,9 +437,9 @@ def legacy_setup(e, version, c1, c2, op):
 
 
 def realistic_setup(e, version, c2, op):
-    """Реалістичний профіль: CLIENTS клієнтів (по SOURCES_PER_CLIENT рахунків), DESTINATIONS отримувачів з популярністю
-    DEST_DIST; кожен клієнт у розігріві переказує KNOWN_PER_CLIENT отримувачам (вони стають для нього «відомими»).
-    k6 отримує токен власника кожного рахунку-відправника (власника перевіряє account-service)."""
+    """Realistic profile: CLIENTS clients (SOURCES_PER_CLIENT accounts each), DESTINATIONS recipients with popularity
+    DEST_DIST; during warm-up each client pays KNOWN_PER_CLIENT recipients (they become "known" to it).
+    k6 gets the owner token of each sender account (account-service checks the owner)."""
     t0 = time.time()
     clients = create_clients(CLIENTS)
     with ThreadPoolExecutor(16) as pool:
@@ -461,7 +461,7 @@ def realistic_setup(e, version, c2, op):
             return rng.randrange(DESTINATIONS)
         return bisect.bisect_left(cdf, rng.random())
 
-    # «відомі» отримувачі кожного рахунку-відправника - з того самого розподілу популярності (індекси в dests)
+    # "known" recipients of each sender account come from the same popularity distribution (indexes into dests)
     known = [[pick() for _ in range(KNOWN_PER_CLIENT)] for _ in sources]
     mix = []
     for part in filter(None, AMOUNTS.split(",")):
@@ -475,7 +475,7 @@ def realistic_setup(e, version, c2, op):
     log(f"  realistic setup: {CLIENTS} clients, {len(sources)} sources, {DESTINATIONS} destinations ({DEST_DIST}), "
         f"amounts={AMOUNTS or 'lt1k'}, known share={KNOWN_SHARE}; {time.time() - t0:.0f} s")
 
-    # розігрів: кожен клієнт переказує своїм «відомим» отримувачам (вони стають відомими і для RASS, і для антифроду)
+    # warm-up: each client pays its "known" recipients (they become known to RASS and to the fraud check)
     tw0 = db_now(e)
     with ThreadPoolExecutor(16) as pool:
         list(pool.map(lambda job: http("POST", f"/api/{version}/transfers", job[0], {
@@ -509,8 +509,8 @@ def drift_phase(e, policy, rep, version, dests, block, sampler):
 
 
 class DiagSampler(threading.Thread):
-    """Чого чекають з'єднання БД під навантаженням: pg_stat_activity (стан, тип і подія очікування) і pg_locks (очікувані
-    замки) в account-db і transfer-db, раз на ~2 с; знімки потоків сервісів DIAG_SERVICES (kill -3 -> stdout контейнера)."""
+    """What database connections wait for under load: pg_stat_activity (state, wait type and event) and pg_locks (awaited
+    locks) in account-db and transfer-db every ~2 s; thread dumps of DIAG_SERVICES (kill -3 -> container stdout)."""
 
     DBS = ("account-db", "transfer-db")
 
@@ -521,7 +521,7 @@ class DiagSampler(threading.Thread):
 
     def run(self):
         sample, started = 0, time.time()
-        dumps = {4, 8, 12, 16}                                  # секунди від початку фази
+        dumps = {4, 8, 12, 16}                                  # seconds since the start of the phase
         while not self.stop_flag:
             sample += 1
             for db in self.DBS:
@@ -541,7 +541,7 @@ class DiagSampler(threading.Thread):
                     lt, mode, n = line.split("|")
                     append_csv("diag_locks.csv", {"policy": self.policy, "rate": self.rate, "db": db, "sample": sample,
                                                   "locktype": lt, "mode": mode, "waiting": int(n)})
-                # хто тримає транзакцію відкритою без запиту: останній запит такої транзакції і її вік
+                # who keeps a transaction open without a query: its last query and its age
                 try:
                     idle = sql(self.e, db, """SELECT left(regexp_replace(query, '[[:space:]]+', ' ', 'g'), 80), count(*),
                         round(avg(extract(epoch FROM now() - xact_start)) * 1000) FROM pg_stat_activity
@@ -577,7 +577,7 @@ class DiagSampler(threading.Thread):
                      os.path.join(RES, "raw", f"statements_{self.policy}_{db}_load{self.rate}.csv"))
         for service in DIAG_SERVICES:
             logs = dc(self.e, "logs", "--no-color", "--since", since, service).stdout
-            # лише самі знімки потоків (без решти логу сервісу)
+            # only the thread dumps (without the rest of the service log)
             dumps, keep = [], False
             for line in logs.splitlines():
                 line = line.split("| ", 1)[1] if "| " in line else line
@@ -595,7 +595,7 @@ DB_STATS_DBS = ("transfer-db", "account-db", "fraud-db")
 
 
 def db_stats(e):
-    """Лічильники БД (коміти, рядки, WAL) - для витрат на переказ: різниця знімків до фази і після дочищення черги."""
+    """Database counters (commits, rows, WAL) for per-transfer costs: the difference of snapshots before the phase and after the queue drains."""
     out = {}
     for db in DB_STATS_DBS:
         row = sql(e, db, """SELECT d.xact_commit, d.xact_rollback, d.tup_inserted, d.tup_updated, d.tup_deleted,
@@ -618,7 +618,7 @@ def write_db_stats(e, policy, rep, rate, before, after, t0, t1):
 
 
 def load_sweep(e, policy, rep, version, sampler):
-    # ---- розгортка навантаження без відмов
+    # ---- load sweep without refusals
     for rate in SWEEP_RATES:
         name = f"{policy}_r{rep}_load{rate}"
         phase = f"load{rate}"
@@ -639,7 +639,7 @@ def load_sweep(e, policy, rep, version, sampler):
         drain(e, t0, t1)
         tdrain = db_now(e)
         if stats_before:
-            time.sleep(2)                                       # статистика бекендів скидається з інтервалом ~1 с
+            time.sleep(2)                                       # backend statistics are flushed every ~1 s
             write_db_stats(e, policy, rep, rate, stats_before, db_stats(e), t0, t1)
         sampler.phase = None
         collect(e, policy, rep, "load", rate, t0, t1, tdrain, name, sampler, phase)
@@ -647,7 +647,7 @@ def load_sweep(e, policy, rep, version, sampler):
 
 
 def failmix(e, policy, rep, version, dests, block, sampler):
-    # ---- частка відмов: 20 % антифрод (10 з 50 отримувачів у чорному списку) + 10 % брак коштів, 20 переказів/с
+    # ---- failure mix: 20 % fraud (10 of 50 recipients blocklisted) + 10 % insufficient funds, 20 transfers/s
     block(dests[:10], True)
     name = f"{policy}_r{rep}_failmix"
     sampler.phase = "failmix"
@@ -663,10 +663,10 @@ def failmix(e, policy, rep, version, dests, block, sampler):
 
 
 def mixed(e, policy, rep, version, dests, fresh, block, sampler):
-    # ---- кошики з різним ризиком одночасно: 70 % - 1.00 UAH відомим отримувачам (2 % відмов, кошик lt1k|known),
-    # 30 % - 15 000 UAH новим отримувачам (40 % з них у чорному списку, кошик 10k-50k|new)
+    # ---- buckets with different risk at once: 70 % 1.00 UAH to known recipients (2 % refusals, bucket lt1k|known),
+    # 30 % 15 000 UAH to new recipients (40 % of them blocklisted, bucket 10k-50k|new)
     block(dests[:1], True)
-    # відмовні отримувачі чергуються з рештою (i mod 5 < 2): частка відмов у кошику стала протягом усього прогону
+    # refusing recipients alternate with the rest (i mod 5 < 2): the bucket's refusal share is constant over the run
     block([a for i, a in enumerate(fresh) if i % 5 < round(5 * MIXED_NEW_REJECT)], True)
     name = f"{policy}_r{rep}_mixed"
     sampler.phase = "mixed"
@@ -681,8 +681,8 @@ def mixed(e, policy, rep, version, dests, fresh, block, sampler):
 
 
 def finish_session(e, policy, rep):
-    # профілі JFR (PROFILE_JFR_OPTS з dumponexit=true,filename=/tmp/profile.jfr): коректна зупинка сервісу скидає запис,
-    # файл забирається зі зупиненого контейнера до його видалення
+    # JFR profiles (PROFILE_JFR_OPTS with dumponexit=true,filename=/tmp/profile.jfr): a graceful stop writes the recording,
+    # and the file is copied out of the stopped container before it is removed
     for service in filter(None, os.environ.get("JFR_SERVICES", "").split(",")):
         dc(e, "stop", "-t", "60", service)
         dc(e, "cp", f"{service}:/tmp/profile.jfr", os.path.join(RES, "raw", f"profile_{policy}_{service}.jfr"))
@@ -691,7 +691,7 @@ def finish_session(e, policy, rep):
              os.path.join(RES, "raw", f"transfers_{policy}_r{rep}.csv"))
     errors = {s: sum(1 for l in dc(e, "logs", "--no-color", s).stdout.splitlines() if " ERROR " in l)
               for s in ["api-gateway", "account-service", "transfer-service", "transaction-service", "fraud-service"]}
-    # баланси + ще не згорнуті зарахування (CREDITS_MODE=DEFERRED; у DIRECT їх немає) - депозити
+    # balances + credits not folded yet (CREDITS_MODE=DEFERRED; none in DIRECT) - deposits
     money = sql(e, "account-db", "SELECT (SELECT sum(balance) FROM accounts) + (SELECT coalesce(sum(amount), 0) FROM ledger_entries "
                                  "WHERE applied_at IS NULL) - (SELECT sum(amount) FROM deposits), "
                                  "(SELECT count(*) FROM fund_reservations WHERE status='RESERVED')")
@@ -715,7 +715,7 @@ def main():
             session(policy, version, penv, rep)
             open(marker, "w").close()
     dc(env({}), "--profile", "apps", "down", "-v", "--rmi", "local")
-    # --rmi local лишає образи, зібрані compose під іменем проєкту (bank-exp-<сервіс>:latest) - прибираємо явно
+    # --rmi local keeps images compose built under the project name (bank-exp-<service>:latest): remove them explicitly
     images = subprocess.run(["docker", "images", "--format", "{{.Repository}}", "--filter", f"reference={PROJECT}-*"],
                             capture_output=True, text=True).stdout.split()
     if images:
