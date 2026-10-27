@@ -16,8 +16,8 @@ import ua.edu.transfer.history.dto.IngestResult;
 import ua.edu.transfer.history.dto.IngestTransactionRequest;
 import ua.edu.transfer.history.dto.TransactionFilter;
 import ua.edu.transfer.history.dto.TransactionMapper;
-import ua.edu.transfer.history.exception.ConflictException;
-import ua.edu.transfer.history.exception.InvalidRequestException;
+import ua.edu.transfer.common.web.error.ConflictException;
+import ua.edu.transfer.common.web.error.InvalidRequestException;
 import ua.edu.transfer.history.exception.TransactionNotFoundException;
 import ua.edu.transfer.history.repository.TransactionRepository;
 

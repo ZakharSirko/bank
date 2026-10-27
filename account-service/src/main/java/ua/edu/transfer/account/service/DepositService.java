@@ -10,8 +10,8 @@ import ua.edu.transfer.account.domain.Deposit;
 import ua.edu.transfer.account.domain.LedgerEntry;
 import ua.edu.transfer.account.dto.DepositRequest;
 import ua.edu.transfer.account.exception.AccountNotFoundException;
-import ua.edu.transfer.account.exception.ConflictException;
-import ua.edu.transfer.account.exception.InvalidRequestException;
+import ua.edu.transfer.common.web.error.ConflictException;
+import ua.edu.transfer.common.web.error.InvalidRequestException;
 import ua.edu.transfer.account.repository.AccountRepository;
 import ua.edu.transfer.account.repository.DepositRepository;
 

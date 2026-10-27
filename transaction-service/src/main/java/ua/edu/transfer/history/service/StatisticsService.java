@@ -1,5 +1,6 @@
 package ua.edu.transfer.history.service;
 
+import ua.edu.transfer.common.web.error.InvalidRequestException;
 import org.bson.Document;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -60,7 +61,7 @@ public class StatisticsService {
                                                      Direction direction, int limit) {
         aggregation.validate(currency, from, to);
         if (limit < 1 || limit > MAX_TOP) {
-            throw new ua.edu.transfer.history.exception.InvalidRequestException(
+            throw new InvalidRequestException(
                     "limit must be between 1 and " + MAX_TOP);
         }
 

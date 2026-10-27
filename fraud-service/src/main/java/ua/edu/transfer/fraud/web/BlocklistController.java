@@ -14,7 +14,7 @@ import ua.edu.transfer.fraud.domain.BlockedAccount;
 import ua.edu.transfer.fraud.dto.BlockRequest;
 import ua.edu.transfer.fraud.dto.BlockedAccountResponse;
 import ua.edu.transfer.fraud.repository.BlockedAccountRepository;
-import ua.edu.transfer.fraud.web.error.ConflictException;
+import ua.edu.transfer.common.web.error.ConflictException;
 
 import java.time.Instant;
 import java.util.List;

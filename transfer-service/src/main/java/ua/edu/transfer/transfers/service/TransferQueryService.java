@@ -9,7 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ua.edu.transfer.transfers.domain.Transfer;
 import ua.edu.transfer.transfers.domain.TransferHistory;
 import ua.edu.transfer.transfers.dto.TransferFilter;
-import ua.edu.transfer.transfers.exception.InvalidRequestException;
+import ua.edu.transfer.common.web.error.InvalidRequestException;
 import ua.edu.transfer.transfers.exception.TransferNotFoundException;
 import ua.edu.transfer.transfers.repository.TransferHistoryRepository;
 import ua.edu.transfer.transfers.repository.TransferRepository;

@@ -11,8 +11,8 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.support.ExponentialBackOffWithMaxRetries;
-import ua.edu.transfer.history.exception.ConflictException;
-import ua.edu.transfer.history.exception.InvalidRequestException;
+import ua.edu.transfer.common.web.error.ConflictException;
+import ua.edu.transfer.common.web.error.InvalidRequestException;
 
 @Configuration
 public class KafkaConfig {

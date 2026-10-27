@@ -18,7 +18,7 @@ import ua.edu.transfer.common.security.SecurityConfig;
 import ua.edu.transfer.account.domain.Account;
 import ua.edu.transfer.account.domain.CurrencyCode;
 import ua.edu.transfer.account.exception.AccountNotFoundException;
-import ua.edu.transfer.account.exception.ConflictException;
+import ua.edu.transfer.common.web.error.ConflictException;
 import ua.edu.transfer.account.service.AccountService;
 import ua.edu.transfer.account.web.v1.AccountControllerV1;
 

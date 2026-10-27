@@ -1,7 +1,7 @@
 package ua.edu.transfer.account.domain;
 
 import jakarta.persistence.*;
-import ua.edu.transfer.account.exception.ConflictException;
+import ua.edu.transfer.common.web.error.ConflictException;
 
 import java.math.BigDecimal;
 import java.time.Instant;

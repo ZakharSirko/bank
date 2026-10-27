@@ -11,7 +11,7 @@ import ua.edu.transfer.transfers.domain.SagaVersion;
 import ua.edu.transfer.transfers.domain.TransferResolution;
 import ua.edu.transfer.transfers.domain.TransferStatus;
 import ua.edu.transfer.transfers.dto.ReviewDecision;
-import ua.edu.transfer.transfers.exception.ConflictException;
+import ua.edu.transfer.common.web.error.ConflictException;
 import ua.edu.transfer.transfers.exception.TransferNotFoundException;
 import ua.edu.transfer.transfers.repository.TransferRepository;
 import ua.edu.transfer.transfers.repository.TransferResolutionRepository;

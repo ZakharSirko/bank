@@ -7,7 +7,7 @@ import ua.edu.transfer.history.domain.Direction;
 import ua.edu.transfer.history.domain.TransactionRecord;
 import ua.edu.transfer.history.dto.CategoryTotal;
 import ua.edu.transfer.history.dto.TransactionMapper;
-import ua.edu.transfer.history.exception.InvalidRequestException;
+import ua.edu.transfer.common.web.error.InvalidRequestException;
 
 import java.math.BigDecimal;
 import java.time.Instant;

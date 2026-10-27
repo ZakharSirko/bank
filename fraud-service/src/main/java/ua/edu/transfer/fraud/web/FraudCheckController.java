@@ -16,8 +16,8 @@ import ua.edu.transfer.fraud.domain.FraudCheck;
 import ua.edu.transfer.fraud.dto.FraudCheckResponse;
 import ua.edu.transfer.fraud.dto.PageResponse;
 import ua.edu.transfer.fraud.repository.FraudCheckRepository;
-import ua.edu.transfer.fraud.web.error.InvalidRequestException;
-import ua.edu.transfer.fraud.web.error.NotFoundException;
+import ua.edu.transfer.common.web.error.InvalidRequestException;
+import ua.edu.transfer.common.web.error.NotFoundException;
 
 import java.time.Instant;
 import java.util.ArrayList;

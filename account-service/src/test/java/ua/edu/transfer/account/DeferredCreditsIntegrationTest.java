@@ -21,7 +21,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 import ua.edu.transfer.account.domain.CurrencyCode;
-import ua.edu.transfer.account.exception.ConflictException;
+import ua.edu.transfer.common.web.error.ConflictException;
 import ua.edu.transfer.account.saga.AccountCommand;
 import ua.edu.transfer.account.saga.AccountCommandHandler;
 import ua.edu.transfer.account.saga.CreditFolder;

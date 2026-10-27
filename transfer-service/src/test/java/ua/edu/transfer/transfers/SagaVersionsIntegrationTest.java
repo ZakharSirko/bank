@@ -21,7 +21,7 @@ import ua.edu.transfer.transfers.domain.TransferStatus;
 import ua.edu.transfer.transfers.dto.CreateTransferRequest;
 import ua.edu.transfer.transfers.dto.MoneyDto;
 import ua.edu.transfer.transfers.dto.ReviewDecision;
-import ua.edu.transfer.transfers.exception.ConflictException;
+import ua.edu.transfer.common.web.error.ConflictException;
 import ua.edu.transfer.transfers.repository.TransferRepository;
 import ua.edu.transfer.transfers.saga.HandleResult;
 import ua.edu.transfer.transfers.saga.SagaMessageType;

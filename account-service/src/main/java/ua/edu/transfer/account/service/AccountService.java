@@ -10,7 +10,7 @@ import ua.edu.transfer.account.dto.AccountFilter;
 import ua.edu.transfer.account.dto.CreateAccountRequest;
 import ua.edu.transfer.account.dto.UpdateAccountRequest;
 import ua.edu.transfer.account.exception.AccountNotFoundException;
-import ua.edu.transfer.account.exception.InvalidRequestException;
+import ua.edu.transfer.common.web.error.InvalidRequestException;
 import ua.edu.transfer.account.outbox.OutboxService;
 import ua.edu.transfer.account.repository.AccountRepository;
 import ua.edu.transfer.account.repository.AccountSpecifications;
