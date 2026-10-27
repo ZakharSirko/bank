@@ -35,7 +35,7 @@ public final class StubService {
 
     private StubService(String name) throws IOException {
         this.name = name;
-        this.behaviour = r -> Reply.ok("{\"service\":\"" + name + "\"}");
+        this.behaviour = request -> Reply.ok("{\"service\":\"" + name + "\"}");
         this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.setExecutor(Executors.newCachedThreadPool());
         server.createContext("/", exchange -> {
@@ -47,7 +47,7 @@ public final class StubService {
             if (reply.delayMs() > 0) {
                 try {
                     Thread.sleep(reply.delayMs());
-                } catch (InterruptedException e) {
+                } catch (InterruptedException exception) {
                     Thread.currentThread().interrupt();
                 }
             }
@@ -70,8 +70,8 @@ public final class StubService {
     public static StubService start(String name) {
         try {
             return new StubService(name);
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
+        } catch (IOException exception) {
+            throw new IllegalStateException(exception);
         }
     }
 
@@ -97,6 +97,6 @@ public final class StubService {
 
     public void reset() {
         requests.clear();
-        behaviour = r -> Reply.ok("{\"service\":\"" + name + "\"}");
+        behaviour = request -> Reply.ok("{\"service\":\"" + name + "\"}");
     }
 }

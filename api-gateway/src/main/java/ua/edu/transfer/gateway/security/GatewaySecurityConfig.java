@@ -100,7 +100,7 @@ public class GatewaySecurityConfig {
                 .logout(logout -> logout.logoutSuccessHandler(rpLogout))
                 // do not store the "original request" in the session: otherwise every API 401 would create a session in Redis
                 .requestCache(cache -> cache.requestCache(NoOpServerRequestCache.getInstance()))
-                .exceptionHandling(e -> e.authenticationEntryPoint(entryPoint).accessDeniedHandler(problems));
+                .exceptionHandling(handling -> handling.authenticationEntryPoint(entryPoint).accessDeniedHandler(problems));
         return http.build();
     }
 

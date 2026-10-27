@@ -28,14 +28,14 @@ public class RateLimitConfig {
     @Bean
     @Primary
     RedisRateLimiter apiRateLimiter(GatewayProperties props) {
-        GatewayProperties.Limit l = props.rateLimits().api();
-        return new RedisRateLimiter(l.replenishRate(), l.burstCapacity());
+        GatewayProperties.Limit limit = props.rateLimits().api();
+        return new RedisRateLimiter(limit.replenishRate(), limit.burstCapacity());
     }
 
     @Bean
     RedisRateLimiter transferCreateRateLimiter(GatewayProperties props) {
-        GatewayProperties.Limit l = props.rateLimits().transferCreate();
-        return new RedisRateLimiter(l.replenishRate(), l.burstCapacity());
+        GatewayProperties.Limit limit = props.rateLimits().transferCreate();
+        return new RedisRateLimiter(limit.replenishRate(), limit.burstCapacity());
     }
 
     @Bean

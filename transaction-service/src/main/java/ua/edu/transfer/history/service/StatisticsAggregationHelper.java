@@ -33,13 +33,13 @@ final class StatisticsAggregationHelper {
 
     /** Initial $match: filters by account, currency and time range. */
     Document match(UUID accountId, String currency, Instant from, Instant to, Direction direction) {
-        Document m = new Document("accountId", accountId)
+        Document match = new Document("accountId", accountId)
                 .append("amount.currency", currency)
                 .append("bookedAt", doc("$gte", Date.from(from), "$lt", Date.from(to)));
         if (direction != null) {
-            m.append("direction", direction.name());
+            match.append("direction", direction.name());
         }
-        return new Document("$match", m);
+        return new Document("$match", match);
     }
 
     /** {$cond: [direction == X, amount.value, 0]}: a sum over one direction only. */
@@ -58,14 +58,14 @@ final class StatisticsAggregationHelper {
 
     List<CategoryTotal> categories(List<Document> pipeline) {
         List<CategoryTotal> result = new ArrayList<>();
-        for (Document d : run(pipeline)) {
-            result.add(toCategory(d));
+        for (Document document : run(pipeline)) {
+            result.add(toCategory(document));
         }
         return result;
     }
 
-    CategoryTotal toCategory(Document d) {
-        return new CategoryTotal(d.getString("_id"), money(d.get("total")), count(d));
+    CategoryTotal toCategory(Document document) {
+        return new CategoryTotal(document.getString("_id"), money(document.get("total")), count(document));
     }
 
     void validate(String currency, Instant from, Instant to) {
@@ -85,24 +85,24 @@ final class StatisticsAggregationHelper {
         BigDecimal result;
         if (value == null) {
             result = BigDecimal.ZERO;
-        } else if (value instanceof Decimal128 d) {
-            result = d.bigDecimalValue();
+        } else if (value instanceof Decimal128 decimal) {
+            result = decimal.bigDecimalValue();
         } else {
             result = new BigDecimal(value.toString());
         }
         return TransactionMapper.scale(result);
     }
 
-    long count(Document d) {
-        return ((Number) d.get("count")).longValue();
+    long count(Document document) {
+        return ((Number) document.get("count")).longValue();
     }
 
     /** A Document from key-value pairs; unlike Map.of it allows null and keeps the order. */
     Document doc(Object... kv) {
-        Document d = new Document();
-        for (int i = 0; i < kv.length; i += 2) {
-            d.append((String) kv[i], kv[i + 1]);
+        Document document = new Document();
+        for (int index = 0; index < kv.length; index += 2) {
+            document.append((String) kv[index], kv[index + 1]);
         }
-        return d;
+        return document;
     }
 }

@@ -134,7 +134,7 @@ class TransactionApiIntegrationTest {
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         CountDownLatch start = new CountDownLatch(1);
         List<Future<IngestResult>> futures = new ArrayList<>();
-        for (int i = 0; i < threads; i++) {
+        for (int index = 0; index < threads; index++) {
             futures.add(pool.submit(() -> {
                 start.await();
                 return service.ingest(request);
@@ -142,8 +142,8 @@ class TransactionApiIntegrationTest {
         }
         start.countDown();
         long created = 0;
-        for (Future<IngestResult> f : futures) {
-            if (f.get(30, TimeUnit.SECONDS).created()) created++;
+        for (Future<IngestResult> future : futures) {
+            if (future.get(30, TimeUnit.SECONDS).created()) created++;
         }
         pool.shutdown();
 
@@ -166,7 +166,7 @@ class TransactionApiIntegrationTest {
     void indexes_exist_andEventIdIsUnique() {
         List<IndexInfo> indexes = mongo.indexOps("transactions").getIndexInfo();
 
-        IndexInfo eventIdx = indexes.stream().filter(i -> i.getName().equals(MongoIndexInitializer.UNIQUE_EVENT_ID))
+        IndexInfo eventIdx = indexes.stream().filter(indexInfo -> indexInfo.getName().equals(MongoIndexInitializer.UNIQUE_EVENT_ID))
                 .findFirst().orElseThrow();
         assertTrue(eventIdx.isUnique());
         List<String> names = indexes.stream().map(IndexInfo::getName).toList();

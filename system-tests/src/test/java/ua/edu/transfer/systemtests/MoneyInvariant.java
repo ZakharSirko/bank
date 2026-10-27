@@ -46,23 +46,26 @@ final class MoneyInvariant {
             if (reserveMismatch.signum() != 0) {
                 problems.add(reserveMismatch + " account(s) where reserved differs from active reservations");
             }
-            for (Map.Entry<UUID, String> t : transfers.entrySet()) {
-                long credits = count(acc, "SELECT count(*) FROM ledger_entries WHERE transfer_id = ? AND direction = 'CREDIT'", t.getKey());
-                long debits = count(acc, "SELECT count(*) FROM ledger_entries WHERE transfer_id = ? AND direction = 'DEBIT'", t.getKey());
-                long held = count(acc, "SELECT count(*) FROM fund_reservations WHERE transfer_id = ? AND status = 'RESERVED'", t.getKey());
-                switch (t.getValue()) {
+            for (Map.Entry<UUID, String> transfer : transfers.entrySet()) {
+                long credits = count(acc,
+                        "SELECT count(*) FROM ledger_entries WHERE transfer_id = ? AND direction = 'CREDIT'", transfer.getKey());
+                long debits = count(acc,
+                        "SELECT count(*) FROM ledger_entries WHERE transfer_id = ? AND direction = 'DEBIT'", transfer.getKey());
+                long held = count(acc,
+                        "SELECT count(*) FROM fund_reservations WHERE transfer_id = ? AND status = 'RESERVED'", transfer.getKey());
+                switch (transfer.getValue()) {
                     case "COMPLETED" -> {
                         if (credits != 1 || debits != 1 || held != 0) {
-                            problems.add(t + ": credits=" + credits + " debits=" + debits + " held=" + held);
+                            problems.add(transfer + ": credits=" + credits + " debits=" + debits + " held=" + held);
                         }
                     }
                     case "REJECTED", "FAILED" -> {
                         if (credits != 0 || debits != 0 || held != 0) {
-                            problems.add(t + ": credits=" + credits + " debits=" + debits + " held=" + held);
+                            problems.add(transfer + ": credits=" + credits + " debits=" + debits + " held=" + held);
                         }
                     }
                     case "ACTION_REQUIRED" -> { } // outcome left to operator reconciliation; the money was checked in total above
-                    default -> problems.add(t + ": not settled");
+                    default -> problems.add(transfer + ": not settled");
                 }
             }
         }
@@ -71,19 +74,19 @@ final class MoneyInvariant {
 
     static Map<String, Long> countByStatus(Collection<String> statuses) {
         Map<String, Long> counts = new java.util.TreeMap<>();
-        statuses.forEach(s -> counts.merge(s, 1L, Long::sum));
+        statuses.forEach(status -> counts.merge(status, 1L, Long::sum));
         return counts;
     }
 
-    private static BigDecimal one(Connection c, String sql) throws SQLException {
-        try (PreparedStatement ps = c.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
+    private static BigDecimal one(Connection connection, String sql) throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
             rs.next();
             return rs.getBigDecimal(1);
         }
     }
 
-    private static long count(Connection c, String sql, UUID id) throws SQLException {
-        try (PreparedStatement ps = c.prepareStatement(sql)) {
+    private static long count(Connection connection, String sql, UUID id) throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setObject(1, id);
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();

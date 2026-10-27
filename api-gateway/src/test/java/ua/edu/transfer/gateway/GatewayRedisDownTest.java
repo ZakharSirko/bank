@@ -42,7 +42,7 @@ class GatewayRedisDownTest {
                 .configureClient().baseUrl("http://localhost:8088").responseTimeout(Duration.ofSeconds(20)).build();
         String user = bearer(UUID.randomUUID().toString(), "CLIENT");
 
-        for (int i = 0; i < 3; i++) { // burst = 1, but without Redis no limit applies
+        for (int attempt = 0; attempt < 3; attempt++) { // burst = 1, but without Redis no limit applies
             client.post().uri("/api/v1/transfers").header(HttpHeaders.AUTHORIZATION, user)
                     .contentType(MediaType.APPLICATION_JSON).bodyValue("{}").exchange()
                     .expectStatus().isOk();

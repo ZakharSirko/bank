@@ -46,7 +46,7 @@ class StatisticsCacheResilienceTest {
                                 """.formatted(UUID.randomUUID(), UUID.randomUUID(), account, CLIENT1)))
                 .andExpect(status().isCreated());
 
-        for (int i = 0; i < 2; i++) {
+        for (int attempt = 0; attempt < 2; attempt++) {
             mvc.perform(get("/api/v1/accounts/{a}/statistics/summary?" + period, account).with(client(CLIENT1)))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.totalDebit").value(42.0));

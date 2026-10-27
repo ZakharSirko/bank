@@ -63,8 +63,8 @@ final class Tokens implements AutoCloseable {
             SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID()).build(), claims);
             jwt.sign(new RSASSASigner(key));
             return jwt.serialize();
-        } catch (JOSEException e) {
-            throw new IllegalStateException(e);
+        } catch (JOSEException exception) {
+            throw new IllegalStateException(exception);
         }
     }
 

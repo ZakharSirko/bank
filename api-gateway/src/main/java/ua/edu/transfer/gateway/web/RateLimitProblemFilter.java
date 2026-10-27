@@ -60,7 +60,7 @@ public class RateLimitProblemFilter implements WebFilter, Ordered {
                 byte[] body;
                 try {
                     body = mapper.writeValueAsBytes(pd);
-                } catch (JsonProcessingException e) {
+                } catch (JsonProcessingException exception) {
                     return super.setComplete();
                 }
                 getHeaders().setContentType(MediaType.APPLICATION_PROBLEM_JSON);

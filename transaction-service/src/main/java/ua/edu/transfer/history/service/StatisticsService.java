@@ -45,11 +45,10 @@ public class StatisticsService {
                 aggregation.doc("$sort", aggregation.doc("_id", 1)));
 
         List<DailyTurnover> result = new ArrayList<>();
-        for (Document d : aggregation.run(pipeline)) {
-            result.add(new DailyTurnover(d.getString("_id"),
-                    aggregation.money(d.get("debit")),
-                    aggregation.money(d.get("credit")),
-                    aggregation.count(d)));
+        for (Document document : aggregation.run(pipeline)) {
+            result.add(new DailyTurnover(document.getString("_id"),
+                    aggregation.money(document.get("debit")), aggregation.money(document.get("credit")),
+                    aggregation.count(document)));
         }
         return result;
     }
@@ -79,9 +78,9 @@ public class StatisticsService {
                 aggregation.doc("$limit", limit));
 
         List<CounterpartyTotal> result = new ArrayList<>();
-        for (Document d : aggregation.run(pipeline)) {
-            result.add(new CounterpartyTotal(d.getString("_id"), d.getString("name"),
-                    aggregation.money(d.get("total")), aggregation.count(d)));
+        for (Document document : aggregation.run(pipeline)) {
+            result.add(new CounterpartyTotal(document.getString("_id"), document.getString("name"),
+                    aggregation.money(document.get("total")), aggregation.count(document)));
         }
         return result;
     }
@@ -132,14 +131,14 @@ public class StatisticsService {
         }
 
         List<CategoryTotal> categories = new ArrayList<>();
-        for (Document d : facet.getList("byCategory", Document.class, List.of())) {
-            categories.add(aggregation.toCategory(d));
+        for (Document document : facet.getList("byCategory", Document.class, List.of())) {
+            categories.add(aggregation.toCategory(document));
         }
 
         List<TransactionResponse> largest = new ArrayList<>();
-        for (Document d : facet.getList("largest", Document.class, List.of())) {
+        for (Document document : facet.getList("largest", Document.class, List.of())) {
             largest.add(TransactionMapper.toResponse(
-                    mongo.getConverter().read(TransactionRecord.class, d)));
+                    mongo.getConverter().read(TransactionRecord.class, document)));
         }
 
         return new StatementSummary(TransactionMapper.scale(debit), TransactionMapper.scale(credit),

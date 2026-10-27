@@ -123,7 +123,7 @@ final class BankStack implements AutoCloseable {
         }
         ImageFromDockerfile image = new ImageFromDockerfile("bank-systest-" + module, true)
                 .withFileFromPath("app.jar", jar)
-                .withDockerfileFromBuilder(b -> b.from("eclipse-temurin:21-jre")
+                .withDockerfileFromBuilder(dockerfile -> dockerfile.from("eclipse-temurin:21-jre")
                         .copy("app.jar", "/app/app.jar")
                         .entryPoint("java", "-XX:MaxRAMPercentage=75", "-jar", "/app/app.jar")
                         .build());
@@ -182,7 +182,7 @@ final class BankStack implements AutoCloseable {
                     if (result.getStdout().contains("\"UP\"")) {
                         return;
                     }
-                } catch (com.github.dockerjava.api.exception.ConflictException e) {
+                } catch (com.github.dockerjava.api.exception.ConflictException exception) {
                     // the container stopped between the state check and exec: the next iteration will show why
                 }
             } else if (state.getFinishedAt() != null && !state.getFinishedAt().startsWith("0001")
@@ -202,9 +202,9 @@ final class BankStack implements AutoCloseable {
 
     @Override
     public void close() {
-        for (GenericContainer<?> c : new GenericContainer<?>[]{fraud, transfer, account, toxiproxy, redis, kafka, postgres}) {
-            if (c != null) {
-                c.stop();
+        for (GenericContainer<?> container : new GenericContainer<?>[]{fraud, transfer, account, toxiproxy, redis, kafka, postgres}) {
+            if (container != null) {
+                container.stop();
             }
         }
         network.close();

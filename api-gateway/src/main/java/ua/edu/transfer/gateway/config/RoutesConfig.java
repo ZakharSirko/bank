@@ -55,45 +55,45 @@ public class RoutesConfig {
         URI fraud = props.services().fraud();
 
         return routes.routes()
-                .route("history", r -> r.order(1)
+                .route("history", route -> route.order(1)
                         .path("/api/v1/transactions", "/api/v1/transactions/**",
                                 "/api/v1/accounts/*/transactions", "/api/v1/accounts/*/transactions/**",
                                 "/api/v1/accounts/*/statistics/**")
-                        .filters(f -> api(f, TRANSACTION, apiRateLimiter, apiKeyResolver))
+                        .filters(filters -> api(filters, TRANSACTION, apiRateLimiter, apiKeyResolver))
                         .uri(transaction))
-                .route("transfer-create", r -> r.order(2)
+                .route("transfer-create", route -> route.order(2)
                         .method(HttpMethod.POST).and().path("/api/v1/transfers", "/api/v2/transfers", "/api/v3/transfers")
-                        .filters(f -> api(f, TRANSFER, transferCreateRateLimiter, transferCreateKeyResolver))
+                        .filters(filters -> api(filters, TRANSFER, transferCreateRateLimiter, transferCreateKeyResolver))
                         .uri(transfer))
-                .route("transfers", r -> r.order(3)
+                .route("transfers", route -> route.order(3)
                         .path("/api/v1/transfers", "/api/v1/transfers/**", "/api/v2/transfers", "/api/v3/transfers")
-                        .filters(f -> api(f, TRANSFER, apiRateLimiter, apiKeyResolver))
+                        .filters(filters -> api(filters, TRANSFER, apiRateLimiter, apiKeyResolver))
                         .uri(transfer))
-                .route("accounts", r -> r.order(4)
+                .route("accounts", route -> route.order(4)
                         .path("/api/v1/accounts", "/api/v1/accounts/**", "/api/v2/accounts", "/api/v2/accounts/**")
-                        .filters(f -> api(f, ACCOUNT, apiRateLimiter, apiKeyResolver))
+                        .filters(filters -> api(filters, ACCOUNT, apiRateLimiter, apiKeyResolver))
                         .uri(account))
-                .route("fraud", r -> r.order(5)
+                .route("fraud", route -> route.order(5)
                         .path("/api/v1/fraud/**")
-                        .filters(f -> api(f, FRAUD, apiRateLimiter, apiKeyResolver))
+                        .filters(filters -> api(filters, FRAUD, apiRateLimiter, apiKeyResolver))
                         .uri(fraud))
                 // service OpenAPI documents for the gateway's Swagger UI (public, like /v3/api-docs in the services themselves)
-                .route("docs-accounts-v1", r -> r.path("/docs/accounts/v1")
-                        .filters(f -> docs(f, "/v3/api-docs/v1")).uri(account))
-                .route("docs-accounts-v2", r -> r.path("/docs/accounts/v2")
-                        .filters(f -> docs(f, "/v3/api-docs/v2")).uri(account))
-                .route("docs-transfers", r -> r.path("/docs/transfers")
-                        .filters(f -> docs(f, "/v3/api-docs")).uri(transfer))
-                .route("docs-history", r -> r.path("/docs/history")
-                        .filters(f -> docs(f, "/v3/api-docs")).uri(transaction))
-                .route("docs-fraud", r -> r.path("/docs/fraud")
-                        .filters(f -> docs(f, "/v3/api-docs")).uri(fraud))
+                .route("docs-accounts-v1", route -> route.path("/docs/accounts/v1")
+                        .filters(filters -> docs(filters, "/v3/api-docs/v1")).uri(account))
+                .route("docs-accounts-v2", route -> route.path("/docs/accounts/v2")
+                        .filters(filters -> docs(filters, "/v3/api-docs/v2")).uri(account))
+                .route("docs-transfers", route -> route.path("/docs/transfers")
+                        .filters(filters -> docs(filters, "/v3/api-docs")).uri(transfer))
+                .route("docs-history", route -> route.path("/docs/history")
+                        .filters(filters -> docs(filters, "/v3/api-docs")).uri(transaction))
+                .route("docs-fraud", route -> route.path("/docs/fraud")
+                        .filters(filters -> docs(filters, "/v3/api-docs")).uri(fraud))
                 .build();
     }
 
-    private static GatewayFilterSpec api(GatewayFilterSpec f, String service,
+    private static GatewayFilterSpec api(GatewayFilterSpec filters, String service,
                                          RedisRateLimiter limiter, KeyResolver keyResolver) {
-        return f
+        return filters
                 // a failure, timeout or 502/503/504 of the service -> fallback with a ProblemDetail instead of a hanging client;
                 // a 4xx/500 of the service is a real answer: it passes through unchanged and does not open the breaker
                 .circuitBreaker(cb -> cb.setName(service)
@@ -116,8 +116,8 @@ public class RoutesConfig {
                 .dedupeResponseHeader(RequestIdWebFilter.HEADER, "RETAIN_FIRST");
     }
 
-    private static GatewayFilterSpec docs(GatewayFilterSpec f, String path) {
-        return f.setPath(path).removeRequestHeader("Cookie").removeRequestHeader("Authorization")
+    private static GatewayFilterSpec docs(GatewayFilterSpec filters, String path) {
+        return filters.setPath(path).removeRequestHeader("Cookie").removeRequestHeader("Authorization")
                 .dedupeResponseHeader(RequestIdWebFilter.HEADER, "RETAIN_FIRST");
     }
 }

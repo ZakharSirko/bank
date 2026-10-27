@@ -53,7 +53,7 @@ class StatisticsCacheKeysTest {
     void redisFailures_openSharedBreaker_thenVersionIsNotReadAtAll() {
         when(ops.get(anyString())).thenThrow(new RedisConnectionFailureException("Redis command timed out"));
 
-        for (int i = 0; i < 5; i++) {
+        for (int attempt = 0; attempt < 5; attempt++) {
             assertThat(keys.key(account, "UAH")).contains(":vx"); // unknown version -> unique key
         }
         assertThat(breaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);

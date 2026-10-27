@@ -69,27 +69,27 @@ abstract class SagaResilienceTest {
     Pair pair() throws Exception {
         UUID alice = UUID.randomUUID();
         UUID bob = UUID.randomUUID();
-        Pair p = new Pair(alice, bob, api.openAccount(alice), api.openAccount(bob));
-        api.deposit(p.aliceAccount(), "1000.00");
-        api.deposit(p.bobAccount(), "1000.00");
-        return p;
+        Pair pair = new Pair(alice, bob, api.openAccount(alice), api.openAccount(bob));
+        api.deposit(pair.aliceAccount(), "1000.00");
+        api.deposit(pair.bobAccount(), "1000.00");
+        return pair;
     }
 
-    /** n transfers back and forth between them, in parallel (4 threads). */
-    List<UUID> transfers(Pair p, int n) throws Exception {
+    /** {@code count} transfers back and forth between them, in parallel (4 threads). */
+    List<UUID> transfers(Pair pair, int count) throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(4);
         try {
             List<Future<UUID>> futures = new ArrayList<>();
-            for (int i = 0; i < n; i++) {
-                boolean fromAlice = i % 2 == 0;
-                String amount = (10 + i) + ".00";
+            for (int index = 0; index < count; index++) {
+                boolean fromAlice = index % 2 == 0;
+                String amount = (10 + index) + ".00";
                 futures.add(pool.submit(() -> fromAlice
-                        ? api.transfer(p.alice(), p.aliceAccount(), p.bobAccount(), amount)
-                        : api.transfer(p.bob(), p.bobAccount(), p.aliceAccount(), amount)));
+                        ? api.transfer(pair.alice(), pair.aliceAccount(), pair.bobAccount(), amount)
+                        : api.transfer(pair.bob(), pair.bobAccount(), pair.aliceAccount(), amount)));
             }
             List<UUID> ids = new ArrayList<>();
-            for (Future<UUID> f : futures) {
-                ids.add(f.get());
+            for (Future<UUID> future : futures) {
+                ids.add(future.get());
             }
             return ids;
         } finally {
@@ -113,13 +113,13 @@ abstract class SagaResilienceTest {
 
     /** How many transfers already reached a terminal state (proves the failure was real and hit mid-saga). */
     long settledCount(List<UUID> ids) throws Exception {
-        long n = 0;
+        long settled = 0;
         for (UUID id : ids) {
             if (BankApi.SETTLED.contains(api.status(id))) {
-                n++;
+                settled++;
             }
         }
-        return n;
+        return settled;
     }
 
     /** A 1 s delay on everything Kafka sends to clients: the saga becomes slow and a failure surely hits mid-saga. */
@@ -130,19 +130,19 @@ abstract class SagaResilienceTest {
     @Test
     @Order(1)
     void baseline_allTransfersComplete() throws Exception {
-        Pair p = pair();
-        Map<UUID, String> statuses = settleAndCheck("baseline", transfers(p, 10), Duration.ofSeconds(60));
+        Pair pair = pair();
+        Map<UUID, String> statuses = settleAndCheck("baseline", transfers(pair, 10), Duration.ofSeconds(60));
         assertThat(statuses.values()).containsOnly("COMPLETED");
     }
 
     @Test
     @Order(2)
     void kafkaLatency_slowsTheSagaButEveryTransferCompletes() throws Exception {
-        Pair p = pair();
+        Pair pair = pair();
         // 400 +- 200 ms per packet in both directions: every saga message (command, reply) is delayed
         stack.kafkaProxy.toxics().latency("kafka-latency-down", ToxicDirection.DOWNSTREAM, 400).setJitter(200);
         stack.kafkaProxy.toxics().latency("kafka-latency-up", ToxicDirection.UPSTREAM, 400).setJitter(200);
-        List<UUID> ids = transfers(p, 12);
+        List<UUID> ids = transfers(pair, 12);
 
         Map<UUID, String> statuses = settleAndCheck("kafka latency", ids, Duration.ofMinutes(3));
         assertThat(statuses.values()).containsOnly("COMPLETED");
@@ -151,10 +151,10 @@ abstract class SagaResilienceTest {
     @Test
     @Order(3)
     void kafkaOutage_midSaga_transfersCompleteAfterReconnect() throws Exception {
-        Pair p = pair();
+        Pair pair = pair();
         slowKafka();                               // every saga step takes longer than 300 ms: the cut surely hits mid-saga
         long t0 = System.nanoTime();
-        List<UUID> ids = transfers(p, 12);
+        List<UUID> ids = transfers(pair, 12);
         Thread.sleep(300);
         long t1 = System.nanoTime();
         // "cable to Kafka cut" for all services: data on existing connections stops (a timeout toxic of 0, the connection
@@ -176,9 +176,9 @@ abstract class SagaResilienceTest {
     @Test
     @Order(4)
     void accountDatabaseOutage_midSaga_noMoneyLost() throws Exception {
-        Pair p = pair();
+        Pair pair = pair();
         slowKafka();                               // every saga step takes longer than 300 ms: the cut surely hits mid-saga
-        List<UUID> ids = transfers(p, 12);
+        List<UUID> ids = transfers(pair, 12);
         Thread.sleep(300);
         stack.accountDbProxy.disable();            // account-service loses its database in the middle of reserve/credit/debit
         Thread.sleep(8_000);
@@ -193,9 +193,9 @@ abstract class SagaResilienceTest {
     @Test
     @Order(5)
     void redisOutage_cacheIsBypassed_transfersComplete() throws Exception {
-        Pair p = pair();
+        Pair pair = pair();
         stack.redisProxy.disable();
-        List<UUID> ids = transfers(p, 8);
+        List<UUID> ids = transfers(pair, 8);
 
         Map<UUID, String> statuses = settleAndCheck("redis outage", ids, Duration.ofMinutes(2));
         assertThat(statuses.values()).containsOnly("COMPLETED");
@@ -204,14 +204,14 @@ abstract class SagaResilienceTest {
     @Test
     @Order(6) // last: after a container restart its host port changes
     void accountServiceCrash_betweenCreditAndDebit_transferStillCompletes() throws Exception {
-        Pair p = pair();
+        Pair pair = pair();
         // the account-service database answers slowly: handling the next step (ConfirmDebit / SettleTransfer; in v2 the
         // reaction to its own Credited event) takes seconds, so the kill surely hits mid-step, whatever the delivery speed
         stack.accountDbProxy.toxics().latency("account-db-slow", ToxicDirection.DOWNSTREAM, 300);
         UUID crashed = null;
         Instant killedAt = null;
         for (int attempt = 0; attempt < 10 && crashed == null; attempt++) {
-            UUID id = api.transfer(p.alice(), p.aliceAccount(), p.bobAccount(), "77.00");
+            UUID id = api.transfer(pair.alice(), pair.aliceAccount(), pair.bobAccount(), "77.00");
             Instant deadline = Instant.now().plusSeconds(60);
             while (Instant.now().isBefore(deadline)) {
                 String status = api.status(id);
@@ -235,7 +235,7 @@ abstract class SagaResilienceTest {
         Map<UUID, String> statuses = settleAndCheck("account-service crash in " + midSettlementStatus(), List.of(crashed), Duration.ofMinutes(4));
         assertThat(statuses.get(crashed)).isEqualTo("COMPLETED");
         // proof that the kill hit mid-settlement: the debit was booked after the kill (during or after the restart)
-        try (var c = stack.db("account_db"); var st = c.prepareStatement(
+        try (var connection = stack.db("account_db"); var st = connection.prepareStatement(
                 "SELECT min(booked_at) FROM ledger_entries WHERE transfer_id = ? AND direction = 'DEBIT'")) {
             st.setObject(1, crashed);
             try (var rs = st.executeQuery()) {

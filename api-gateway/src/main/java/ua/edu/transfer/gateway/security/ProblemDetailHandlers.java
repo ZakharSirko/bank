@@ -50,8 +50,8 @@ public class ProblemDetailHandlers implements ServerAuthenticationEntryPoint, Se
         try {
             byte[] body = mapper.writeValueAsBytes(pd);
             return response.writeWith(Mono.just(response.bufferFactory().wrap(body)));
-        } catch (JsonProcessingException e) {
-            return Mono.error(e);
+        } catch (JsonProcessingException exception) {
+            return Mono.error(exception);
         }
     }
 }

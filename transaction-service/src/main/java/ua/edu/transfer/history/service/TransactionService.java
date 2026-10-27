@@ -87,25 +87,25 @@ public class TransactionService {
         return repository.findById(id).orElseThrow(() -> new TransactionNotFoundException(id));
     }
 
-    public Page<TransactionRecord> search(UUID accountId, TransactionFilter f, Pageable pageable) {
-        validateFilter(f);
+    public Page<TransactionRecord> search(UUID accountId, TransactionFilter filter, Pageable pageable) {
+        validateFilter(filter);
         Pageable bounded = boundedAndMapped(pageable);
 
         List<Criteria> conditions = new ArrayList<>();
         conditions.add(Criteria.where("accountId").is(accountId));
-        if (f.from() != null || f.to() != null) {
+        if (filter.from() != null || filter.to() != null) {
             Criteria time = Criteria.where("bookedAt");
-            if (f.from() != null) time = time.gte(f.from());
-            if (f.to() != null) time = time.lt(f.to());
+            if (filter.from() != null) time = time.gte(filter.from());
+            if (filter.to() != null) time = time.lt(filter.to());
             conditions.add(time);
         }
-        if (f.direction() != null) conditions.add(Criteria.where("direction").is(f.direction()));
-        if (f.category() != null) conditions.add(Criteria.where("category").is(f.category()));
-        if (f.currency() != null) conditions.add(Criteria.where("amount.currency").is(f.currency()));
-        if (f.minAmount() != null || f.maxAmount() != null) {
+        if (filter.direction() != null) conditions.add(Criteria.where("direction").is(filter.direction()));
+        if (filter.category() != null) conditions.add(Criteria.where("category").is(filter.category()));
+        if (filter.currency() != null) conditions.add(Criteria.where("amount.currency").is(filter.currency()));
+        if (filter.minAmount() != null || filter.maxAmount() != null) {
             Criteria amount = Criteria.where("amount.value");
-            if (f.minAmount() != null) amount = amount.gte(f.minAmount());
-            if (f.maxAmount() != null) amount = amount.lte(f.maxAmount());
+            if (filter.minAmount() != null) amount = amount.gte(filter.minAmount());
+            if (filter.maxAmount() != null) amount = amount.lte(filter.maxAmount());
             conditions.add(amount);
         }
 
@@ -115,14 +115,14 @@ public class TransactionService {
                 () -> mongo.count(Query.of(query).limit(-1).skip(-1), TransactionRecord.class));
     }
 
-    private static void validateFilter(TransactionFilter f) {
-        if (f.from() != null && f.to() != null && !f.from().isBefore(f.to())) {
+    private static void validateFilter(TransactionFilter filter) {
+        if (filter.from() != null && filter.to() != null && !filter.from().isBefore(filter.to())) {
             throw new InvalidRequestException("'from' must be before 'to'");
         }
-        if (f.minAmount() != null && f.maxAmount() != null && f.minAmount().compareTo(f.maxAmount()) > 0) {
+        if (filter.minAmount() != null && filter.maxAmount() != null && filter.minAmount().compareTo(filter.maxAmount()) > 0) {
             throw new InvalidRequestException("minAmount must not be greater than maxAmount");
         }
-        if (f.currency() != null && !f.currency().matches("[A-Z]{3}")) {
+        if (filter.currency() != null && !filter.currency().matches("[A-Z]{3}")) {
             throw new InvalidRequestException("currency must be a 3-letter ISO code");
         }
     }
@@ -131,13 +131,13 @@ public class TransactionService {
     private static Pageable boundedAndMapped(Pageable pageable) {
         int size = Math.min(pageable.getPageSize(), PageResponse.MAX_PAGE_SIZE);
         List<Sort.Order> orders = new ArrayList<>();
-        pageable.getSort().forEach(o -> {
-            String path = SORTABLE.get(o.getProperty());
+        pageable.getSort().forEach(order -> {
+            String path = SORTABLE.get(order.getProperty());
             if (path == null) {
-                throw new InvalidRequestException("Sorting by '" + o.getProperty()
+                throw new InvalidRequestException("Sorting by '" + order.getProperty()
                         + "' is not supported. Allowed: " + SORTABLE.keySet());
             }
-            orders.add(new Sort.Order(o.getDirection(), path));
+            orders.add(new Sort.Order(order.getDirection(), path));
         });
         if (orders.isEmpty()) {
             orders.add(Sort.Order.desc("bookedAt"));

@@ -106,9 +106,9 @@ class TransactionControllerTest {
         }
 
         void reset() {
-            onIngest = r -> { throw new UnsupportedOperationException("ingest is not stubbed"); };
+            onIngest = request -> { throw new UnsupportedOperationException("ingest is not stubbed"); };
             onGet = id -> { throw new UnsupportedOperationException("get is not stubbed"); };
-            onSearch = (a, f, p) -> { throw new UnsupportedOperationException("search is not stubbed"); };
+            onSearch = (accountId, filter, pageable) -> { throw new UnsupportedOperationException("search is not stubbed"); };
         }
 
         @Override
@@ -149,7 +149,7 @@ class TransactionControllerTest {
     @Test
     void ingest_newEvent_returns201_withLocation() throws Exception {
         TransactionRecord rec = sample();
-        service.onIngest = r -> new IngestResult(rec, true);
+        service.onIngest = request -> new IngestResult(rec, true);
 
         mvc.perform(post("/api/v1/transactions").contentType(MediaType.APPLICATION_JSON)
                         .content(body(rec.eventId(), "1000.00")))
@@ -162,7 +162,7 @@ class TransactionControllerTest {
     @Test
     void ingest_duplicate_returns200_withReplayHeader() throws Exception {
         TransactionRecord rec = sample();
-        service.onIngest = r -> new IngestResult(rec, false);
+        service.onIngest = request -> new IngestResult(rec, false);
 
         mvc.perform(post("/api/v1/transactions").contentType(MediaType.APPLICATION_JSON)
                         .content(body(rec.eventId(), "1000.00")))
@@ -172,7 +172,7 @@ class TransactionControllerTest {
 
     @Test
     void ingest_sameEventIdDifferentPayload_returns409() throws Exception {
-        service.onIngest = r -> { throw new ConflictException("eventId already used"); };
+        service.onIngest = request -> { throw new ConflictException("eventId already used"); };
 
         mvc.perform(post("/api/v1/transactions").contentType(MediaType.APPLICATION_JSON)
                         .content(body(UUID.randomUUID(), "5.00")))
@@ -212,7 +212,7 @@ class TransactionControllerTest {
 
     @Test
     void list_returnsPageEnvelope() throws Exception {
-        service.onSearch = (a, f, p) -> new PageImpl<>(List.of(sample()), PageRequest.of(0, 20), 1);
+        service.onSearch = (accountId, filter, pageable) -> new PageImpl<>(List.of(sample()), PageRequest.of(0, 20), 1);
 
         mvc.perform(get("/api/v1/accounts/{id}/transactions", UUID.randomUUID()))
                 .andExpect(status().isOk())
@@ -223,7 +223,7 @@ class TransactionControllerTest {
 
     @Test
     void list_invalidFilter_returns400() throws Exception {
-        service.onSearch = (a, f, p) -> { throw new InvalidRequestException("'from' must be before 'to'"); };
+        service.onSearch = (accountId, filter, pageable) -> { throw new InvalidRequestException("'from' must be before 'to'"); };
 
         mvc.perform(get("/api/v1/accounts/{id}/transactions?from=2026-10-02T00:00:00Z&to=2026-10-01T00:00:00Z",
                         UUID.randomUUID()))

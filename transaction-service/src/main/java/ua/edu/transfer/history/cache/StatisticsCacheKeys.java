@@ -70,12 +70,12 @@ public class StatisticsCacheKeys {
             if (cb != null && permitted) {
                 cb.onSuccess(System.nanoTime() - start, TimeUnit.NANOSECONDS);
             }
-        } catch (RuntimeException e) {
+        } catch (RuntimeException exception) {
             if (cb != null && permitted) {
-                cb.onError(System.nanoTime() - start, TimeUnit.NANOSECONDS, e);
+                cb.onError(System.nanoTime() - start, TimeUnit.NANOSECONDS, exception);
             }
             // Redis unavailable: old aggregations may be served until the TTL.
-            log.warn("Statistics cache of account {} not invalidated, may be stale up to TTL: {}", accountId, e.toString());
+            log.warn("Statistics cache of account {} not invalidated, may be stale up to TTL: {}", accountId, exception.toString());
         }
     }
 
@@ -86,14 +86,14 @@ public class StatisticsCacheKeys {
         }
         long start = System.nanoTime();
         try {
-            String v = redis.getObject().opsForValue().get(VERSION_KEY_PREFIX + accountId);
+            String version = redis.getObject().opsForValue().get(VERSION_KEY_PREFIX + accountId);
             if (cb != null) {
                 cb.onSuccess(System.nanoTime() - start, TimeUnit.NANOSECONDS);
             }
-            return v == null ? "0" : v;
-        } catch (RuntimeException e) {
+            return version == null ? "0" : version;
+        } catch (RuntimeException exception) {
             if (cb != null) {
-                cb.onError(System.nanoTime() - start, TimeUnit.NANOSECONDS, e);
+                cb.onError(System.nanoTime() - start, TimeUnit.NANOSECONDS, exception);
             }
             return unknownVersion();
         }

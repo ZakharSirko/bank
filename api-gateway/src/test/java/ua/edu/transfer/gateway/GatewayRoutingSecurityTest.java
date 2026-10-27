@@ -97,21 +97,21 @@ class GatewayRoutingSecurityTest {
                 {"/api/v1/transfers?status=COMPLETED", "transfer"},
                 {"/api/v1/fraud/checks?decision=REVIEW", "fraud"},
                 {"/api/v1/fraud/blocklist", "fraud"}};
-        for (String[] c : cases) {
+        for (String[] routeCase : cases) {
             ACCOUNT.reset();
             TRANSFER.reset();
             TRANSACTION.reset();
             FRAUD.reset();
-            client.get().uri(c[0]).header(HttpHeaders.AUTHORIZATION, CLIENT1).exchange()
+            client.get().uri(routeCase[0]).header(HttpHeaders.AUTHORIZATION, CLIENT1).exchange()
                     .expectStatus().isOk()
-                    .expectBody().jsonPath("$.service").isEqualTo(c[1]);
-            StubService target = switch (c[1]) {
+                    .expectBody().jsonPath("$.service").isEqualTo(routeCase[1]);
+            StubService target = switch (routeCase[1]) {
                 case "account" -> ACCOUNT;
                 case "transfer" -> TRANSFER;
                 case "fraud" -> FRAUD;
                 default -> TRANSACTION;
             };
-            expectRoutedTo(target, "GET", c[0]);
+            expectRoutedTo(target, "GET", routeCase[0]);
         }
     }
 
@@ -125,11 +125,11 @@ class GatewayRoutingSecurityTest {
                 .exchange()
                 .expectStatus().isOk();
 
-        StubService.Recorded r = TRANSFER.last();
-        assertThat(r.header("Authorization")).isEqualTo(CLIENT1);
-        assertThat(r.header("Idempotency-Key")).isEqualTo("k-1");
-        assertThat(r.header("Cookie")).as("session cookie is gateway-internal").isNull();
-        assertThat(r.header("X-Request-Id")).isNotBlank();
+        StubService.Recorded recorded = TRANSFER.last();
+        assertThat(recorded.header("Authorization")).isEqualTo(CLIENT1);
+        assertThat(recorded.header("Idempotency-Key")).isEqualTo("k-1");
+        assertThat(recorded.header("Cookie")).as("session cookie is gateway-internal").isNull();
+        assertThat(recorded.header("X-Request-Id")).isNotBlank();
     }
 
     // ---------- authentication ----------
@@ -196,7 +196,7 @@ class GatewayRoutingSecurityTest {
     private WebTestClient sessionClient() {
         ClientRegistration keycloak = registrations.findByRegistrationId("keycloak").block();
         return client.mutateWith(mockOAuth2Login().clientRegistration(keycloak)
-                .attributes(a -> a.put("sub", "11111111-1111-1111-1111-111111111111")));
+                .attributes(attributes -> attributes.put("sub", "11111111-1111-1111-1111-111111111111")));
     }
 
     // ---------- CORS ----------
@@ -227,7 +227,7 @@ class GatewayRoutingSecurityTest {
                 .header(HttpHeaders.AUTHORIZATION, CLIENT1).exchange()
                 .expectStatus().isOk()
                 .expectHeader().values(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN,
-                        v -> assertThat(v).containsExactly("http://localhost:3000"));
+                        values -> assertThat(values).containsExactly("http://localhost:3000"));
     }
 
     // ---------- X-Request-Id ----------
@@ -236,7 +236,8 @@ class GatewayRoutingSecurityTest {
     void requestId_isKeptWhenValid_generatedOtherwise_andSentBoth_ways() {
         client.get().uri("/api/v1/accounts").header(HttpHeaders.AUTHORIZATION, CLIENT1)
                 .header("X-Request-Id", "req-12345678").exchange()
-                .expectHeader().values("X-Request-Id", v -> assertThat(v).containsExactly("req-12345678")); // no duplicate from the service
+                .expectHeader().values("X-Request-Id",
+                        values -> assertThat(values).containsExactly("req-12345678")); // no duplicate from the service
         assertThat(ACCOUNT.last().header("X-Request-Id")).isEqualTo("req-12345678");
 
         client.get().uri("/api/v1/accounts").header(HttpHeaders.AUTHORIZATION, CLIENT1)
@@ -265,7 +266,7 @@ class GatewayRoutingSecurityTest {
     void transferCreation_isRateLimitedPerUser_withSeparateBucketFromReads() {
         double limitedBefore = meters.counter("bank.gateway.rate.limited", "route", "transfer-create").count();
         String user = bearer(UUID.randomUUID().toString(), "CLIENT");
-        for (int i = 0; i < 3; i++) {
+        for (int attempt = 0; attempt < 3; attempt++) {
             client.post().uri("/api/v1/transfers").header(HttpHeaders.AUTHORIZATION, user)
                     .contentType(MediaType.APPLICATION_JSON).bodyValue("{}").exchange()
                     .expectStatus().isOk();

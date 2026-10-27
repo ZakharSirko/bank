@@ -70,10 +70,10 @@ class GatewayResilienceTest {
     }
 
     private static int freePort() {
-        try (ServerSocket s = new ServerSocket(0)) {
-            return s.getLocalPort();
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
+        try (ServerSocket socket = new ServerSocket(0)) {
+            return socket.getLocalPort();
+        } catch (IOException exception) {
+            throw new IllegalStateException(exception);
         }
     }
 
@@ -90,7 +90,7 @@ class GatewayResilienceTest {
 
     @Test
     void slowService_gives504_andPostIsNotRetried() {
-        ACCOUNT.respond(r -> new StubService.Reply(200, "{}", 2_500));
+        ACCOUNT.respond(request -> new StubService.Reply(200, "{}", 2_500));
 
         long start = System.nanoTime();
         client.post().uri("/api/v1/accounts").header(HttpHeaders.AUTHORIZATION, USER)
@@ -106,7 +106,7 @@ class GatewayResilienceTest {
     @Test
     void get_isRetriedOnTransient503_andSucceeds() {
         AtomicInteger calls = new AtomicInteger();
-        ACCOUNT.respond(r -> calls.incrementAndGet() == 1
+        ACCOUNT.respond(request -> calls.incrementAndGet() == 1
                 ? new StubService.Reply(503, "", 0)
                 : StubService.Reply.ok("{\"service\":\"account\"}"));
 
@@ -118,9 +118,9 @@ class GatewayResilienceTest {
 
     @Test
     void failingService_opensCircuit_thenRequestsAreRejectedWithoutReachingIt() {
-        TRANSFER.respond(r -> new StubService.Reply(503, "", 0));
+        TRANSFER.respond(request -> new StubService.Reply(503, "", 0));
 
-        for (int i = 0; i < 4; i++) { // POST: no retry, each request is one call and one error
+        for (int attempt = 0; attempt < 4; attempt++) { // POST: no retry, each request is one call and one error
             client.post().uri("/api/v1/transfers").header(HttpHeaders.AUTHORIZATION, USER)
                     .contentType(MediaType.APPLICATION_JSON).bodyValue("{}").exchange()
                     .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
@@ -129,7 +129,7 @@ class GatewayResilienceTest {
 
         client.get().uri("/api/v1/transfers/x").header(HttpHeaders.AUTHORIZATION, USER).exchange()
                 .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
-                .expectBody().jsonPath("$.detail").value(d -> assertThat((String) d).contains("circuit breaker is open"));
+                .expectBody().jsonPath("$.detail").value(detail -> assertThat((String) detail).contains("circuit breaker is open"));
         assertThat(TRANSFER.requests()).as("open circuit short-circuits calls").hasSize(reached);
 
         client.get().uri("/actuator/circuitbreakers").header(HttpHeaders.AUTHORIZATION, ADMIN).exchange()
@@ -139,7 +139,7 @@ class GatewayResilienceTest {
 
     @Test
     void clientErrors_passThrough_unchanged() {
-        ACCOUNT.respond(r -> new StubService.Reply(404, "{\"title\":\"Account not found\"}", 0));
+        ACCOUNT.respond(request -> new StubService.Reply(404, "{\"title\":\"Account not found\"}", 0));
 
         client.get().uri("/api/v1/accounts/42").header(HttpHeaders.AUTHORIZATION, USER).exchange()
                 .expectStatus().isNotFound()

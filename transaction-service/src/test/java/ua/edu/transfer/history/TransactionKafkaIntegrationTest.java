@@ -137,8 +137,8 @@ class TransactionKafkaIntegrationTest {
                 ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
         try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
             consumer.subscribe(List.of(topic + ".DLT"));
-            for (ConsumerRecord<String, String> r : consumer.poll(Duration.ofSeconds(5))) {
-                if (payload.equals(r.value())) return true;
+            for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofSeconds(5))) {
+                if (payload.equals(record.value())) return true;
             }
             return false;
         }

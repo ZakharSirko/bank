@@ -28,8 +28,8 @@ final class ResilienceResults {
                     String.valueOf(statuses.getOrDefault("FAILED", 0L)), String.format(java.util.Locale.ROOT, "%.1f", settleSeconds),
                     String.valueOf(violations)) + System.lineSeparator();
             Files.writeString(FILE, line, StandardOpenOption.APPEND);
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
+        } catch (IOException exception) {
+            throw new IllegalStateException(exception);
         }
     }
 }
