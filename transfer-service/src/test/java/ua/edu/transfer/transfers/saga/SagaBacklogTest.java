@@ -21,9 +21,9 @@ class SagaBacklogTest {
         SagaProperties props = new SagaProperties(Duration.ofSeconds(10), 5, Duration.ofMinutes(2), 50,
                 Duration.ofSeconds(60), maxInFlight);
         when(jdbc.queryForObject(anyString(), eq(Long.class))).thenReturn(inFlight);
-        SagaBacklog b = new SagaBacklog(jdbc, props, new SimpleMeterRegistry());
-        b.refresh();
-        return b;
+        SagaBacklog backlog = new SagaBacklog(jdbc, props, new SimpleMeterRegistry());
+        backlog.refresh();
+        return backlog;
     }
 
     @Test
@@ -44,10 +44,10 @@ class SagaBacklogTest {
 
     @Test
     void databaseUnavailable_keepsTheLastKnownValue() {
-        SagaBacklog b = backlog(500, 300);
+        SagaBacklog backlog = backlog(500, 300);
         when(jdbc.queryForObject(anyString(), eq(Long.class)))
                 .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("down"));
-        b.refresh();
-        assertThat(b.inFlight()).isEqualTo(300);
+        backlog.refresh();
+        assertThat(backlog.inFlight()).isEqualTo(300);
     }
 }

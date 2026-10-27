@@ -30,6 +30,6 @@ public final class TestJwt {
     }
 
     private static RequestPostProcessor user(UUID id, String role) {
-        return jwt().jwt(j -> j.subject(id.toString())).authorities(new SimpleGrantedAuthority(role));
+        return jwt().jwt(token -> token.subject(id.toString())).authorities(new SimpleGrantedAuthority(role));
     }
 }

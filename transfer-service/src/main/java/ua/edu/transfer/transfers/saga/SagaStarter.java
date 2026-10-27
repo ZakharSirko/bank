@@ -30,29 +30,29 @@ public class SagaStarter {
     }
 
     public record Plan(TransferStatus initialStatus, Consumer<Transfer> decoration) {
-        public void apply(Transfer t) {
-            decoration.accept(t);
+        public void apply(Transfer transfer) {
+            decoration.accept(transfer);
         }
     }
 
     public Plan plan(SagaVersion version, UUID initiatorId, CreateTransferRequest request) {
         if (version != SagaVersion.PARALLEL) {
-            return new Plan(TransferStatus.FRAUD_CHECK, t -> { });
+            return new Plan(TransferStatus.FRAUD_CHECK, transfer -> { });
         }
         boolean known = initiatorId != null && transfers.knownRecipient(initiatorId, request.destinationAccountId());
         RassSaga.Choice choice = rass.choose(request.amount().value(), request.amount().currency(), known);
         return new Plan(choice.initialStatus(),
-                t -> t.decideMode(choice.mode(), choice.risk(), choice.bucket(), choice.reason()));
+                transfer -> transfer.decideMode(choice.mode(), choice.risk(), choice.bucket(), choice.reason()));
     }
 
-    public void start(Transfer t) {
-        recorder.created(t);
-        switch (t.getSagaVersion()) {
-            case CHOREOGRAPHY -> choreography.start(t);
-            case PARALLEL -> rass.start(t);
+    public void start(Transfer transfer) {
+        recorder.created(transfer);
+        switch (transfer.getSagaVersion()) {
+            case CHOREOGRAPHY -> choreography.start(transfer);
+            case PARALLEL -> rass.start(transfer);
             default -> {
-                messenger.publishCreated(t);
-                messenger.sendCommandFor(t, 0);
+                messenger.publishCreated(transfer);
+                messenger.sendCommandFor(transfer, 0);
             }
         }
     }

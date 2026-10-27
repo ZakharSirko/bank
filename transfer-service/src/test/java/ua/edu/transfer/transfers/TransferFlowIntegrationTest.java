@@ -104,8 +104,8 @@ class TransferFlowIntegrationTest {
 
     /** Feeds participant replies to the orchestrator one by one, each with a new messageId. */
     private void drive(UUID id, SagaMessageType... messages) {
-        for (SagaMessageType m : messages) {
-            assertEquals(HandleResult.APPLIED, saga.handle(UUID.randomUUID(), id, m, null), "message " + m);
+        for (SagaMessageType message : messages) {
+            assertEquals(HandleResult.APPLIED, saga.handle(UUID.randomUUID(), id, message, null), "message " + message);
         }
     }
 
@@ -181,7 +181,7 @@ class TransferFlowIntegrationTest {
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         CountDownLatch start = new CountDownLatch(1);
         List<Future<CreateResult>> futures = new ArrayList<>();
-        for (int i = 0; i < threads; i++) {
+        for (int index = 0; index < threads; index++) {
             futures.add(pool.submit(() -> {
                 start.await();
                 return commands.create(TestJwt.CLIENT1, "race-key", request);
@@ -190,10 +190,10 @@ class TransferFlowIntegrationTest {
         start.countDown();
         long created = 0;
         Set<UUID> ids = new HashSet<>();
-        for (Future<CreateResult> f : futures) {
-            CreateResult r = f.get(30, TimeUnit.SECONDS);
-            if (r.created()) created++;
-            ids.add(r.transfer().getId());
+        for (Future<CreateResult> future : futures) {
+            CreateResult result = future.get(30, TimeUnit.SECONDS);
+            if (result.created()) created++;
+            ids.add(result.transfer().getId());
         }
         pool.shutdown();
 
@@ -225,16 +225,16 @@ class TransferFlowIntegrationTest {
                                        amount, currency, status, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, now(), now())
                 """;
-        UUID a = UUID.randomUUID();
-        UUID b = UUID.randomUUID();
+        UUID sourceId = UUID.randomUUID();
+        UUID destinationId = UUID.randomUUID();
         assertThrows(DataIntegrityViolationException.class,
-                () -> jdbc.update(sql, UUID.randomUUID(), "c1", a, b, new BigDecimal("-1"), "UAH", "FRAUD_CHECK"));
+                () -> jdbc.update(sql, UUID.randomUUID(), "c1", sourceId, destinationId, new BigDecimal("-1"), "UAH", "FRAUD_CHECK"));
         assertThrows(DataIntegrityViolationException.class,
-                () -> jdbc.update(sql, UUID.randomUUID(), "c2", a, b, new BigDecimal("1"), "UAH", "BOGUS"));
+                () -> jdbc.update(sql, UUID.randomUUID(), "c2", sourceId, destinationId, new BigDecimal("1"), "UAH", "BOGUS"));
         assertThrows(DataIntegrityViolationException.class,
-                () -> jdbc.update(sql, UUID.randomUUID(), "c3", a, a, new BigDecimal("1"), "UAH", "FRAUD_CHECK"));
+                () -> jdbc.update(sql, UUID.randomUUID(), "c3", sourceId, sourceId, new BigDecimal("1"), "UAH", "FRAUD_CHECK"));
         assertThrows(DataIntegrityViolationException.class,
-                () -> jdbc.update(sql, UUID.randomUUID(), "c4", a, b, new BigDecimal("1"), "XXX", "FRAUD_CHECK"));
+                () -> jdbc.update(sql, UUID.randomUUID(), "c4", sourceId, destinationId, new BigDecimal("1"), "XXX", "FRAUD_CHECK"));
     }
 
     // ---------- queries ----------
@@ -242,8 +242,8 @@ class TransferFlowIntegrationTest {
     @Test
     void list_filtersPaginatesAndSorts() throws Exception {
         UUID source = UUID.randomUUID();
-        for (int i = 1; i <= 5; i++) {
-            commands.create(TestJwt.CLIENT1, "list-" + i, request(source, UUID.randomUUID(), i + ".00"));
+        for (int index = 1; index <= 5; index++) {
+            commands.create(TestJwt.CLIENT1, "list-" + index, request(source, UUID.randomUUID(), index + ".00"));
         }
         commands.create(TestJwt.CLIENT1, "list-other", request(UUID.randomUUID(), UUID.randomUUID(), "99.00"));
 
@@ -298,16 +298,16 @@ class TransferFlowIntegrationTest {
 
     @Test
     void saga_commandsAreRoutedToTheRightAccountsAndTopics() {
-        Transfer t = commands.create(TestJwt.CLIENT1, "route", request(UUID.randomUUID(), UUID.randomUUID(), "10.00")).transfer();
-        drive(t.getId(), FRAUD_APPROVED, FUNDS_RESERVED);
+        Transfer transfer = commands.create(TestJwt.CLIENT1, "route", request(UUID.randomUUID(), UUID.randomUUID(), "10.00")).transfer();
+        drive(transfer.getId(), FRAUD_APPROVED, FUNDS_RESERVED);
 
         Map<String, Object> reserve = jdbc.queryForMap(
                 "SELECT topic, message_key FROM outbox_events WHERE event_type = 'ReserveFunds'");
         Map<String, Object> credit = jdbc.queryForMap(
                 "SELECT topic, message_key FROM outbox_events WHERE event_type = 'CreditBeneficiary'");
         assertEquals("account.commands", reserve.get("topic"));
-        assertEquals(t.getSourceAccountId().toString(), reserve.get("message_key"));
-        assertEquals(t.getDestinationAccountId().toString(), credit.get("message_key"));
+        assertEquals(transfer.getSourceAccountId().toString(), reserve.get("message_key"));
+        assertEquals(transfer.getDestinationAccountId().toString(), credit.get("message_key"));
     }
 
     @Test
@@ -320,9 +320,9 @@ class TransferFlowIntegrationTest {
         assertTrue(outboxTypes().contains("ReleaseFunds"));
 
         drive(id, FUNDS_RELEASED);
-        Transfer t = transfers.findById(id).orElseThrow();
-        assertEquals(TransferStatus.FAILED, t.getStatus());
-        assertEquals("BENEFICIARY_BLOCKED", t.getReason());
+        Transfer transfer = transfers.findById(id).orElseThrow();
+        assertEquals(TransferStatus.FAILED, transfer.getStatus());
+        assertEquals("BENEFICIARY_BLOCKED", transfer.getReason());
         assertEquals("TransferFailed", outboxTypes().get(outboxTypes().size() - 1));
     }
 
@@ -347,10 +347,10 @@ class TransferFlowIntegrationTest {
 
         assertEquals(HandleResult.APPLIED, saga.handle(UUID.randomUUID(), id, DEBIT_FAILED, "NO_RESERVATION"));
 
-        Transfer t = transfers.findById(id).orElseThrow();
-        assertEquals(TransferStatus.ACTION_REQUIRED, t.getStatus());
-        assertEquals("DEBIT_FAILED:NO_RESERVATION", t.getReason());
-        assertNull(t.getNextRetryAt(), "terminal state: the timeout scanner leaves it alone");
+        Transfer transfer = transfers.findById(id).orElseThrow();
+        assertEquals(TransferStatus.ACTION_REQUIRED, transfer.getStatus());
+        assertEquals("DEBIT_FAILED:NO_RESERVATION", transfer.getReason());
+        assertNull(transfer.getNextRetryAt(), "terminal state: the timeout scanner leaves it alone");
         assertEquals("TransferActionRequired", outboxTypes().get(outboxTypes().size() - 1));
         assertEquals(List.of("FRAUD_CHECK", "RESERVING", "CREDITING", "COMPLETING", "ACTION_REQUIRED"), historyOf(id));
     }
@@ -363,9 +363,9 @@ class TransferFlowIntegrationTest {
 
         assertEquals(HandleResult.APPLIED, saga.handle(UUID.randomUUID(), id, RELEASE_FAILED, "DEBIT_ALREADY_CONFIRMED"));
 
-        Transfer t = transfers.findById(id).orElseThrow();
-        assertEquals(TransferStatus.ACTION_REQUIRED, t.getStatus());
-        assertEquals("RELEASE_FAILED:DEBIT_ALREADY_CONFIRMED", t.getReason());
+        Transfer transfer = transfers.findById(id).orElseThrow();
+        assertEquals(TransferStatus.ACTION_REQUIRED, transfer.getStatus());
+        assertEquals("RELEASE_FAILED:DEBIT_ALREADY_CONFIRMED", transfer.getReason());
     }
 
     @Test
@@ -446,10 +446,10 @@ class TransferFlowIntegrationTest {
 
         assertEquals(1, saga.retryDueTransfers());
 
-        Transfer t = transfers.findById(id).orElseThrow();
-        assertEquals(1, t.getAttempts());
-        assertEquals(TransferStatus.FRAUD_CHECK, t.getStatus());
-        assertTrue(t.getNextRetryAt().isAfter(java.time.Instant.now()), "the next check is in the future");
+        Transfer transfer = transfers.findById(id).orElseThrow();
+        assertEquals(1, transfer.getAttempts());
+        assertEquals(TransferStatus.FRAUD_CHECK, transfer.getStatus());
+        assertTrue(transfer.getNextRetryAt().isAfter(java.time.Instant.now()), "the next check is in the future");
 
         List<String> payloads = jdbc.queryForList(
                 "SELECT payload FROM outbox_events WHERE event_type = 'CheckFraud' ORDER BY id", String.class);
@@ -475,9 +475,9 @@ class TransferFlowIntegrationTest {
         UUID id = newTransfer();
         exhaust(id);
 
-        Transfer t = transfers.findById(id).orElseThrow();
-        assertEquals(TransferStatus.MANUAL_REVIEW, t.getStatus());
-        assertEquals("FRAUD_UNAVAILABLE", t.getReason());
+        Transfer transfer = transfers.findById(id).orElseThrow();
+        assertEquals(TransferStatus.MANUAL_REVIEW, transfer.getStatus());
+        assertEquals("FRAUD_UNAVAILABLE", transfer.getReason());
     }
 
     @Test
@@ -496,12 +496,12 @@ class TransferFlowIntegrationTest {
         drive(id, FRAUD_APPROVED, FUNDS_RESERVED);
         exhaust(id);
 
-        Transfer t = transfers.findById(id).orElseThrow();
-        assertEquals(TransferStatus.ACTION_REQUIRED, t.getStatus());
-        assertEquals("CREDITING_UNCONFIRMED", t.getReason());
+        Transfer transfer = transfers.findById(id).orElseThrow();
+        assertEquals(TransferStatus.ACTION_REQUIRED, transfer.getStatus());
+        assertEquals("CREDITING_UNCONFIRMED", transfer.getReason());
         assertFalse(outboxTypes().contains("ReleaseFunds"), "the credit outcome is unknown: the reservation is not released");
         assertEquals("TransferActionRequired", outboxTypes().get(outboxTypes().size() - 1));
-        assertNull(t.getNextRetryAt());
+        assertNull(transfer.getNextRetryAt());
     }
 
     @Test
@@ -520,7 +520,7 @@ class TransferFlowIntegrationTest {
 
     private List<String> commandIds(String commandType) {
         return jdbc.queryForList("SELECT payload FROM outbox_events WHERE event_type = ? ORDER BY id", String.class, commandType)
-                .stream().map(p -> (String) com.jayway.jsonpath.JsonPath.read(p, "$.commandId")).toList();
+                .stream().map(payload -> (String) com.jayway.jsonpath.JsonPath.read(payload, "$.commandId")).toList();
     }
 
     @Test
@@ -532,10 +532,10 @@ class TransferFlowIntegrationTest {
 
         saga.resolve(id, TransferResolution.Action.COMPLETE, "credit confirmed in account-service", TestJwt.OPERATOR);
 
-        Transfer t = transfers.findById(id).orElseThrow();
-        assertEquals(TransferStatus.CREDITING, t.getStatus());
-        assertEquals("MANUAL_COMPLETE", t.getReason());
-        assertNotNull(t.getNextRetryAt(), "waiting for the participant's reply again, with a timeout");
+        Transfer transfer = transfers.findById(id).orElseThrow();
+        assertEquals(TransferStatus.CREDITING, transfer.getStatus());
+        assertEquals("MANUAL_COMPLETE", transfer.getReason());
+        assertNotNull(transfer.getNextRetryAt(), "waiting for the participant's reply again, with a timeout");
         List<String> credits = commandIds("CreditBeneficiary");
         assertEquals(2, credits.size());
         assertNotEquals(credits.get(0), credits.get(1), "a new round, a new commandId; otherwise the participant drops it as a duplicate");
@@ -562,9 +562,9 @@ class TransferFlowIntegrationTest {
         assertEquals(1, commandIds("ReleaseFunds").size(), "ReleaseFunds of the new round");
 
         drive(id, FUNDS_RELEASED);
-        Transfer t = transfers.findById(id).orElseThrow();
-        assertEquals(TransferStatus.FAILED, t.getStatus());
-        assertEquals("MANUAL_ROLLBACK", t.getReason());
+        Transfer transfer = transfers.findById(id).orElseThrow();
+        assertEquals(TransferStatus.FAILED, transfer.getStatus());
+        assertEquals("MANUAL_ROLLBACK", transfer.getReason());
     }
 
     @Test

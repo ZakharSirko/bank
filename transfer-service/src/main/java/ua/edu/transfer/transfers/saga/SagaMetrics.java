@@ -29,47 +29,48 @@ public class SagaMetrics {
         this.registry = registry;
     }
 
-    static String version(Transfer t) {
-        return t.getSagaVersion().api();
+    static String version(Transfer transfer) {
+        return transfer.getSagaVersion().api();
     }
 
-    static String mode(Transfer t) {
-        return t.getSagaMode() == null ? "none" : t.getSagaMode().toLowerCase();
+    static String mode(Transfer transfer) {
+        return transfer.getSagaMode() == null ? "none" : transfer.getSagaMode().toLowerCase();
     }
 
-    void transition(Transfer t, TransferStatus from, TransferStatus to, Instant at) {
+    void transition(Transfer transfer, TransferStatus from, TransferStatus to, Instant at) {
         Counter.builder("bank.transfer.transitions")
                 .description("State transitions of the transfer saga")
                 .tag("from", from == null ? "NEW" : from.name())
                 .tag("to", to.name())
-                .tag("saga_version", version(t))
-                .tag("saga_mode", mode(t))
+                .tag("saga_version", version(transfer))
+                .tag("saga_mode", mode(transfer))
                 .register(registry)
                 .increment();
         if (to == TransferStatus.COMPENSATING) {
             Counter.builder("bank.transfer.compensations").description("Entries into compensation (reservation release)")
-                    .tag("saga_version", version(t)).tag("saga_mode", mode(t)).register(registry).increment();
+                    .tag("saga_version", version(transfer)).tag("saga_mode", mode(transfer)).register(registry).increment();
         }
-        if (to.isTerminal() && t.getCreatedAt() != null && t.getCompletedAt() != null && t.getCompletedAt().equals(at)) {
+        if (to.isTerminal() && transfer.getCreatedAt() != null && transfer.getCompletedAt() != null
+                && transfer.getCompletedAt().equals(at)) {
             Timer.builder("bank.transfer.saga.duration")
                     .description("Saga duration from transfer creation to a terminal state")
                     .tag("status", to.name())
-                    .tag("saga_version", version(t))
-                    .tag("saga_mode", mode(t))
+                    .tag("saga_version", version(transfer))
+                    .tag("saga_mode", mode(transfer))
                     .register(registry)
-                    .record(Duration.between(t.getCreatedAt(), at));
+                    .record(Duration.between(transfer.getCreatedAt(), at));
         }
     }
 
-    void wastedReservation(Transfer t) {
+    void wastedReservation(Transfer transfer) {
         Counter.builder("bank.transfer.wasted.reservations")
                 .description("v3: a speculative reservation released because of a fraud refusal or review")
-                .tag("saga_version", version(t)).tag("saga_mode", mode(t)).register(registry).increment();
+                .tag("saga_version", version(transfer)).tag("saga_mode", mode(transfer)).register(registry).increment();
     }
 
-    void message(Transfer t, String type) {
+    void message(Transfer transfer, String type) {
         Counter.builder("bank.saga.messages").description("Saga Kafka messages sent by transfer-service")
-                .tag("type", type).tag("saga_version", version(t)).tag("saga_mode", mode(t))
+                .tag("type", type).tag("saga_version", version(transfer)).tag("saga_mode", mode(transfer))
                 .register(registry).increment();
     }
 

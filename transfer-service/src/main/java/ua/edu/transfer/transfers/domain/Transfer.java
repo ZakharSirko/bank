@@ -113,22 +113,22 @@ public class Transfer {
     public static Transfer create(SagaVersion version, TransferStatus initialStatus, UUID initiatorId, String idempotencyKey,
                                   UUID sourceAccountId, UUID destinationAccountId, BigDecimal amount, CurrencyCode currency,
                                   String description, Instant now, Instant firstRetryAt) {
-        Transfer t = new Transfer();
-        t.sagaVersion = version;
-        t.id = UUID.randomUUID();
-        t.idempotencyKey = idempotencyKey;
-        t.initiatorId = initiatorId;
-        t.sourceAccountId = sourceAccountId;
-        t.destinationAccountId = destinationAccountId;
-        t.amount = amount;
-        t.currency = currency;
-        t.description = description;
-        t.status = initialStatus;
-        t.attempts = 0;
-        t.nextRetryAt = firstRetryAt;
-        t.createdAt = now;
-        t.updatedAt = now;
-        return t;
+        Transfer transfer = new Transfer();
+        transfer.sagaVersion = version;
+        transfer.id = UUID.randomUUID();
+        transfer.idempotencyKey = idempotencyKey;
+        transfer.initiatorId = initiatorId;
+        transfer.sourceAccountId = sourceAccountId;
+        transfer.destinationAccountId = destinationAccountId;
+        transfer.amount = amount;
+        transfer.currency = currency;
+        transfer.description = description;
+        transfer.status = initialStatus;
+        transfer.attempts = 0;
+        transfer.nextRetryAt = firstRetryAt;
+        transfer.createdAt = now;
+        transfer.updatedAt = now;
+        return transfer;
     }
 
     public void moveTo(TransferStatus to, String reason, Instant now, Instant nextRetryAt) {
@@ -180,9 +180,9 @@ public class Transfer {
         this.updatedAt = now;
     }
 
-    private static String abbreviate(String s) {
-        if (s == null) return null;
-        return s.length() <= REASON_MAX ? s : s.substring(0, REASON_MAX);
+    private static String abbreviate(String text) {
+        if (text == null) return null;
+        return text.length() <= REASON_MAX ? text : text.substring(0, REASON_MAX);
     }
 
     public UUID getId() { return id; }

@@ -42,7 +42,7 @@ class SchedulerIsolationIntegrationTest {
         scheduler.schedule(() -> {                                   // "long cleanup"
             try {
                 release.await(5, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
+            } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
             }
         }, Instant.now());

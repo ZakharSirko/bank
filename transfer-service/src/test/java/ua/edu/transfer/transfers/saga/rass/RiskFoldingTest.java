@@ -12,48 +12,48 @@ class RiskFoldingTest {
 
     private static final double A0 = 1;
     private static final double B0 = 9;
-    private static final double G = 0.99;
+    private static final double GAMMA = 0.99;
 
     @Test
     void foldedBatches_equalSequentialUpdates_forAnySplit() {
         Random random = new Random(42);
         for (int trial = 0; trial < 200; trial++) {
             double[] start = {A0 + random.nextDouble() * 50, B0 + random.nextDouble() * 200};
-            int n = 1 + random.nextInt(400);
-            boolean[] xs = new boolean[n];
-            for (int i = 0; i < n; i++) {
-                xs[i] = random.nextDouble() < 0.1;
+            int count = 1 + random.nextInt(400);
+            boolean[] xs = new boolean[count];
+            for (int index = 0; index < count; index++) {
+                xs[index] = random.nextDouble() < 0.1;
             }
             // one by one: alpha <- alpha0 + gamma*(alpha - alpha0) + x, beta <- beta0 + gamma*(beta - beta0) + (1 - x)
-            double a = start[0];
-            double b = start[1];
-            for (boolean x : xs) {
-                a = A0 + G * (a - A0) + (x ? 1 : 0);
-                b = B0 + G * (b - B0) + (x ? 0 : 1);
+            double alpha = start[0];
+            double beta = start[1];
+            for (boolean failure : xs) {
+                alpha = A0 + GAMMA * (alpha - A0) + (failure ? 1 : 0);
+                beta = B0 + GAMMA * (beta - B0) + (failure ? 0 : 1);
             }
             // in batches of random sizes, each folded separately, then the batches folded together
             RiskEstimator.Folded total = RiskEstimator.Folded.EMPTY;
-            int i = 0;
-            while (i < n) {
+            int offset = 0;
+            while (offset < count) {
                 int size = 1 + random.nextInt(50);
                 RiskEstimator.Folded chunk = RiskEstimator.Folded.EMPTY;
-                for (int j = i; j < Math.min(n, i + size); j++) {
-                    chunk = chunk.add(xs[j], G);
+                for (int index = offset; index < Math.min(count, offset + size); index++) {
+                    chunk = chunk.add(xs[index], GAMMA);
                 }
-                total = total.then(chunk, G);
-                i += size;
+                total = total.then(chunk, GAMMA);
+                offset += size;
             }
-            double[] folded = total.applyTo(start, A0, B0, G);
+            double[] folded = total.applyTo(start, A0, B0, GAMMA);
 
-            assertThat(total.n()).isEqualTo(n);
-            assertThat(folded[0]).isCloseTo(a, within(1e-9 * Math.max(1, a)));
-            assertThat(folded[1]).isCloseTo(b, within(1e-9 * Math.max(1, b)));
+            assertThat(total.count()).isEqualTo(count);
+            assertThat(folded[0]).isCloseTo(alpha, within(1e-9 * Math.max(1, alpha)));
+            assertThat(folded[1]).isCloseTo(beta, within(1e-9 * Math.max(1, beta)));
         }
     }
 
     @Test
     void emptyFold_changesNothing() {
-        double[] ab = RiskEstimator.Folded.EMPTY.applyTo(new double[]{3.5, 40}, A0, B0, G);
+        double[] ab = RiskEstimator.Folded.EMPTY.applyTo(new double[]{3.5, 40}, A0, B0, GAMMA);
         assertThat(ab).containsExactly(3.5, 40.0);
     }
 }

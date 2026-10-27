@@ -36,46 +36,48 @@ public class ChoreographySaga {
         this.props = props;
     }
 
-    void start(Transfer t) {
-        messenger.publishCreated(t);
-        messenger.publishChoreography(t, ChoreographyEvent.TRANSFER_REQUESTED, null);
+    void start(Transfer transfer) {
+        messenger.publishCreated(transfer);
+        messenger.publishChoreography(transfer, ChoreographyEvent.TRANSFER_REQUESTED, null);
     }
 
     /** Projects a participant event onto the transfer status. */
-    HandleResult project(Transfer t, SagaMessageType type, String reason) {
-        TransferStatus base = stalledFrom(t).orElse(t.getStatus());
+    HandleResult project(Transfer transfer, SagaMessageType type, String reason) {
+        TransferStatus base = stalledFrom(transfer).orElse(transfer.getStatus());
         Optional<TransferStatus> next = SagaTransitions.next(base, type);
         if (next.isEmpty()) {
-            log.info("Event {} ignored for transfer {} [v2]: not expected in status {}", type, t.getId(), t.getStatus());
+            log.info("Event {} ignored for transfer {} [v2]: not expected in status {}", type, transfer.getId(), transfer.getStatus());
             return HandleResult.IGNORED;
         }
-        recorder.move(t, next.get(), TransferSagaService.effectiveReason(t, type, next.get(), reason), deadline(next.get()));
+        recorder.move(transfer, next.get(), TransferSagaService.effectiveReason(transfer, type, next.get(), reason), deadline(next.get()));
         return HandleResult.APPLIED;
     }
 
     /**
      * Operator decision: an event for the participants (ReviewApproved starts the reservation in account-service) and the new status.
      */
-    void review(Transfer t, SagaMessageType type, String comment) {
-        TransferStatus next = SagaTransitions.next(t.getStatus(), type).orElseThrow();
-        recorder.move(t, next, TransferSagaService.effectiveReason(t, type, next, comment), deadline(next));
-        messenger.publishChoreography(t, type == SagaMessageType.REVIEW_APPROVED
+    void review(Transfer transfer, SagaMessageType type, String comment) {
+        TransferStatus next = SagaTransitions.next(transfer.getStatus(), type).orElseThrow();
+        recorder.move(transfer, next, TransferSagaService.effectiveReason(transfer, type, next, comment), deadline(next));
+        messenger.publishChoreography(transfer, type == SagaMessageType.REVIEW_APPROVED
                 ? ChoreographyEvent.REVIEW_APPROVED : ChoreographyEvent.REVIEW_REJECTED, comment);
     }
 
     /** Watchdog: no events for too long. Only marks the transfer for an operator; it does not steer any step. */
-    void stall(Transfer t) {
-        log.warn("Transfer {} [v2] has had no events in {} for {}", t.getId(), t.getStatus(), props.choreographyStallTimeout());
-        recorder.move(t, TransferStatus.ACTION_REQUIRED, STALLED + t.getStatus().name(), null);
+    void stall(Transfer transfer) {
+        log.warn("Transfer {} [v2] has had no events in {} for {}", transfer.getId(), transfer.getStatus(),
+                props.choreographyStallTimeout());
+        recorder.move(transfer, TransferStatus.ACTION_REQUIRED, STALLED + transfer.getStatus().name(), null);
     }
 
     private Instant deadline(TransferStatus status) {
         return status.isWaitingForParticipant() ? Instant.now().plus(props.choreographyStallTimeout()) : null;
     }
 
-    private static Optional<TransferStatus> stalledFrom(Transfer t) {
-        if (t.getStatus() == TransferStatus.ACTION_REQUIRED && t.getReason() != null && t.getReason().startsWith(STALLED)) {
-            return Optional.of(TransferStatus.valueOf(t.getReason().substring(STALLED.length())));
+    private static Optional<TransferStatus> stalledFrom(Transfer transfer) {
+        if (transfer.getStatus() == TransferStatus.ACTION_REQUIRED && transfer.getReason() != null
+                && transfer.getReason().startsWith(STALLED)) {
+            return Optional.of(TransferStatus.valueOf(transfer.getReason().substring(STALLED.length())));
         }
         return Optional.empty();
     }

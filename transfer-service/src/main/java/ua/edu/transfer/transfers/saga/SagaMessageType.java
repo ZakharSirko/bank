@@ -38,7 +38,7 @@ public enum SagaMessageType {
      */
     public static Optional<SagaMessageType> fromParticipantWire(String wireName) {
         return Arrays.stream(values())
-                .filter(t -> t.fromParticipant && t.wireName.equals(wireName))
+                .filter(type -> type.fromParticipant && type.wireName.equals(wireName))
                 .findFirst();
     }
 }

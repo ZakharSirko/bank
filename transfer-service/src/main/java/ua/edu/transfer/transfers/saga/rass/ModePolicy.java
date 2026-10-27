@@ -48,35 +48,36 @@ public final class ModePolicy {
         return new Decision(expectedLoss < gain ? SPECULATIVE : CONSERVATIVE, "THOMPSON " + detail);
     }
 
-    /** Beta(a, b) as X / (X + Y), X ~ Gamma(a), Y ~ Gamma(b). */
-    static double sampleBeta(double a, double b, RandomGenerator rng) {
-        double x = sampleGamma(a, rng);
-        double y = sampleGamma(b, rng);
-        return x / (x + y);
+    /** Beta(alpha, beta) as X / (X + Y), X ~ Gamma(alpha), Y ~ Gamma(beta). */
+    static double sampleBeta(double alpha, double beta, RandomGenerator rng) {
+        double alphaDraw = sampleGamma(alpha, rng);
+        double betaDraw = sampleGamma(beta, rng);
+        return alphaDraw / (alphaDraw + betaDraw);
     }
 
-    /** Gamma(k, 1) by Marsaglia-Tsang; for k &lt; 1 via Gamma(k + 1) * U^(1/k). */
-    static double sampleGamma(double k, RandomGenerator rng) {
-        if (k < 1) {
-            return sampleGamma(k + 1, rng) * Math.pow(rng.nextDouble(), 1 / k);
+    /** Gamma(shape, 1) by Marsaglia-Tsang (d = shiftedShape, c = spread); for shape &lt; 1 via Gamma(shape + 1) * U^(1/shape). */
+    static double sampleGamma(double shape, RandomGenerator rng) {
+        if (shape < 1) {
+            return sampleGamma(shape + 1, rng) * Math.pow(rng.nextDouble(), 1 / shape);
         }
-        double d = k - 1.0 / 3;
-        double c = 1 / Math.sqrt(9 * d);
+        double shiftedShape = shape - 1.0 / 3;
+        double spread = 1 / Math.sqrt(9 * shiftedShape);
         while (true) {
-            double z = rng.nextGaussian();
-            double v = 1 + c * z;
-            if (v <= 0) {
+            double normal = rng.nextGaussian();
+            double candidate = 1 + spread * normal;
+            if (candidate <= 0) {
                 continue;
             }
-            v = v * v * v;
-            double u = rng.nextDouble();
-            if (u < 1 - 0.0331 * z * z * z * z || Math.log(u) < 0.5 * z * z + d * (1 - v + Math.log(v))) {
-                return d * v;
+            candidate = candidate * candidate * candidate;
+            double uniform = rng.nextDouble();
+            if (uniform < 1 - 0.0331 * normal * normal * normal * normal
+                    || Math.log(uniform) < 0.5 * normal * normal + shiftedShape * (1 - candidate + Math.log(candidate))) {
+                return shiftedShape * candidate;
             }
         }
     }
 
-    public static Decision decide(RassProperties.Mode mode, double p, double compensationCostMs, double latencyGainMs,
+    public static Decision decide(RassProperties.Mode mode, double riskEstimate, double compensationCostMs, double latencyGainMs,
                                   double lambda, double epsilon, DoubleSupplier random) {
         switch (mode) {
             case ALWAYS_SPECULATIVE:
@@ -89,7 +90,7 @@ public final class ModePolicy {
         if (epsilon > 0 && random.getAsDouble() < epsilon) {
             return new Decision(random.getAsDouble() < 0.5 ? SPECULATIVE : CONSERVATIVE, "EXPLORATION");
         }
-        double expectedLoss = p * compensationCostMs;
+        double expectedLoss = riskEstimate * compensationCostMs;
         double gain = lambda * latencyGainMs;
         String detail = String.format(java.util.Locale.ROOT, "pC=%.0f%s%.0f", expectedLoss,
                 expectedLoss < gain ? "<" : ">=", gain);

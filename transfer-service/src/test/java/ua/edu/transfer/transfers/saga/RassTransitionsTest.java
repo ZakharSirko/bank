@@ -13,13 +13,13 @@ import static ua.edu.transfer.transfers.saga.SagaMessageType.*;
 /** The v3 (RASS) state machine in both modes: plain unit tests, no Spring, no database. */
 class RassTransitionsTest {
 
-    private static Step step(TransferStatus status, String fraud, String funds, SagaMessageType m, String reason) {
-        return RassTransitions.next(new State(status, fraud, funds), m, reason)
-                .orElseThrow(() -> new AssertionError(status + " + " + m + " must be a valid transition"));
+    private static Step step(TransferStatus status, String fraud, String funds, SagaMessageType message, String reason) {
+        return RassTransitions.next(new State(status, fraud, funds), message, reason)
+                .orElseThrow(() -> new AssertionError(status + " + " + message + " must be a valid transition"));
     }
 
-    private static Step step(Step previous, SagaMessageType m, String reason) {
-        return step(previous.status(), previous.fraud(), previous.funds(), m, reason);
+    private static Step step(Step previous, SagaMessageType message, String reason) {
+        return step(previous.status(), previous.fraud(), previous.funds(), message, reason);
     }
 
     // ---------- SPECULATIVE ----------
@@ -132,8 +132,8 @@ class RassTransitionsTest {
     @Test
     void terminalStatesIgnoreEverything() {
         for (TransferStatus status : List.of(COMPLETED, REJECTED, FAILED)) {
-            for (SagaMessageType m : SagaMessageType.values()) {
-                assertTrue(RassTransitions.next(new State(status, APPROVED, RESERVED), m, null).isEmpty(), status + " + " + m);
+            for (SagaMessageType message : SagaMessageType.values()) {
+                assertTrue(RassTransitions.next(new State(status, APPROVED, RESERVED), message, null).isEmpty(), status + " + " + message);
             }
         }
     }

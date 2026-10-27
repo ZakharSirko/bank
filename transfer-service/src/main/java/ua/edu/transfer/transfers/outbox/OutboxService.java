@@ -40,8 +40,8 @@ public class OutboxService {
             event.setTraceparent(tracing.currentTraceparent());
             repository.save(event);
             events.publishEvent(OutboxEnqueued.INSTANCE); // the publisher wakes up after the commit
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Cannot serialize " + eventType, e);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("Cannot serialize " + eventType, exception);
         }
     }
 }

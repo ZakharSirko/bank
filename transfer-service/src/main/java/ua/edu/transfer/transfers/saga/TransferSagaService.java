@@ -72,48 +72,48 @@ public class TransferSagaService {
             log.warn("Message {} ({}) refers to unknown transfer {}", messageId, type, transferId);
             return HandleResult.UNKNOWN_TRANSFER;
         }
-        Transfer t = found.get();
+        Transfer transfer = found.get();
 
         if (!processed.markProcessed(CONSUMER, messageId)) {
             log.info("Duplicate message {} ({}) for transfer {} skipped", messageId, type, transferId);
             return HandleResult.DUPLICATE;
         }
-        if (t.getSagaVersion() == SagaVersion.PARALLEL) {
-            return rass.handle(t, type, reason);
+        if (transfer.getSagaVersion() == SagaVersion.PARALLEL) {
+            return rass.handle(transfer, type, reason);
         }
-        if (t.getSagaVersion() == SagaVersion.CHOREOGRAPHY) {
+        if (transfer.getSagaVersion() == SagaVersion.CHOREOGRAPHY) {
             log.info("Reply {} ignored for transfer {}: v2 is driven by choreography events", type, transferId);
             return HandleResult.IGNORED;
         }
 
-        Optional<TransferStatus> next = SagaTransitions.next(t.getStatus(), type);
+        Optional<TransferStatus> next = SagaTransitions.next(transfer.getStatus(), type);
         if (next.isEmpty()) {
-            log.info("Message {} ignored for transfer {}: not expected in status {}", type, transferId, t.getStatus());
+            log.info("Message {} ignored for transfer {}: not expected in status {}", type, transferId, transfer.getStatus());
             return HandleResult.IGNORED;
         }
-        transition(t, next.get(), effectiveReason(t, type, next.get(), reason));
+        transition(transfer, next.get(), effectiveReason(transfer, type, next.get(), reason));
         return HandleResult.APPLIED;
     }
 
     /** Operator decision for a transfer in MANUAL_REVIEW. */
     @Transactional
     public Transfer review(UUID transferId, ReviewDecision decision, String comment) {
-        Transfer t = transfers.lockById(transferId).orElseThrow(() -> new TransferNotFoundException(transferId));
-        if (t.getStatus() != TransferStatus.MANUAL_REVIEW) {
-            throw new ConflictException("Transfer is in status " + t.getStatus()
+        Transfer transfer = transfers.lockById(transferId).orElseThrow(() -> new TransferNotFoundException(transferId));
+        if (transfer.getStatus() != TransferStatus.MANUAL_REVIEW) {
+            throw new ConflictException("Transfer is in status " + transfer.getStatus()
                     + "; review is possible only in MANUAL_REVIEW");
         }
         SagaMessageType type = decision == ReviewDecision.APPROVE
                 ? SagaMessageType.REVIEW_APPROVED : SagaMessageType.REVIEW_REJECTED;
-        switch (t.getSagaVersion()) {
-            case CHOREOGRAPHY -> choreography.review(t, type, comment);
-            case PARALLEL -> rass.operator(t, type, comment == null || comment.isBlank() ? type.name() : comment);
+        switch (transfer.getSagaVersion()) {
+            case CHOREOGRAPHY -> choreography.review(transfer, type, comment);
+            case PARALLEL -> rass.operator(transfer, type, comment == null || comment.isBlank() ? type.name() : comment);
             default -> {
-                TransferStatus next = SagaTransitions.next(t.getStatus(), type).orElseThrow();
-                transition(t, next, effectiveReason(t, type, next, comment));
+                TransferStatus next = SagaTransitions.next(transfer.getStatus(), type).orElseThrow();
+                transition(transfer, next, effectiveReason(transfer, type, next, comment));
             }
         }
-        return t;
+        return transfer;
     }
 
     /** v2: a choreography participant event -> transfer status (projection). */
@@ -136,26 +136,26 @@ public class TransferSagaService {
      */
     @Transactional
     public Transfer resolve(UUID transferId, TransferResolution.Action action, String comment, UUID operatorId) {
-        Transfer t = transfers.lockById(transferId).orElseThrow(() -> new TransferNotFoundException(transferId));
-        if (t.getStatus() != TransferStatus.ACTION_REQUIRED) {
-            throw new ConflictException("Transfer is in status " + t.getStatus()
+        Transfer transfer = transfers.lockById(transferId).orElseThrow(() -> new TransferNotFoundException(transferId));
+        if (transfer.getStatus() != TransferStatus.ACTION_REQUIRED) {
+            throw new ConflictException("Transfer is in status " + transfer.getStatus()
                     + "; manual resolution is possible only in ACTION_REQUIRED");
         }
-        if (t.getSagaVersion() == SagaVersion.CHOREOGRAPHY) {
+        if (transfer.getSagaVersion() == SagaVersion.CHOREOGRAPHY) {
             // choreography has no coordinator to repeat steps: only manual reconciliation and correction
             throw new ConflictException("Manual resolution is not available for v2 (choreography) transfers");
         }
         SagaMessageType type = action == TransferResolution.Action.COMPLETE
                 ? SagaMessageType.MANUAL_COMPLETE : SagaMessageType.MANUAL_ROLLBACK;
-        resolutions.save(new TransferResolution(t.getId(), action, operatorId, comment, t.getReason(), Instant.now()));
-        audit.info("Transfer {} {} by {} (was {}): {}", t.getId(), action, operatorId, t.getReason(), comment);
-        t.startNewCommandRound();
-        if (t.getSagaVersion() == SagaVersion.PARALLEL) {
-            rass.operator(t, type, null);
+        resolutions.save(new TransferResolution(transfer.getId(), action, operatorId, comment, transfer.getReason(), Instant.now()));
+        audit.info("Transfer {} {} by {} (was {}): {}", transfer.getId(), action, operatorId, transfer.getReason(), comment);
+        transfer.startNewCommandRound();
+        if (transfer.getSagaVersion() == SagaVersion.PARALLEL) {
+            rass.operator(transfer, type, null);
         } else {
-            transition(t, SagaTransitions.next(t.getStatus(), type).orElseThrow(), type.name());
+            transition(transfer, SagaTransitions.next(transfer.getStatus(), type).orElseThrow(), type.name());
         }
-        return t;
+        return transfer;
     }
 
     @Transactional(readOnly = true)
@@ -171,26 +171,26 @@ public class TransferSagaService {
     @Transactional
     public int retryDueTransfers() {
         List<Transfer> due = transfers.lockDueForRetry(Instant.now(), props.scanBatchSize());
-        for (Transfer t : due) {
-            switch (t.getSagaVersion()) {
-                case CHOREOGRAPHY -> choreography.stall(t);
-                case PARALLEL -> rass.retryOrEscalate(t, props.maxAttempts(), backoff(t.getAttempts() + 1));
-                default -> retryOrEscalate(t);
+        for (Transfer transfer : due) {
+            switch (transfer.getSagaVersion()) {
+                case CHOREOGRAPHY -> choreography.stall(transfer);
+                case PARALLEL -> rass.retryOrEscalate(transfer, props.maxAttempts(), backoff(transfer.getAttempts() + 1));
+                default -> retryOrEscalate(transfer);
             }
         }
         return due.size();
     }
 
-    private void retryOrEscalate(Transfer t) {
-        if (t.getAttempts() < props.maxAttempts()) {
-            int attempt = t.getAttempts() + 1;
+    private void retryOrEscalate(Transfer transfer) {
+        if (transfer.getAttempts() < props.maxAttempts()) {
+            int attempt = transfer.getAttempts() + 1;
             Instant now = Instant.now();
-            t.scheduleRetry(now, now.plus(backoff(attempt)));
-            messenger.sendCommandFor(t, attempt);
+            transfer.scheduleRetry(now, now.plus(backoff(attempt)));
+            messenger.sendCommandFor(transfer, attempt);
             log.warn("No reply for transfer {} in status {}: command re-sent (attempt {}/{})",
-                    t.getId(), t.getStatus(), attempt, props.maxAttempts());
+                    transfer.getId(), transfer.getStatus(), attempt, props.maxAttempts());
         } else {
-            escalate(t);
+            escalate(transfer);
         }
     }
 
@@ -198,27 +198,27 @@ public class TransferSagaService {
      * What to do when there is still no reply after the retries. Rule: roll back automatically only what is safe to roll
      * back; when the outcome is unknown, do not guess, hand the transfer to an operator.
      */
-    private void escalate(Transfer t) {
-        log.error("Transfer {} stuck in {} after {} attempts", t.getId(), t.getStatus(), t.getAttempts());
-        switch (t.getStatus()) {
+    private void escalate(Transfer transfer) {
+        log.error("Transfer {} stuck in {} after {} attempts", transfer.getId(), transfer.getStatus(), transfer.getAttempts());
+        switch (transfer.getStatus()) {
             // Fraud check unavailable: fallback policy "manual review" (NFR-05); no money has moved yet.
-            case FRAUD_CHECK -> transition(t, TransferStatus.MANUAL_REVIEW, "FRAUD_UNAVAILABLE");
+            case FRAUD_CHECK -> transition(transfer, TransferStatus.MANUAL_REVIEW, "FRAUD_UNAVAILABLE");
             // The reservation may have succeeded with the reply lost: release it (ReleaseFunds is idempotent).
-            case RESERVING -> transition(t, TransferStatus.COMPENSATING, "RESERVE_TIMEOUT");
+            case RESERVING -> transition(transfer, TransferStatus.COMPENSATING, "RESERVE_TIMEOUT");
             // Credit / debit / release: the participant's state is unknown.
             // A rollback could double the money, so the saga stops here and goes to reconciliation.
             case CREDITING, COMPLETING, COMPENSATING ->
-                    transition(t, TransferStatus.ACTION_REQUIRED, t.getStatus().name() + "_UNCONFIRMED");
+                    transition(transfer, TransferStatus.ACTION_REQUIRED, transfer.getStatus().name() + "_UNCONFIRMED");
             default -> { }
         }
     }
 
-    private void transition(Transfer t, TransferStatus to, String reason) {
-        recorder.move(t, to, reason, to.isWaitingForParticipant() ? Instant.now().plus(backlog.stepTimeout()) : null);
-        messenger.sendCommandFor(t, 0);
+    private void transition(Transfer transfer, TransferStatus to, String reason) {
+        recorder.move(transfer, to, reason, to.isWaitingForParticipant() ? Instant.now().plus(backlog.stepTimeout()) : null);
+        messenger.sendCommandFor(transfer, 0);
     }
 
-    static String effectiveReason(Transfer t, SagaMessageType type, TransferStatus to, String reason) {
+    static String effectiveReason(Transfer transfer, SagaMessageType type, TransferStatus to, String reason) {
         if (to == TransferStatus.ACTION_REQUIRED) {
             // the operator sees both what failed and why: DEBIT_FAILED:NO_RESERVATION
             return reason == null || reason.isBlank() ? type.name() : type.name() + ":" + reason;
@@ -227,7 +227,7 @@ public class TransferSagaService {
             return reason;
         }
         return switch (to) {
-            case FAILED -> t.getReason(); // the failure reason saved when entering COMPENSATING
+            case FAILED -> transfer.getReason(); // the failure reason saved when entering COMPENSATING
             case REJECTED, COMPENSATING, MANUAL_REVIEW -> type.name();
             default -> null;
         };
@@ -235,7 +235,7 @@ public class TransferSagaService {
 
     /** Exponential backoff between retries: stepTimeout * 2^attempt, capped at maxBackoff. */
     private Duration backoff(int attempt) {
-        Duration d = backlog.stepTimeout().multipliedBy(1L << Math.min(attempt, 16));
-        return d.compareTo(props.maxBackoff()) > 0 ? props.maxBackoff() : d;
+        Duration delay = backlog.stepTimeout().multipliedBy(1L << Math.min(attempt, 16));
+        return delay.compareTo(props.maxBackoff()) > 0 ? props.maxBackoff() : delay;
     }
 }

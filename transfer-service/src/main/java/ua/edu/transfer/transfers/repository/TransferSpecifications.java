@@ -15,31 +15,31 @@ public final class TransferSpecifications {
     }
 
     /** @param initiatorId when not null, only this user's transfers (a client sees only its own) */
-    public static Specification<Transfer> from(TransferFilter f, UUID initiatorId) {
+    public static Specification<Transfer> from(TransferFilter filter, UUID initiatorId) {
         return (root, query, cb) -> {
-            List<Predicate> p = new ArrayList<>();
+            List<Predicate> predicates = new ArrayList<>();
             if (initiatorId != null) {
-                p.add(cb.equal(root.get("initiatorId"), initiatorId));
+                predicates.add(cb.equal(root.get("initiatorId"), initiatorId));
             }
-            if (f.sourceAccountId() != null) {
-                p.add(cb.equal(root.get("sourceAccountId"), f.sourceAccountId()));
+            if (filter.sourceAccountId() != null) {
+                predicates.add(cb.equal(root.get("sourceAccountId"), filter.sourceAccountId()));
             }
-            if (f.destinationAccountId() != null) {
-                p.add(cb.equal(root.get("destinationAccountId"), f.destinationAccountId()));
+            if (filter.destinationAccountId() != null) {
+                predicates.add(cb.equal(root.get("destinationAccountId"), filter.destinationAccountId()));
             }
-            if (f.status() != null) {
-                p.add(cb.equal(root.get("status"), f.status()));
+            if (filter.status() != null) {
+                predicates.add(cb.equal(root.get("status"), filter.status()));
             }
-            if (f.currency() != null) {
-                p.add(cb.equal(root.get("currency"), f.currency()));
+            if (filter.currency() != null) {
+                predicates.add(cb.equal(root.get("currency"), filter.currency()));
             }
-            if (f.from() != null) {
-                p.add(cb.greaterThanOrEqualTo(root.get("createdAt"), f.from()));
+            if (filter.from() != null) {
+                predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), filter.from()));
             }
-            if (f.to() != null) {
-                p.add(cb.lessThan(root.get("createdAt"), f.to()));
+            if (filter.to() != null) {
+                predicates.add(cb.lessThan(root.get("createdAt"), filter.to()));
             }
-            return cb.and(p.toArray(Predicate[]::new));
+            return cb.and(predicates.toArray(Predicate[]::new));
         };
     }
 }

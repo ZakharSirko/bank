@@ -58,16 +58,16 @@ public class CostModel {
         reserveLatency.set(prior(props.initialReserveLatency()));
     }
 
-    public void observeFraudLatency(Duration d) {
-        fraudLatency.updateAndGet(e -> observe(e, d.toMillis()));
+    public void observeFraudLatency(Duration latency) {
+        fraudLatency.updateAndGet(estimate -> observe(estimate, latency.toMillis()));
     }
 
-    public void observeReserveLatency(Duration d) {
-        reserveLatency.updateAndGet(e -> observe(e, d.toMillis()));
+    public void observeReserveLatency(Duration latency) {
+        reserveLatency.updateAndGet(estimate -> observe(estimate, latency.toMillis()));
     }
 
-    public void observeReleaseLatency(Duration d) {
-        releaseLatency.updateAndGet(e -> observe(e, d.toMillis()));
+    public void observeReleaseLatency(Duration latency) {
+        releaseLatency.updateAndGet(estimate -> observe(estimate, latency.toMillis()));
     }
 
     /** EWMA; with cold-start calibration the first measurement replaces the initial value. */

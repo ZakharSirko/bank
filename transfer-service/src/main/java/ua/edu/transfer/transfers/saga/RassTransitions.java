@@ -51,66 +51,66 @@ final class RassTransitions {
     private RassTransitions() {
     }
 
-    static Optional<Step> next(State s, SagaMessageType m, String reason) {
-        String f = s.fraud();
-        String r = s.funds();
-        Step step = switch (s.status()) {
-            case SCREENING -> switch (m) {
-                case FRAUD_APPROVED -> RESERVED.equals(r)
-                        ? Step.to(SETTLING, APPROVED, r, null, SagaCommand.SETTLE_TRANSFER)
-                        : Step.to(SCREENING, APPROVED, r, null).keepingReason();
-                case FRAUD_REVIEW -> RESERVED.equals(r)
-                        ? Step.to(MANUAL_REVIEW, REVIEW, r, reason)
-                        : Step.to(SCREENING, REVIEW, r, reason);
-                case FRAUD_REJECTED -> RESERVED.equals(r)
-                        ? Step.to(COMPENSATING, REJECTED_OUTCOME, r, reason, SagaCommand.RELEASE_FUNDS).asWasted()
-                        : Step.to(SCREENING, REJECTED_OUTCOME, r, reason);
+    static Optional<Step> next(State state, SagaMessageType message, String reason) {
+        String fraud = state.fraud();
+        String funds = state.funds();
+        Step step = switch (state.status()) {
+            case SCREENING -> switch (message) {
+                case FRAUD_APPROVED -> RESERVED.equals(funds)
+                        ? Step.to(SETTLING, APPROVED, funds, null, SagaCommand.SETTLE_TRANSFER)
+                        : Step.to(SCREENING, APPROVED, funds, null).keepingReason();
+                case FRAUD_REVIEW -> RESERVED.equals(funds)
+                        ? Step.to(MANUAL_REVIEW, REVIEW, funds, reason)
+                        : Step.to(SCREENING, REVIEW, funds, reason);
+                case FRAUD_REJECTED -> RESERVED.equals(funds)
+                        ? Step.to(COMPENSATING, REJECTED_OUTCOME, funds, reason, SagaCommand.RELEASE_FUNDS).asWasted()
+                        : Step.to(SCREENING, REJECTED_OUTCOME, funds, reason);
                 case FUNDS_RESERVED -> {
-                    if (APPROVED.equals(f)) {
-                        yield Step.to(SETTLING, f, RESERVED, null, SagaCommand.SETTLE_TRANSFER);
-                    } else if (REVIEW.equals(f)) {
-                        yield Step.to(MANUAL_REVIEW, f, RESERVED, null).keepingReason();
-                    } else if (REJECTED_OUTCOME.equals(f)) {
-                        yield Step.to(COMPENSATING, f, RESERVED, null, SagaCommand.RELEASE_FUNDS).keepingReason().asWasted();
+                    if (APPROVED.equals(fraud)) {
+                        yield Step.to(SETTLING, fraud, RESERVED, null, SagaCommand.SETTLE_TRANSFER);
+                    } else if (REVIEW.equals(fraud)) {
+                        yield Step.to(MANUAL_REVIEW, fraud, RESERVED, null).keepingReason();
+                    } else if (REJECTED_OUTCOME.equals(fraud)) {
+                        yield Step.to(COMPENSATING, fraud, RESERVED, null, SagaCommand.RELEASE_FUNDS).keepingReason().asWasted();
                     }
-                    yield Step.to(SCREENING, f, RESERVED, null).keepingReason();
+                    yield Step.to(SCREENING, fraud, RESERVED, null).keepingReason();
                 }
-                case RESERVE_FAILED -> Step.to(REJECTED, f, FAILED_OUTCOME, reason);
+                case RESERVE_FAILED -> Step.to(REJECTED, fraud, FAILED_OUTCOME, reason);
                 default -> null;
             };
-            case FRAUD_CHECK -> switch (m) {
-                case FRAUD_APPROVED -> Step.to(RESERVING, APPROVED, r, null, SagaCommand.RESERVE_FUNDS);
-                case FRAUD_REVIEW -> Step.to(MANUAL_REVIEW, REVIEW, r, reason);
-                case FRAUD_REJECTED -> Step.to(REJECTED, REJECTED_OUTCOME, r, reason);
+            case FRAUD_CHECK -> switch (message) {
+                case FRAUD_APPROVED -> Step.to(RESERVING, APPROVED, funds, null, SagaCommand.RESERVE_FUNDS);
+                case FRAUD_REVIEW -> Step.to(MANUAL_REVIEW, REVIEW, funds, reason);
+                case FRAUD_REJECTED -> Step.to(REJECTED, REJECTED_OUTCOME, funds, reason);
                 default -> null;
             };
-            case RESERVING -> switch (m) {
-                case FUNDS_RESERVED -> Step.to(SETTLING, f, RESERVED, null, SagaCommand.SETTLE_TRANSFER);
-                case RESERVE_FAILED -> Step.to(REJECTED, f, FAILED_OUTCOME, reason);
+            case RESERVING -> switch (message) {
+                case FUNDS_RESERVED -> Step.to(SETTLING, fraud, RESERVED, null, SagaCommand.SETTLE_TRANSFER);
+                case RESERVE_FAILED -> Step.to(REJECTED, fraud, FAILED_OUTCOME, reason);
                 default -> null;
             };
-            case SETTLING -> switch (m) {
-                case SETTLED -> Step.to(COMPLETED, f, r, null);
-                case SETTLE_FAILED -> Step.to(COMPENSATING, f, r, reason, SagaCommand.RELEASE_FUNDS);
+            case SETTLING -> switch (message) {
+                case SETTLED -> Step.to(COMPLETED, fraud, funds, null);
+                case SETTLE_FAILED -> Step.to(COMPENSATING, fraud, funds, reason, SagaCommand.RELEASE_FUNDS);
                 default -> null;
             };
-            case COMPENSATING -> switch (m) {
-                case FUNDS_RELEASED -> Step.to(REJECTED_OUTCOME.equals(f) ? REJECTED : FAILED, f, r, null).keepingReason();
-                case RELEASE_FAILED -> Step.to(ACTION_REQUIRED, f, r, "RELEASE_FAILED:" + reason);
+            case COMPENSATING -> switch (message) {
+                case FUNDS_RELEASED -> Step.to(REJECTED_OUTCOME.equals(fraud) ? REJECTED : FAILED, fraud, funds, null).keepingReason();
+                case RELEASE_FAILED -> Step.to(ACTION_REQUIRED, fraud, funds, "RELEASE_FAILED:" + reason);
                 default -> null;
             };
-            case MANUAL_REVIEW -> switch (m) {
-                case REVIEW_APPROVED -> RESERVED.equals(r)
-                        ? Step.to(SETTLING, APPROVED, r, null, SagaCommand.SETTLE_TRANSFER)
-                        : Step.to(RESERVING, APPROVED, r, null, SagaCommand.RESERVE_FUNDS);
-                case REVIEW_REJECTED -> RESERVED.equals(r)
-                        ? Step.to(COMPENSATING, REJECTED_OUTCOME, r, reason, SagaCommand.RELEASE_FUNDS).asWasted()
-                        : Step.to(REJECTED, REJECTED_OUTCOME, r, reason);
+            case MANUAL_REVIEW -> switch (message) {
+                case REVIEW_APPROVED -> RESERVED.equals(funds)
+                        ? Step.to(SETTLING, APPROVED, funds, null, SagaCommand.SETTLE_TRANSFER)
+                        : Step.to(RESERVING, APPROVED, funds, null, SagaCommand.RESERVE_FUNDS);
+                case REVIEW_REJECTED -> RESERVED.equals(funds)
+                        ? Step.to(COMPENSATING, REJECTED_OUTCOME, funds, reason, SagaCommand.RELEASE_FUNDS).asWasted()
+                        : Step.to(REJECTED, REJECTED_OUTCOME, funds, reason);
                 default -> null;
             };
-            case ACTION_REQUIRED -> switch (m) {
-                case MANUAL_COMPLETE -> Step.to(SETTLING, f, r, "MANUAL_COMPLETE", SagaCommand.SETTLE_TRANSFER);
-                case MANUAL_ROLLBACK -> Step.to(COMPENSATING, f, r, "MANUAL_ROLLBACK", SagaCommand.RELEASE_FUNDS);
+            case ACTION_REQUIRED -> switch (message) {
+                case MANUAL_COMPLETE -> Step.to(SETTLING, fraud, funds, "MANUAL_COMPLETE", SagaCommand.SETTLE_TRANSFER);
+                case MANUAL_ROLLBACK -> Step.to(COMPENSATING, fraud, funds, "MANUAL_ROLLBACK", SagaCommand.RELEASE_FUNDS);
                 default -> null;
             };
             default -> null; // COMPLETED, REJECTED, FAILED

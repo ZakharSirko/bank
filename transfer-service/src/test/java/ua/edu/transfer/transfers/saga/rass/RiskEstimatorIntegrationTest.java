@@ -34,7 +34,7 @@ import static org.assertj.core.api.Assertions.within;
 @Testcontainers
 class RiskEstimatorIntegrationTest {
 
-    private static final double G = 0.99;
+    private static final double GAMMA = 0.99;
 
     @Container
     @ServiceConnection
@@ -72,10 +72,10 @@ class RiskEstimatorIntegrationTest {
         assertThat(inMemory).isCloseTo(2.9701 / 12.9701, within(1e-9));
 
         risk.flush();
-        Map<String, Object> r = row("lt1k|new");
-        assertThat((Double) r.get("alpha")).isCloseTo(2.9701, within(1e-9));
-        assertThat((Double) r.get("beta")).isCloseTo(10.0, within(1e-9));
-        assertThat(r.get("observations")).isEqualTo(3L);
+        Map<String, Object> row = row("lt1k|new");
+        assertThat((Double) row.get("alpha")).isCloseTo(2.9701, within(1e-9));
+        assertThat((Double) row.get("beta")).isCloseTo(10.0, within(1e-9));
+        assertThat(row.get("observations")).isEqualTo(3L);
         assertThat(risk.estimate("lt1k|new")).isCloseTo(inMemory, within(1e-12));
     }
 
@@ -91,34 +91,34 @@ class RiskEstimatorIntegrationTest {
         });
         CountDownLatch start = new CountDownLatch(1);
         List<CompletableFuture<Void>> observers = new ArrayList<>();
-        for (int t = 0; t < threads; t++) {
+        for (int thread = 0; thread < threads; thread++) {
             observers.add(CompletableFuture.runAsync(() -> {
                 try {
                     start.await();
-                } catch (InterruptedException e) {
+                } catch (InterruptedException exception) {
                     Thread.currentThread().interrupt();
                 }
-                for (int i = 0; i < perThread; i++) {
+                for (int index = 0; index < perThread; index++) {
                     risk.observe("1k-10k|known", true);
                     risk.estimate("1k-10k|known");       // decisions read concurrently with the writes
                 }
             }));
         }
         start.countDown();
-        for (CompletableFuture<Void> o : observers) {
-            o.get(60, TimeUnit.SECONDS);
+        for (CompletableFuture<Void> observer : observers) {
+            observer.get(60, TimeUnit.SECONDS);
         }
         stop.set(true);
         flusher.get(30, TimeUnit.SECONDS);
         risk.flush();
 
         // all x = 1, so order does not matter: alpha = alpha0 + sum gamma^k (k = 0..n-1) = 1 + (1 - gamma^n)/(1 - gamma), beta = beta0
-        long n = (long) threads * perThread;
-        double alpha = 1 + (1 - Math.pow(G, n)) / (1 - G);
-        Map<String, Object> r = row("1k-10k|known");
-        assertThat(r.get("observations")).isEqualTo(n);
-        assertThat((Double) r.get("alpha")).isCloseTo(alpha, within(1e-9));
-        assertThat((Double) r.get("beta")).isCloseTo(9.0, within(1e-9));
+        long expected = (long) threads * perThread;
+        double alpha = 1 + (1 - Math.pow(GAMMA, expected)) / (1 - GAMMA);
+        Map<String, Object> row = row("1k-10k|known");
+        assertThat(row.get("observations")).isEqualTo(expected);
+        assertThat((Double) row.get("alpha")).isCloseTo(alpha, within(1e-9));
+        assertThat((Double) row.get("beta")).isCloseTo(9.0, within(1e-9));
         assertThat(risk.posterior("1k-10k|known")[0]).isCloseTo(alpha, within(1e-9));
     }
 
@@ -130,7 +130,7 @@ class RiskEstimatorIntegrationTest {
         risk.observe("ge50k|known", false);
 
         risk.flush();
-        assertThat(risk.posterior("ge50k|known")).containsExactly(new double[]{1 + G * 4, 9 + G * (5 - 9) + 1}, within(1e-9));
+        assertThat(risk.posterior("ge50k|known")).containsExactly(new double[]{1 + GAMMA * 4, 9 + GAMMA * (5 - 9) + 1}, within(1e-9));
         assertThat(row("ge50k|known").get("observations")).isEqualTo(41L);
     }
 
@@ -143,14 +143,14 @@ class RiskEstimatorIntegrationTest {
         risk.observe("10k-50k|new", true);
         risk.flush();                                     // no table: the batch stays in memory
         // from (2, 9): x = 0 -> (1 + 0.99*1, 9 + 1) = (1.99, 10); x = 1 -> (1 + 0.99*0.99 + 1, 9 + 0.99*1) = (2.9801, 9.99)
-        double[] expected = {1 + G * G + 1, 9 + G * 1};
+        double[] expected = {1 + GAMMA * GAMMA + 1, 9 + GAMMA * 1};
         assertThat(risk.posterior("10k-50k|new")).containsExactly(expected, within(1e-9));
 
         jdbc.execute("ALTER TABLE saga_risk_stats_off RENAME TO saga_risk_stats");
         risk.flush();
-        Map<String, Object> r = row("10k-50k|new");
-        assertThat((Double) r.get("alpha")).isCloseTo(expected[0], within(1e-9));
-        assertThat((Double) r.get("beta")).isCloseTo(expected[1], within(1e-9));
-        assertThat(r.get("observations")).isEqualTo(3L);
+        Map<String, Object> row = row("10k-50k|new");
+        assertThat((Double) row.get("alpha")).isCloseTo(expected[0], within(1e-9));
+        assertThat((Double) row.get("beta")).isCloseTo(expected[1], within(1e-9));
+        assertThat(row.get("observations")).isEqualTo(3L);
     }
 }

@@ -26,49 +26,49 @@ public class KafkaConfig {
     }
 
     @Bean
-    NewTopic transferEventsTopic(TopicProperties t) {
-        return topic(t.transferEvents());
+    NewTopic transferEventsTopic(TopicProperties topics) {
+        return topic(topics.transferEvents());
     }
 
     @Bean
-    NewTopic fraudCommandsTopic(TopicProperties t) {
-        return topic(t.fraudCommands());
+    NewTopic fraudCommandsTopic(TopicProperties topics) {
+        return topic(topics.fraudCommands());
     }
 
     @Bean
-    NewTopic fraudEventsTopic(TopicProperties t) {
-        return topic(t.fraudEvents());
+    NewTopic fraudEventsTopic(TopicProperties topics) {
+        return topic(topics.fraudEvents());
     }
 
     @Bean
-    NewTopic accountCommandsTopic(TopicProperties t) {
-        return topic(t.accountCommands());
+    NewTopic accountCommandsTopic(TopicProperties topics) {
+        return topic(topics.accountCommands());
     }
 
     @Bean
-    NewTopic accountRepliesTopic(TopicProperties t) {
-        return topic(t.accountReplies());
+    NewTopic accountRepliesTopic(TopicProperties topics) {
+        return topic(topics.accountReplies());
     }
 
     @Bean
-    NewTopic choreographyTopic(TopicProperties t) {
-        return topic(t.choreography());
+    NewTopic choreographyTopic(TopicProperties topics) {
+        return topic(topics.choreography());
     }
 
     @Bean
-    NewTopic choreographyDlt(TopicProperties t) {
-        return topic(t.choreography() + ".DLT");
+    NewTopic choreographyDlt(TopicProperties topics) {
+        return topic(topics.choreography() + ".DLT");
     }
 
     /** A DLT needs at least as many partitions as its source: by default a record goes to the same partition. */
     @Bean
-    NewTopic fraudEventsDlt(TopicProperties t) {
-        return topic(t.fraudEvents() + ".DLT");
+    NewTopic fraudEventsDlt(TopicProperties topics) {
+        return topic(topics.fraudEvents() + ".DLT");
     }
 
     @Bean
-    NewTopic accountRepliesDlt(TopicProperties t) {
-        return topic(t.accountReplies() + ".DLT");
+    NewTopic accountRepliesDlt(TopicProperties topics) {
+        return topic(topics.accountReplies() + ".DLT");
     }
 
     /**

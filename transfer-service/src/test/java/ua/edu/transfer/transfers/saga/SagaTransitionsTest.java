@@ -20,22 +20,22 @@ class SagaTransitionsTest {
 
     @Test
     void happyPath() {
-        TransferStatus s = FRAUD_CHECK;
-        s = apply(s, FRAUD_APPROVED);
-        assertEquals(RESERVING, s);
-        s = apply(s, FUNDS_RESERVED);
-        assertEquals(CREDITING, s);
-        s = apply(s, CREDITED);
-        assertEquals(COMPLETING, s);
-        s = apply(s, DEBITED);
-        assertEquals(COMPLETED, s);
+        TransferStatus status = FRAUD_CHECK;
+        status = apply(status, FRAUD_APPROVED);
+        assertEquals(RESERVING, status);
+        status = apply(status, FUNDS_RESERVED);
+        assertEquals(CREDITING, status);
+        status = apply(status, CREDITED);
+        assertEquals(COMPLETING, status);
+        status = apply(status, DEBITED);
+        assertEquals(COMPLETED, status);
     }
 
     @Test
     void creditFailure_triggersCompensation_thenFailed() {
-        TransferStatus s = apply(CREDITING, CREDIT_FAILED);
-        assertEquals(COMPENSATING, s);
-        assertEquals(FAILED, apply(s, FUNDS_RELEASED));
+        TransferStatus status = apply(CREDITING, CREDIT_FAILED);
+        assertEquals(COMPENSATING, status);
+        assertEquals(FAILED, apply(status, FUNDS_RELEASED));
     }
 
     @Test

@@ -66,8 +66,8 @@ class OutboxLaneOrderingIntegrationTest {
         int perKey = 25;
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             for (int seq = 0; seq < perKey; seq++) {           // events of different keys interleaved, as in a real outbox
-                for (int k = 0; k < keys; k++) {
-                    repository.save(new OutboxEvent(UUID.randomUUID(), "key-" + k, "Test", "t", String.valueOf(seq),
+                for (int keyIndex = 0; keyIndex < keys; keyIndex++) {
+                    repository.save(new OutboxEvent(UUID.randomUUID(), "key-" + keyIndex, "Test", "t", String.valueOf(seq),
                             Instant.now()));
                 }
             }
@@ -79,11 +79,12 @@ class OutboxLaneOrderingIntegrationTest {
         @SuppressWarnings("unchecked")
         KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);
         when(kafka.send(any(ProducerRecord.class))).thenAnswer(inv -> {
-            ProducerRecord<String, String> r = inv.getArgument(0);
+            ProducerRecord<String, String> record = inv.getArgument(0);
             String thread = Thread.currentThread().getName();
             threads.add(thread);
-            threadsOfKey.computeIfAbsent(r.key(), k -> ConcurrentHashMap.newKeySet()).add(thread);
-            sent.computeIfAbsent(r.key(), k -> Collections.synchronizedList(new ArrayList<>())).add(Integer.valueOf(r.value()));
+            threadsOfKey.computeIfAbsent(record.key(), newKey -> ConcurrentHashMap.newKeySet()).add(thread);
+            sent.computeIfAbsent(record.key(),
+                    newKey -> Collections.synchronizedList(new ArrayList<>())).add(Integer.valueOf(record.value()));
             // acks arrive with random delays and out of order: the lanes really overlap in time
             return CompletableFuture.<SendResult<String, String>>supplyAsync(() -> null,
                     CompletableFuture.delayedExecutor(ThreadLocalRandom.current().nextInt(3), TimeUnit.MILLISECONDS));
@@ -108,13 +109,13 @@ class OutboxLaneOrderingIntegrationTest {
             expected.add(seq);
         }
         sent.forEach((key, seqs) -> assertThat(seqs).as("order of " + key).containsExactlyElementsOf(expected));
-        threadsOfKey.forEach((key, t) -> assertThat(t).as("lanes of " + key).hasSize(1));
+        threadsOfKey.forEach((key, lanes) -> assertThat(lanes).as("lanes of " + key).hasSize(1));
         assertThat(threads).as("lanes used in parallel").hasSizeGreaterThan(1);
     }
 
     private long unpublished() {
-        Long n = jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE published_at IS NULL", Long.class);
-        return n == null ? 0 : n;
+        Long count = jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE published_at IS NULL", Long.class);
+        return count == null ? 0 : count;
     }
 
     /** Tables whose rows are updated right after insert keep free space on the page (V10__fillfactor.sql). */

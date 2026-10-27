@@ -53,10 +53,10 @@ class BatchLockOrderIntegrationTest {
         UUID t2 = transfer();
         AtomicInteger handled = new AtomicInteger();
         CountDownLatch bothHoldTheirFirstRow = new CountDownLatch(2);
-        BatchProcessing.RecordHandler handler = r -> {
-            transfers.lockById(UUID.fromString(r.key()));          // as in TransferSagaService.handle
+        BatchProcessing.RecordHandler handler = record -> {
+            transfers.lockById(UUID.fromString(record.key()));          // as in TransferSagaService.handle
             handled.incrementAndGet();
-            if (r.offset() == 0) {
+            if (record.offset() == 0) {
                 bothHoldTheirFirstRow.countDown();
                 bothHoldTheirFirstRow.await(1500, TimeUnit.MILLISECONDS);
             }

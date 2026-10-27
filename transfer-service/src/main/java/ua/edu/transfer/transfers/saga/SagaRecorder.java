@@ -29,30 +29,32 @@ public class SagaRecorder {
         this.metrics = metrics;
     }
 
-    void move(Transfer t, TransferStatus to, String reason, Instant nextRetryAt) {
-        TransferStatus from = t.getStatus();
+    void move(Transfer transfer, TransferStatus to, String reason, Instant nextRetryAt) {
+        TransferStatus from = transfer.getStatus();
         Instant now = Instant.now();
-        t.moveTo(to, reason, now, nextRetryAt);
-        history.save(new TransferHistory(t.getId(), from, to, t.getReason(), now));
-        messenger.publishOutcome(t);
-        metrics.transition(t, from, to, now);
+        transfer.moveTo(to, reason, now, nextRetryAt);
+        history.save(new TransferHistory(transfer.getId(), from, to, transfer.getReason(), now));
+        messenger.publishOutcome(transfer);
+        metrics.transition(transfer, from, to, now);
         // ordinary steps at DEBUG (the audit is in transfer_history and history events); compensation, refusal, failure,
         // manual review and reconciliation at INFO: what you need to see in the log during an incident
         boolean notable = to == TransferStatus.COMPENSATING || to == TransferStatus.REJECTED || to == TransferStatus.FAILED
                 || to == TransferStatus.ACTION_REQUIRED || to == TransferStatus.MANUAL_REVIEW;
         if (notable || log.isDebugEnabled()) {
-            String mode = t.getSagaMode() == null ? "" : "/" + t.getSagaMode().toLowerCase();
+            String mode = transfer.getSagaMode() == null ? "" : "/" + transfer.getSagaMode().toLowerCase();
             if (notable) {
-                log.info("Transfer {} [{}{}]: {} -> {} ({})", t.getId(), t.getSagaVersion().api(), mode, from, to, t.getReason());
+                log.info("Transfer {} [{}{}]: {} -> {} ({})", transfer.getId(), transfer.getSagaVersion().api(), mode,
+                        from, to, transfer.getReason());
             } else {
-                log.debug("Transfer {} [{}{}]: {} -> {} ({})", t.getId(), t.getSagaVersion().api(), mode, from, to, t.getReason());
+                log.debug("Transfer {} [{}{}]: {} -> {} ({})", transfer.getId(), transfer.getSagaVersion().api(), mode,
+                        from, to, transfer.getReason());
             }
         }
     }
 
     /** First history entry of a newly created transfer. */
-    void created(Transfer t) {
-        history.save(new TransferHistory(t.getId(), null, t.getStatus(), null, t.getCreatedAt()));
-        metrics.transition(t, null, t.getStatus(), t.getCreatedAt());
+    void created(Transfer transfer) {
+        history.save(new TransferHistory(transfer.getId(), null, transfer.getStatus(), null, transfer.getCreatedAt()));
+        metrics.transition(transfer, null, transfer.getStatus(), transfer.getCreatedAt());
     }
 }

@@ -31,7 +31,7 @@ class TransferKeyLocks implements BatchProcessing.KeyLocks {
     private static Optional<UUID> uuid(String key) {
         try {
             return Optional.of(UUID.fromString(key));
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException exception) {
             return Optional.empty();
         }
     }

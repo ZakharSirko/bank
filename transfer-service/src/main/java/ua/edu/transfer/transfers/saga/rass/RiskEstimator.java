@@ -78,33 +78,34 @@ public class RiskEstimator {
             for (String recipient : List.of("known", "new")) {
                 String bucket = amount + "|" + recipient;
                 lastEstimate.put(bucket, prior());
-                Gauge.builder("bank.rass.risk.estimate", lastEstimate, m -> m.getOrDefault(bucket, prior()))
+                Gauge.builder("bank.rass.risk.estimate", lastEstimate, estimates -> estimates.getOrDefault(bucket, prior()))
                         .description("v3: current risk estimate p̂ of a feature bucket")
                         .tag("bucket", bucket).register(registry);
             }
         }
     }
 
-    /** n folded observations: S_a = sum gamma^(n-k) * x_k, S_b = sum gamma^(n-k) * (1 - x_k). */
-    record Folded(long n, double sAlpha, double sBeta) {
+    /** count (n) folded observations: S_a = sum gamma^(n-k) * x_k, S_b = sum gamma^(n-k) * (1 - x_k). */
+    record Folded(long count, double sAlpha, double sBeta) {
 
         static final Folded EMPTY = new Folded(0, 0, 0);
 
         Folded add(boolean failure, double decay) {
-            double x = failure ? 1 : 0;
-            return new Folded(n + 1, decay * sAlpha + x, decay * sBeta + (1 - x));
+            double outcome = failure ? 1 : 0;
+            return new Folded(count + 1, decay * sAlpha + outcome, decay * sBeta + (1 - outcome));
         }
 
         /** These observations first, then later. */
         Folded then(Folded later, double decay) {
-            double k = Math.pow(decay, later.n);
-            return new Folded(n + later.n, k * sAlpha + later.sAlpha, k * sBeta + later.sBeta);
+            double decayFactor = Math.pow(decay, later.count);
+            return new Folded(count + later.count, decayFactor * sAlpha + later.sAlpha, decayFactor * sBeta + later.sBeta);
         }
 
         /** Posterior {alpha, beta} after these observations, starting from state ab. */
         double[] applyTo(double[] ab, double priorAlpha, double priorBeta, double decay) {
-            double k = Math.pow(decay, n);
-            return new double[]{priorAlpha + k * (ab[0] - priorAlpha) + sAlpha, priorBeta + k * (ab[1] - priorBeta) + sBeta};
+            double decayFactor = Math.pow(decay, count);
+            return new double[]{priorAlpha + decayFactor * (ab[0] - priorAlpha) + sAlpha,
+                    priorBeta + decayFactor * (ab[1] - priorBeta) + sBeta};
         }
     }
 
@@ -122,10 +123,10 @@ public class RiskEstimator {
     /** Feature bucket: amount range (in UAH equivalent) and whether the beneficiary is known. */
     public String bucket(BigDecimal amount, CurrencyCode currency, boolean knownRecipient) {
         BigDecimal uah = currency == CurrencyCode.UAH ? amount : amount.multiply(props.usdRate());
-        String a = uah.compareTo(props.bucketSmall()) < 0 ? "lt1k"
+        String amountRange = uah.compareTo(props.bucketSmall()) < 0 ? "lt1k"
                 : uah.compareTo(props.bucketMedium()) < 0 ? "1k-10k"
                 : uah.compareTo(props.bucketLarge()) < 0 ? "10k-50k" : "ge50k";
-        return a + "|" + (knownRecipient ? "known" : "new");
+        return amountRange + "|" + (knownRecipient ? "known" : "new");
     }
 
     public double estimate(String bucket) {
@@ -135,13 +136,13 @@ public class RiskEstimator {
 
     /** Posterior {alpha, beta} of the bucket including observations not written yet; updates the p-hat gauge. */
     public double[] posterior(String bucket) {
-        BucketState s = state(bucket);
+        BucketState bucketState = state(bucket);
         double[] ab;
-        synchronized (s) {
-            if (s.stored == null) {
-                s.stored = read(bucket);
+        synchronized (bucketState) {
+            if (bucketState.stored == null) {
+                bucketState.stored = read(bucket);
             }
-            ab = current(s);
+            ab = current(bucketState);
         }
         lastEstimate.put(bucket, ab[0] / (ab[0] + ab[1]));
         return ab;
@@ -167,11 +168,11 @@ public class RiskEstimator {
     }
 
     private void record(String bucket, boolean failure) {
-        BucketState s = state(bucket);
-        synchronized (s) {
-            s.pending = s.pending.add(failure, props.decay());
-            if (s.stored != null) {
-                double[] ab = current(s);
+        BucketState bucketState = state(bucket);
+        synchronized (bucketState) {
+            bucketState.pending = bucketState.pending.add(failure, props.decay());
+            if (bucketState.stored != null) {
+                double[] ab = current(bucketState);
                 lastEstimate.put(bucket, ab[0] / (ab[0] + ab[1]));
             }
         }
@@ -186,21 +187,21 @@ public class RiskEstimator {
         flushLock.lock();
         try {
             Map<String, Folded> batch = new TreeMap<>();
-            for (Map.Entry<String, BucketState> e : buckets.entrySet()) {
-                BucketState s = e.getValue();
-                synchronized (s) {
-                    if (s.pending.n() > 0) {
-                        if (s.stored == null) {
+            for (Map.Entry<String, BucketState> entry : buckets.entrySet()) {
+                BucketState bucketState = entry.getValue();
+                synchronized (bucketState) {
+                    if (bucketState.pending.count() > 0) {
+                        if (bucketState.stored == null) {
                             // the state before the batch: otherwise a read after its commit would count it twice (in the row and in flight)
                             try {
-                                s.stored = read(e.getKey());
+                                bucketState.stored = read(entry.getKey());
                             } catch (RuntimeException ex) {
                                 continue;                       // database unavailable: the bucket stays queued
                             }
                         }
-                        s.inFlight = s.pending;
-                        s.pending = Folded.EMPTY;
-                        batch.put(e.getKey(), s.inFlight);
+                        bucketState.inFlight = bucketState.pending;
+                        bucketState.pending = Folded.EMPTY;
+                        batch.put(entry.getKey(), bucketState.inFlight);
                     }
                 }
             }
@@ -210,10 +211,11 @@ public class RiskEstimator {
                 } catch (RuntimeException ex) {
                     log.warn("Risk stats not flushed ({} buckets), will retry: {}", batch.size(), ex.toString());
                     for (String bucket : batch.keySet()) {
-                        BucketState s = buckets.get(bucket);
-                        synchronized (s) {
-                            s.pending = s.inFlight.then(s.pending, props.decay());   // back to the queue, order kept
-                            s.inFlight = Folded.EMPTY;
+                        BucketState bucketState = buckets.get(bucket);
+                        synchronized (bucketState) {
+                            bucketState.pending = bucketState.inFlight.then(bucketState.pending,
+                                    props.decay());   // back to the queue, order kept
+                            bucketState.inFlight = Folded.EMPTY;
                         }
                     }
                     return;
@@ -233,29 +235,29 @@ public class RiskEstimator {
         } catch (RuntimeException ex) {
             // written but not re-read: the next read of the bucket takes the row from the database (already with this batch)
             for (String bucket : written.keySet()) {
-                BucketState s = buckets.get(bucket);
-                synchronized (s) {
-                    s.stored = null;
-                    s.inFlight = Folded.EMPTY;
+                BucketState bucketState = buckets.get(bucket);
+                synchronized (bucketState) {
+                    bucketState.stored = null;
+                    bucketState.inFlight = Folded.EMPTY;
                 }
             }
             return;
         }
-        for (Map.Entry<String, BucketState> e : buckets.entrySet()) {
-            BucketState s = e.getValue();
-            synchronized (s) {
-                s.stored = rows.getOrDefault(e.getKey(), priorParams());
-                s.inFlight = Folded.EMPTY;
-                double[] ab = current(s);
-                lastEstimate.put(e.getKey(), ab[0] / (ab[0] + ab[1]));
+        for (Map.Entry<String, BucketState> entry : buckets.entrySet()) {
+            BucketState bucketState = entry.getValue();
+            synchronized (bucketState) {
+                bucketState.stored = rows.getOrDefault(entry.getKey(), priorParams());
+                bucketState.inFlight = Folded.EMPTY;
+                double[] ab = current(bucketState);
+                lastEstimate.put(entry.getKey(), ab[0] / (ab[0] + ab[1]));
             }
         }
     }
 
-    private void upsert(String bucket, Folded f) {
+    private void upsert(String bucket, Folded folded) {
         double a0 = props.priorAlpha();
         double b0 = props.priorBeta();
-        double k = Math.pow(props.decay(), f.n());
+        double decayFactor = Math.pow(props.decay(), folded.count());
         jdbc.update("""
                 INSERT INTO saga_risk_stats (bucket, alpha, beta, observations, updated_at) VALUES (?, ?, ?, ?, now())
                 ON CONFLICT (bucket) DO UPDATE SET
@@ -263,8 +265,8 @@ public class RiskEstimator {
                     beta = ? + ? * (saga_risk_stats.beta - ?) + ?,
                     observations = saga_risk_stats.observations + ?,
                     updated_at = now()
-                """, bucket, a0 + f.sAlpha(), b0 + f.sBeta(), f.n(),
-                a0, k, a0, f.sAlpha(), b0, k, b0, f.sBeta(), f.n());
+                """, bucket, a0 + folded.sAlpha(), b0 + folded.sBeta(), folded.count(),
+                a0, decayFactor, a0, folded.sAlpha(), b0, decayFactor, b0, folded.sBeta(), folded.count());
     }
 
     /**
@@ -273,9 +275,9 @@ public class RiskEstimator {
      */
     @PreDestroy
     void flushOnShutdown() {
-        boolean pending = buckets.values().stream().anyMatch(s -> {
-            synchronized (s) {
-                return s.pending.n() > 0;
+        boolean pending = buckets.values().stream().anyMatch(bucketState -> {
+            synchronized (bucketState) {
+                return bucketState.pending.count() > 0;
             }
         });
         if (!pending) {
@@ -286,7 +288,7 @@ public class RiskEstimator {
         writer.start();
         try {
             writer.join(SHUTDOWN_FLUSH_TIMEOUT.toMillis());
-        } catch (InterruptedException e) {
+        } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
         }
         if (writer.isAlive()) {
@@ -307,18 +309,18 @@ public class RiskEstimator {
     }
 
     private BucketState state(String bucket) {
-        return buckets.computeIfAbsent(bucket, b -> new BucketState());
+        return buckets.computeIfAbsent(bucket, bucketKey -> new BucketState());
     }
 
-    /** stored, then the batch in flight, then the unwritten ones; call under the monitor of s. */
-    private double[] current(BucketState s) {
-        return s.inFlight.then(s.pending, props.decay())
-                .applyTo(s.stored, props.priorAlpha(), props.priorBeta(), props.decay());
+    /** stored, then the batch in flight, then the unwritten ones; call under the monitor of bucketState. */
+    private double[] current(BucketState bucketState) {
+        return bucketState.inFlight.then(bucketState.pending, props.decay())
+                .applyTo(bucketState.stored, props.priorAlpha(), props.priorBeta(), props.decay());
     }
 
     private double[] read(String bucket) {
         List<double[]> rows = jdbc.query("SELECT alpha, beta FROM saga_risk_stats WHERE bucket = ?",
-                (rs, i) -> new double[]{rs.getDouble(1), rs.getDouble(2)}, bucket);
+                (rs, rowNum) -> new double[]{rs.getDouble(1), rs.getDouble(2)}, bucket);
         return rows.isEmpty() ? priorParams() : rows.get(0);
     }
 

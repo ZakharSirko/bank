@@ -69,15 +69,15 @@ public class RassSaga {
     public Choice choose(BigDecimal amount, ua.edu.transfer.transfers.domain.CurrencyCode currency, boolean knownRecipient) {
         String bucket = risk.bucket(amount, currency, knownRecipient);
         double[] ab = risk.posterior(bucket);
-        double p = ab[0] / (ab[0] + ab[1]);
-        ModePolicy.Decision d = props.exploration() == RassProperties.Exploration.THOMPSON
+        double riskEstimate = ab[0] / (ab[0] + ab[1]);
+        ModePolicy.Decision decision = props.exploration() == RassProperties.Exploration.THOMPSON
                 ? ModePolicy.decideThompson(props.mode(), ab[0], ab[1], costs.compensationCostMs(), costs.latencyGainMs(),
                         props.lambda(), rng.get())
-                : ModePolicy.decide(props.mode(), p, costs.compensationCostMs(), costs.latencyGainMs(),
+                : ModePolicy.decide(props.mode(), riskEstimate, costs.compensationCostMs(), costs.latencyGainMs(),
                         props.lambda(), props.epsilon(), random);
-        metrics.decision(d.mode(), d.reason().startsWith("RULE") ? "rule"
-                : d.reason().startsWith("THOMPSON") ? "thompson" : d.reason().toLowerCase());
-        return new Choice(d.mode(), p, bucket, d.reason());
+        metrics.decision(decision.mode(), decision.reason().startsWith("RULE") ? "rule"
+                : decision.reason().startsWith("THOMPSON") ? "thompson" : decision.reason().toLowerCase());
+        return new Choice(decision.mode(), riskEstimate, bucket, decision.reason());
     }
 
     public record Choice(String mode, double risk, String bucket, String reason) {
@@ -87,35 +87,35 @@ public class RassSaga {
     }
 
     /** First commands: SPECULATIVE sends CheckFraud and ReserveFunds together, CONSERVATIVE only CheckFraud. */
-    void start(Transfer t) {
-        messenger.publishCreated(t);
-        messenger.sendCommand(t, SagaCommand.CHECK_FRAUD, 0);
-        if (t.getStatus() == TransferStatus.SCREENING) {
-            messenger.sendCommand(t, SagaCommand.RESERVE_FUNDS, 0);
+    void start(Transfer transfer) {
+        messenger.publishCreated(transfer);
+        messenger.sendCommand(transfer, SagaCommand.CHECK_FRAUD, 0);
+        if (transfer.getStatus() == TransferStatus.SCREENING) {
+            messenger.sendCommand(transfer, SagaCommand.RESERVE_FUNDS, 0);
         }
-        log.debug("Transfer {} [v3] mode={} p={} bucket={} ({})", t.getId(), t.getSagaMode(), t.getRiskEstimate(),
-                t.getRiskBucket(), t.getDecisionReason());
+        log.debug("Transfer {} [v3] mode={} p={} bucket={} ({})", transfer.getId(), transfer.getSagaMode(), transfer.getRiskEstimate(),
+                transfer.getRiskBucket(), transfer.getDecisionReason());
     }
 
-    HandleResult handle(Transfer t, SagaMessageType type, String reason) {
-        TransferStatus before = t.getStatus();
-        var step = next(new State(before, t.getFraudOutcome(), t.getFundsOutcome()), type, reason);
+    HandleResult handle(Transfer transfer, SagaMessageType type, String reason) {
+        TransferStatus before = transfer.getStatus();
+        var step = next(new State(before, transfer.getFraudOutcome(), transfer.getFundsOutcome()), type, reason);
         if (step.isEmpty()) {
-            log.info("Message {} ignored for transfer {} [v3]: not expected in status {}", type, t.getId(), before);
+            log.info("Message {} ignored for transfer {} [v3]: not expected in status {}", type, transfer.getId(), before);
             return HandleResult.IGNORED;
         }
-        if (isFraudDecision(type) && t.getFraudOutcome() == null) {
-            costs.observeFraudLatency(Duration.between(t.getCreatedAt(), Instant.now()));
+        if (isFraudDecision(type) && transfer.getFraudOutcome() == null) {
+            costs.observeFraudLatency(Duration.between(transfer.getCreatedAt(), Instant.now()));
         }
-        if (type == SagaMessageType.FUNDS_RESERVED && t.getFundsOutcome() == null) {
+        if (type == SagaMessageType.FUNDS_RESERVED && transfer.getFundsOutcome() == null) {
             // speculative: the reservation starts with the transfer; conservative: after the fraud decision (entering RESERVING)
-            Instant started = before == TransferStatus.SCREENING ? t.getCreatedAt() : t.getUpdatedAt();
+            Instant started = before == TransferStatus.SCREENING ? transfer.getCreatedAt() : transfer.getUpdatedAt();
             costs.observeReserveLatency(Duration.between(started, Instant.now()));
         }
         if (type == SagaMessageType.FUNDS_RELEASED) {
-            costs.observeReleaseLatency(Duration.between(t.getUpdatedAt(), Instant.now()));
+            costs.observeReleaseLatency(Duration.between(transfer.getUpdatedAt(), Instant.now()));
         }
-        apply(t, step.get());
+        apply(transfer, step.get());
         return HandleResult.APPLIED;
     }
 
@@ -125,28 +125,29 @@ public class RassSaga {
     }
 
     /** Operator decision (MANUAL_REVIEW) or manual resolution (ACTION_REQUIRED). */
-    void operator(Transfer t, SagaMessageType type, String reason) {
-        apply(t, next(new State(t.getStatus(), t.getFraudOutcome(), t.getFundsOutcome()), type, reason).orElseThrow());
+    void operator(Transfer transfer, SagaMessageType type, String reason) {
+        apply(transfer, next(new State(transfer.getStatus(), transfer.getFraudOutcome(), transfer.getFundsOutcome()),
+                type, reason).orElseThrow());
     }
 
-    private void apply(Transfer t, Step step) {
-        t.recordOutcomes(step.fraud(), step.funds());
-        if (step.status() == t.getStatus()) {
+    private void apply(Transfer transfer, Step step) {
+        transfer.recordOutcomes(step.fraud(), step.funds());
+        if (step.status() == transfer.getStatus()) {
             if (!step.keepReason()) {
-                t.noteReason(step.reason());       // SCREENING: one step replied, waiting for the other
+                transfer.noteReason(step.reason());       // SCREENING: one step replied, waiting for the other
             }
             return;
         }
-        String reason = step.keepReason() ? t.getReason() : step.reason();
-        recorder.move(t, step.status(), reason, nextRetryAt(t, step.status(), step.funds()));
+        String reason = step.keepReason() ? transfer.getReason() : step.reason();
+        recorder.move(transfer, step.status(), reason, nextRetryAt(transfer, step.status(), step.funds()));
         if (step.wasted()) {
-            metrics.wastedReservation(t);
+            metrics.wastedReservation(transfer);
         }
-        step.commands().forEach(c -> messenger.sendCommand(t, c, 0));
-        observeRisk(t);
+        step.commands().forEach(command -> messenger.sendCommand(transfer, command, 0));
+        observeRisk(transfer);
     }
 
-    private Instant nextRetryAt(Transfer t, TransferStatus status, String funds) {
+    private Instant nextRetryAt(Transfer transfer, TransferStatus status, String funds) {
         Instant now = Instant.now();
         if (status.isWaitingForParticipant()) {
             return now.plus(backlog.stepTimeout());
@@ -156,65 +157,65 @@ public class RassSaga {
     }
 
     /** The transfer's outcome as an observation for the risk estimate (exactly once per transfer). */
-    private void observeRisk(Transfer t) {
-        if (t.getRiskBucket() == null) {
+    private void observeRisk(Transfer transfer) {
+        if (transfer.getRiskBucket() == null) {
             return;
         }
         Boolean failure = null;
-        if (REVIEW.equals(t.getFraudOutcome()) || REJECTED_OUTCOME.equals(t.getFraudOutcome())
-                || FAILED_OUTCOME.equals(t.getFundsOutcome())) {
+        if (REVIEW.equals(transfer.getFraudOutcome()) || REJECTED_OUTCOME.equals(transfer.getFraudOutcome())
+                || FAILED_OUTCOME.equals(transfer.getFundsOutcome())) {
             failure = true;
-        } else if (t.getStatus() == TransferStatus.COMPLETED) {
+        } else if (transfer.getStatus() == TransferStatus.COMPLETED) {
             failure = false;
         }
-        if (failure != null && t.markRiskObserved()) {
-            risk.observe(t.getRiskBucket(), failure);
+        if (failure != null && transfer.markRiskObserved()) {
+            risk.observe(transfer.getRiskBucket(), failure);
         }
     }
 
     /** Timeout scanner: re-sends the current step's commands, escalates once the attempts are exhausted. */
-    void retryOrEscalate(Transfer t, int maxAttempts, Duration backoff) {
+    void retryOrEscalate(Transfer transfer, int maxAttempts, Duration backoff) {
         Instant now = Instant.now();
-        if (t.getStatus() == TransferStatus.MANUAL_REVIEW) {
+        if (transfer.getStatus() == TransferStatus.MANUAL_REVIEW) {
             // speculative reservation in manual review: the operator did not decide in time, release the client's funds
-            apply(t, new Step(TransferStatus.COMPENSATING, REJECTED_OUTCOME, t.getFundsOutcome(),
+            apply(transfer, new Step(TransferStatus.COMPENSATING, REJECTED_OUTCOME, transfer.getFundsOutcome(),
                     List.of(SagaCommand.RELEASE_FUNDS), "REVIEW_TIMEOUT", false, true));
             return;
         }
-        if (t.getAttempts() < maxAttempts) {
-            t.scheduleRetry(now, now.plus(backoff));
-            pendingCommands(t).forEach(c -> messenger.sendCommand(t, c, t.getAttempts()));
+        if (transfer.getAttempts() < maxAttempts) {
+            transfer.scheduleRetry(now, now.plus(backoff));
+            pendingCommands(transfer).forEach(command -> messenger.sendCommand(transfer, command, transfer.getAttempts()));
             log.warn("No reply for transfer {} [v3] in status {}: commands re-sent (attempt {}/{})",
-                    t.getId(), t.getStatus(), t.getAttempts(), maxAttempts);
+                    transfer.getId(), transfer.getStatus(), transfer.getAttempts(), maxAttempts);
             return;
         }
-        log.error("Transfer {} [v3] stuck in {} after {} attempts", t.getId(), t.getStatus(), t.getAttempts());
-        switch (t.getStatus()) {
+        log.error("Transfer {} [v3] stuck in {} after {} attempts", transfer.getId(), transfer.getStatus(), transfer.getAttempts());
+        switch (transfer.getStatus()) {
             case SCREENING -> {
-                if (t.getFundsOutcome() == null) {      // reservation state unknown: release it (ReleaseFunds is idempotent)
-                    apply(t, new Step(TransferStatus.COMPENSATING, t.getFraudOutcome(), null,
+                if (transfer.getFundsOutcome() == null) {      // reservation state unknown: release it (ReleaseFunds is idempotent)
+                    apply(transfer, new Step(TransferStatus.COMPENSATING, transfer.getFraudOutcome(), null,
                             List.of(SagaCommand.RELEASE_FUNDS), "RESERVE_TIMEOUT", false, false));
                 } else {                                // reservation held, fraud check silent: manual review with the funds held
-                    apply(t, new Step(TransferStatus.MANUAL_REVIEW, REVIEW, t.getFundsOutcome(), List.of(),
+                    apply(transfer, new Step(TransferStatus.MANUAL_REVIEW, REVIEW, transfer.getFundsOutcome(), List.of(),
                             "FRAUD_UNAVAILABLE", false, false));
                 }
             }
-            case FRAUD_CHECK -> apply(t, new Step(TransferStatus.MANUAL_REVIEW, REVIEW, t.getFundsOutcome(), List.of(),
+            case FRAUD_CHECK -> apply(transfer, new Step(TransferStatus.MANUAL_REVIEW, REVIEW, transfer.getFundsOutcome(), List.of(),
                     "FRAUD_UNAVAILABLE", false, false));
-            case RESERVING -> apply(t, new Step(TransferStatus.COMPENSATING, t.getFraudOutcome(), t.getFundsOutcome(),
+            case RESERVING -> apply(transfer, new Step(TransferStatus.COMPENSATING, transfer.getFraudOutcome(), transfer.getFundsOutcome(),
                     List.of(SagaCommand.RELEASE_FUNDS), "RESERVE_TIMEOUT", false, false));
-            case SETTLING, COMPENSATING -> apply(t, new Step(TransferStatus.ACTION_REQUIRED, t.getFraudOutcome(),
-                    t.getFundsOutcome(), List.of(), t.getStatus().name() + "_UNCONFIRMED", false, false));
+            case SETTLING, COMPENSATING -> apply(transfer, new Step(TransferStatus.ACTION_REQUIRED, transfer.getFraudOutcome(),
+                    transfer.getFundsOutcome(), List.of(), transfer.getStatus().name() + "_UNCONFIRMED", false, false));
             default -> { }
         }
     }
 
-    private static List<SagaCommand> pendingCommands(Transfer t) {
+    private static List<SagaCommand> pendingCommands(Transfer transfer) {
         List<SagaCommand> commands = new ArrayList<>();
-        switch (t.getStatus()) {
+        switch (transfer.getStatus()) {
             case SCREENING -> {
-                if (t.getFraudOutcome() == null) commands.add(SagaCommand.CHECK_FRAUD);
-                if (t.getFundsOutcome() == null) commands.add(SagaCommand.RESERVE_FUNDS);
+                if (transfer.getFraudOutcome() == null) commands.add(SagaCommand.CHECK_FRAUD);
+                if (transfer.getFundsOutcome() == null) commands.add(SagaCommand.RESERVE_FUNDS);
             }
             case FRAUD_CHECK -> commands.add(SagaCommand.CHECK_FRAUD);
             case RESERVING -> commands.add(SagaCommand.RESERVE_FUNDS);

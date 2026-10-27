@@ -116,9 +116,9 @@ class SagaVersionsIntegrationTest {
         event(id, CREDITED, null);
         event(id, DEBITED, null);
 
-        Transfer t = get(id);
-        assertEquals(TransferStatus.COMPLETED, t.getStatus());
-        assertNotNull(t.getCompletedAt());
+        Transfer transfer = get(id);
+        assertEquals(TransferStatus.COMPLETED, transfer.getStatus());
+        assertNotNull(transfer.getCompletedAt());
         assertTrue(outbox("account.commands").isEmpty(), "transfer-service gave the participants no commands");
         assertTrue(outbox("transfer.events").contains("TransferCompleted"), "fraud-service learns about the known recipient");
     }
@@ -172,11 +172,11 @@ class SagaVersionsIntegrationTest {
     void v3_lowRisk_speculates_fraudAndReserveTogether_thenOneAtomicSettlement() {
         UUID id = create(SagaVersion.PARALLEL, "1000.00");      // prior p-hat = 0.1 < p* -> SPECULATIVE
 
-        Transfer t = get(id);
-        assertEquals("SPECULATIVE", t.getSagaMode());
-        assertEquals(TransferStatus.SCREENING, t.getStatus());
-        assertEquals("1k-10k|new", t.getRiskBucket());
-        assertEquals(0, new BigDecimal("0.10000").compareTo(t.getRiskEstimate()));
+        Transfer transfer = get(id);
+        assertEquals("SPECULATIVE", transfer.getSagaMode());
+        assertEquals(TransferStatus.SCREENING, transfer.getStatus());
+        assertEquals("1k-10k|new", transfer.getRiskBucket());
+        assertEquals(0, new BigDecimal("0.10000").compareTo(transfer.getRiskEstimate()));
         assertEquals(List.of("CheckFraud"), outbox("fraud.commands"));
         assertEquals(List.of("ReserveFunds"), outbox("account.commands"), "the reservation goes out together with the fraud check");
 
@@ -204,9 +204,9 @@ class SagaVersionsIntegrationTest {
         assertEquals(List.of("ReserveFunds", "ReleaseFunds"), outbox("account.commands"));
         reply(id, FUNDS_RELEASED, null);
 
-        Transfer t = get(id);
-        assertEquals(TransferStatus.REJECTED, t.getStatus());
-        assertEquals("FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100", t.getReason());
+        Transfer transfer = get(id);
+        assertEquals(TransferStatus.REJECTED, transfer.getStatus());
+        assertEquals("FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100", transfer.getReason());
         assertTrue(risk.estimate("1k-10k|new") > 0.1, "failure: α grows -> p̂ above the prior");
     }
 
@@ -215,9 +215,9 @@ class SagaVersionsIntegrationTest {
         jdbc.update("INSERT INTO saga_risk_stats (bucket, alpha, beta, observations, updated_at) VALUES ('1k-10k|new', 6, 4, 10, now())");
         UUID id = create(SagaVersion.PARALLEL, "1000.00");
 
-        Transfer t = get(id);
-        assertEquals("CONSERVATIVE", t.getSagaMode());
-        assertEquals(TransferStatus.FRAUD_CHECK, t.getStatus());
+        Transfer transfer = get(id);
+        assertEquals("CONSERVATIVE", transfer.getSagaMode());
+        assertEquals(TransferStatus.FRAUD_CHECK, transfer.getStatus());
         assertTrue(outbox("account.commands").isEmpty(), "the reservation only after the fraud decision");
 
         reply(id, FRAUD_REJECTED, "FRAUD_REJECT:BLOCKLISTED_ACCOUNT;score=100");
@@ -231,10 +231,10 @@ class SagaVersionsIntegrationTest {
         reply(id, FUNDS_RESERVED, null);
         reply(id, FRAUD_REVIEW, "FRAUD_REVIEW:LARGE_AMOUNT;score=60");
 
-        Transfer t = get(id);
-        assertEquals(TransferStatus.MANUAL_REVIEW, t.getStatus());
-        assertNotNull(t.getNextRetryAt(), "the reservation is held no longer than review-hold-timeout");
-        assertTrue(t.getNextRetryAt().isAfter(Instant.now().plus(Duration.ofHours(23))));
+        Transfer transfer = get(id);
+        assertEquals(TransferStatus.MANUAL_REVIEW, transfer.getStatus());
+        assertNotNull(transfer.getNextRetryAt(), "the reservation is held no longer than review-hold-timeout");
+        assertTrue(transfer.getNextRetryAt().isAfter(Instant.now().plus(Duration.ofHours(23))));
 
         saga.review(id, ReviewDecision.APPROVE, "checked");
         assertEquals(TransferStatus.SETTLING, get(id).getStatus());
@@ -249,10 +249,10 @@ class SagaVersionsIntegrationTest {
         assertEquals(2.9701 / 12.9701, risk.estimate("ge50k|new"), 1e-9, "decisions see observations at once, before they are written");
 
         risk.flush();
-        Map<String, Object> s = jdbc.queryForMap("SELECT alpha, beta, observations FROM saga_risk_stats WHERE bucket = 'ge50k|new'");
-        assertEquals(2.9701, (Double) s.get("alpha"), 1e-9);
-        assertEquals(10.0, (Double) s.get("beta"), 1e-9);
-        assertEquals(3L, s.get("observations"));
+        Map<String, Object> stats = jdbc.queryForMap("SELECT alpha, beta, observations FROM saga_risk_stats WHERE bucket = 'ge50k|new'");
+        assertEquals(2.9701, (Double) stats.get("alpha"), 1e-9);
+        assertEquals(10.0, (Double) stats.get("beta"), 1e-9);
+        assertEquals(3L, stats.get("observations"));
         assertEquals(2.9701 / 12.9701, risk.estimate("ge50k|new"), 1e-9);
     }
 
@@ -260,18 +260,18 @@ class SagaVersionsIntegrationTest {
 
     @Test
     void endpoints_createTransfersOfEachVersion_readThemViaV1() throws Exception {
-        for (String[] v : new String[][]{{"/api/v1/transfers", "v1"}, {"/api/v2/transfers", "v2"}, {"/api/v3/transfers", "v3"}}) {
-            String body = mvc.perform(post(v[0]).with(TestJwt.client(TestJwt.CLIENT1)).header("Idempotency-Key", "k-" + v[1])
+        for (String[] endpoint : new String[][]{{"/api/v1/transfers", "v1"}, {"/api/v2/transfers", "v2"}, {"/api/v3/transfers", "v3"}}) {
+            String body = mvc.perform(post(endpoint[0]).with(TestJwt.client(TestJwt.CLIENT1)).header("Idempotency-Key", "k-" + endpoint[1])
                             .contentType(MediaType.APPLICATION_JSON).content("""
                                     {"sourceAccountId":"%s","destinationAccountId":"%s","amount":{"value":10.00,"currency":"UAH"}}
                                     """.formatted(UUID.randomUUID(), UUID.randomUUID())))
                     .andExpect(status().isAccepted())
-                    .andExpect(jsonPath("$.sagaVersion").value(v[1]))
+                    .andExpect(jsonPath("$.sagaVersion").value(endpoint[1]))
                     .andReturn().getResponse().getContentAsString();
             String id = JsonPath.read(body, "$.id");
             mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/transfers/{id}", id)
                             .with(TestJwt.client(TestJwt.CLIENT1)))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.sagaVersion").value(v[1]));
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.sagaVersion").value(endpoint[1]));
         }
         mvc.perform(post("/api/v3/transfers").with(TestJwt.operator()).header("Idempotency-Key", "op")
                 .contentType(MediaType.APPLICATION_JSON).content("""

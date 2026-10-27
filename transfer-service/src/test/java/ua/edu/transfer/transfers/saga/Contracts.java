@@ -40,8 +40,8 @@ final class Contracts {
     static JsonNode document(String name) {
         try {
             return MAPPER.readTree(Files.readString(DIR.resolve(name + ".schema.json")));
-        } catch (IOException e) {
-            throw new UncheckedIOException("Contract " + name + " not found in " + DIR.toAbsolutePath(), e);
+        } catch (IOException exception) {
+            throw new UncheckedIOException("Contract " + name + " not found in " + DIR.toAbsolutePath(), exception);
         }
     }
 
@@ -62,8 +62,9 @@ final class Contracts {
                 Set<ConstraintViolation<T>> violations = VALIDATOR.validate(value);
                 assertTrue(violations.isEmpty(), name + " example rejected by " + type.getSimpleName() + ": " + violations);
                 result.add(value);
-            } catch (IOException e) {
-                throw new AssertionError(name + " example cannot be read as " + type.getSimpleName() + ": " + e.getMessage(), e);
+            } catch (IOException exception) {
+                throw new AssertionError(name + " example cannot be read as " + type.getSimpleName() + ": " + exception.getMessage(),
+                        exception);
             }
         }
         return result;
@@ -71,7 +72,7 @@ final class Contracts {
 
     static List<String> enumOf(String name, String property) {
         List<String> values = new ArrayList<>();
-        document(name).get("properties").get(property).get("enum").forEach(v -> values.add(v.asText()));
+        document(name).get("properties").get(property).get("enum").forEach(value -> values.add(value.asText()));
         return values;
     }
 }

@@ -30,7 +30,7 @@ public class TransferAccess {
             return false;
         }
         UUID me = CurrentUser.id(auth);
-        return transfers.findById(transferId).map(t -> me.equals(t.getInitiatorId())).orElse(true);
+        return transfers.findById(transferId).map(transfer -> me.equals(transfer.getInitiatorId())).orElse(true);
     }
 
     /** Initiator filter for lists: null means no restriction (staff). */

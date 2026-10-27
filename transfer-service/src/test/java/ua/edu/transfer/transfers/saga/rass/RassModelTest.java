@@ -50,8 +50,8 @@ class RassModelTest {
     @Test
     void epsilonExploration_isUsedOnlyWithItsProbability() {
         double[] draws = {0.01, 0.7};                         // first draw < epsilon -> explore, second >= 0.5 -> CONSERVATIVE
-        int[] i = {0};
-        var explored = ModePolicy.decide(RassProperties.Mode.ADAPTIVE, 0.0, 1600, 800, 0.2, 0.05, () -> draws[i[0]++]);
+        int[] calls = {0};
+        var explored = ModePolicy.decide(RassProperties.Mode.ADAPTIVE, 0.0, 1600, 800, 0.2, 0.05, () -> draws[calls[0]++]);
         assertThat(explored.reason()).isEqualTo("EXPLORATION");
         assertThat(explored.mode()).isEqualTo(ModePolicy.CONSERVATIVE); // the rule would say SPECULATIVE (p = 0)
 
@@ -60,26 +60,27 @@ class RassModelTest {
     }
 
     /**
-     * Share of speculative Thompson-sampling decisions over n independent decisions (C_comp = 1600, dL = 800, lambda = 0.2: p* = 0.1).
+     * Share of speculative Thompson-sampling decisions over {@code samples} independent decisions
+     * (C_comp = 1600, dL = 800, lambda = 0.2: p* = 0.1).
      */
-    private static double speculativeShare(double alpha, double beta, int n, long seed) {
+    private static double speculativeShare(double alpha, double beta, int samples, long seed) {
         Random rng = new Random(seed);
         int speculative = 0;
-        for (int i = 0; i < n; i++) {
+        for (int index = 0; index < samples; index++) {
             if (ModePolicy.decideThompson(RassProperties.Mode.ADAPTIVE, alpha, beta, 1600, 800, 0.2, rng).mode()
                     .equals(ModePolicy.SPECULATIVE)) {
                 speculative++;
             }
         }
-        return (double) speculative / n;
+        return (double) speculative / samples;
     }
 
     @Test
     void thompson_withASeededGenerator_isDeterministic() {
-        var a = ModePolicy.decideThompson(RassProperties.Mode.ADAPTIVE, 3, 27, 1600, 800, 0.2, new Random(42));
-        var b = ModePolicy.decideThompson(RassProperties.Mode.ADAPTIVE, 3, 27, 1600, 800, 0.2, new Random(42));
-        assertThat(a).isEqualTo(b);
-        assertThat(a.reason()).startsWith("THOMPSON p~=");
+        var first = ModePolicy.decideThompson(RassProperties.Mode.ADAPTIVE, 3, 27, 1600, 800, 0.2, new Random(42));
+        var second = ModePolicy.decideThompson(RassProperties.Mode.ADAPTIVE, 3, 27, 1600, 800, 0.2, new Random(42));
+        assertThat(first).isEqualTo(second);
+        assertThat(first.reason()).startsWith("THOMPSON p~=");
         assertThat(speculativeShare(3, 27, 1000, 7)).isEqualTo(speculativeShare(3, 27, 1000, 7));
     }
 
@@ -102,7 +103,7 @@ class RassModelTest {
     void betaSampler_hasTheRightMean() {
         Random rng = new Random(11);
         double sum = 0;
-        for (int i = 0; i < 20_000; i++) {
+        for (int index = 0; index < 20_000; index++) {
             sum += ModePolicy.sampleBeta(2, 8, rng);
         }
         assertThat(sum / 20_000).isCloseTo(0.2, within(0.005));
@@ -134,7 +135,7 @@ class RassModelTest {
         // in sequence F + R, in parallel max(F, R): the gain is min(F, R). A slow fraud check with a fast reservation gains
         // almost nothing from parallelism, exactly the case the first model (dL = F) overestimated
         CostModel costs = new CostModel(props(RassProperties.Mode.ADAPTIVE, 0.2, 0), new SimpleMeterRegistry());
-        for (int i = 0; i < 200; i++) {
+        for (int index = 0; index < 200; index++) {
             costs.observeFraudLatency(Duration.ofMillis(300));
             costs.observeReserveLatency(Duration.ofMillis(10));
         }
@@ -178,9 +179,9 @@ class RassModelTest {
         // the cost estimate differs: both speculate at p = 2 %, but the calibrated one matches the measurements, not the priors
         CostModel calibrated = new CostModel(props(RassProperties.Mode.ADAPTIVE, 0.2, 0, true), new SimpleMeterRegistry());
         CostModel prior = new CostModel(props(RassProperties.Mode.ADAPTIVE, 0.2, 0, false), new SimpleMeterRegistry());
-        for (CostModel c : List.of(calibrated, prior)) {
-            c.observeFraudLatency(Duration.ofMillis(100));
-            c.observeReserveLatency(Duration.ofMillis(50));
+        for (CostModel model : List.of(calibrated, prior)) {
+            model.observeFraudLatency(Duration.ofMillis(100));
+            model.observeReserveLatency(Duration.ofMillis(50));
         }
         assertThat(calibrated.compensationCostMs()).isEqualTo(170);
         assertThat(prior.compensationCostMs()).isCloseTo(700 + 730 + 20, within(1e-9));

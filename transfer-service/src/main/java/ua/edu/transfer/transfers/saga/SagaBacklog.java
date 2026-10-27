@@ -42,7 +42,7 @@ public class SagaBacklog {
         this.jdbc = jdbc;
         this.props = props;
         this.query = "SELECT count(*) FROM transfers WHERE status IN (" + Arrays.stream(TransferStatus.values())
-                .filter(TransferStatus::isWaitingForParticipant).map(s -> "'" + s.name() + "'")
+                .filter(TransferStatus::isWaitingForParticipant).map(status -> "'" + status.name() + "'")
                 .collect(Collectors.joining(",")) + ")";
         Gauge.builder("bank.saga.in.flight", inFlight, AtomicLong::get)
                 .description("Sagas waiting for participants").register(registry);
@@ -51,10 +51,10 @@ public class SagaBacklog {
     @Scheduled(fixedDelayString = "${transfer.saga.backlog-refresh-ms:500}")
     public void refresh() {
         try {
-            Long n = jdbc.queryForObject(query, Long.class);
-            inFlight.set(n == null ? 0 : n);
-        } catch (DataAccessException e) {
-            log.debug("Saga backlog not refreshed: {}", e.toString()); // keep the last known value
+            Long count = jdbc.queryForObject(query, Long.class);
+            inFlight.set(count == null ? 0 : count);
+        } catch (DataAccessException exception) {
+            log.debug("Saga backlog not refreshed: {}", exception.toString()); // keep the last known value
         }
     }
 

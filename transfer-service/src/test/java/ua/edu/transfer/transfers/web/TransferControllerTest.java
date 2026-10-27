@@ -76,27 +76,27 @@ class TransferControllerTest {
 
     @Test
     void create_returns202_withLocation_andPendingStatus() throws Exception {
-        Transfer t = sample();
-        when(commands.create(any(), eq("key-1"), any())).thenReturn(new CreateResult(t, true));
+        Transfer transfer = sample();
+        when(commands.create(any(), eq("key-1"), any())).thenReturn(new CreateResult(transfer, true));
 
         mvc.perform(post("/api/v1/transfers").header("Idempotency-Key", "key-1")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body(t.getSourceAccountId(), t.getDestinationAccountId(), "1000.00")))
+                        .content(body(transfer.getSourceAccountId(), transfer.getDestinationAccountId(), "1000.00")))
                 .andExpect(status().isAccepted())
-                .andExpect(header().string("Location", endsWith("/api/v1/transfers/" + t.getId())))
-                .andExpect(jsonPath("$.id").value(t.getId().toString()))
+                .andExpect(header().string("Location", endsWith("/api/v1/transfers/" + transfer.getId())))
+                .andExpect(jsonPath("$.id").value(transfer.getId().toString()))
                 .andExpect(jsonPath("$.status").value("FRAUD_CHECK"))
                 .andExpect(jsonPath("$.amount.currency").value("UAH"));
     }
 
     @Test
     void create_replay_returns200_withReplayHeader() throws Exception {
-        Transfer t = sample();
-        when(commands.create(any(), eq("key-1"), any())).thenReturn(new CreateResult(t, false));
+        Transfer transfer = sample();
+        when(commands.create(any(), eq("key-1"), any())).thenReturn(new CreateResult(transfer, false));
 
         mvc.perform(post("/api/v1/transfers").header("Idempotency-Key", "key-1")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body(t.getSourceAccountId(), t.getDestinationAccountId(), "1000.00")))
+                        .content(body(transfer.getSourceAccountId(), transfer.getDestinationAccountId(), "1000.00")))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Idempotent-Replay", "true"));
     }
