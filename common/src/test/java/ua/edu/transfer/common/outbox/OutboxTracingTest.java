@@ -1,4 +1,4 @@
-package ua.edu.transfer.account.outbox;
+package ua.edu.transfer.common.outbox;
 
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
@@ -15,7 +15,7 @@ import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Trace крізь outbox на справжньому OpenTelemetry SDK (без Spring і Kafka). */
+/** Trace propagation through the outbox on a real OpenTelemetry SDK (no Spring context, no Kafka). */
 class OutboxTracingTest {
 
     final SdkTracerProvider provider = SdkTracerProvider.builder().build();
@@ -60,11 +60,11 @@ class OutboxTracingTest {
         String traceId = request.context().traceId();
         assertThat(traceparent).isEqualTo("00-" + traceId + "-" + request.context().spanId() + "-01");
 
-        // інший потік і пізніше: publisher відновлює trace зі збереженого рядка
+        // another thread, later: the publisher restores the trace from the stored row
         Span publish = tracing.inTrace(traceparent, "CheckFraud", tracer::currentSpan);
 
         assertThat(publish.context().traceId()).isEqualTo(traceId);
         assertThat(publish.context().parentId()).isEqualTo(request.context().spanId());
-        assertThat(tracer.currentSpan()).isNull(); // scope закрито
+        assertThat(tracer.currentSpan()).isNull(); // scope closed
     }
 }

@@ -1,4 +1,4 @@
-package ua.edu.transfer.account.outbox;
+package ua.edu.transfer.common.outbox;
 
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.TraceContext;
@@ -12,14 +12,14 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 /**
- * Trace крізь transactional outbox. Повідомлення публікує окремий потік (polling publisher), тож без цього trace
- * обривався б на записі в outbox, і кожне Kafka-повідомлення починало б новий trace.
+ * Keeps a trace unbroken across the outbox. Messages are published by another thread, so without this every Kafka
+ * message would start a new trace.
  * <ul>
- *   <li>При записі в outbox зберігається W3C traceparent поточного span-а (HTTP-запиту або обробки повідомлення).</li>
- *   <li>При публікації він стає батьківським для span-а «outbox publish»; усередині нього KafkaTemplate (observation)
- *       створює span відправки і сам кладе traceparent у заголовки запису, а listener одержувача продовжує trace.</li>
+ *   <li>On write, the W3C traceparent of the current span (HTTP request or message handling) is stored with the row.</li>
+ *   <li>On publish, it becomes the parent of an "outbox publish" span; inside it the KafkaTemplate observation creates
+ *       the send span and puts traceparent into the record headers, where the consumer's listener continues the trace.</li>
  * </ul>
- * Без трасування (тести, вимкнене tracing) обидва методи нічого не додають.
+ * Both methods are no-ops without tracing (tests, tracing disabled).
  */
 @Component
 public class OutboxTracing {
@@ -34,7 +34,7 @@ public class OutboxTracing {
         this.propagator = propagator;
     }
 
-    /** @return traceparent поточного span-а або null, якщо span-а немає */
+    /** @return traceparent of the current span, or null when there is none */
     public String currentTraceparent() {
         Tracer t = tracer.getIfAvailable();
         Propagator p = propagator.getIfAvailable();
@@ -47,7 +47,7 @@ public class OutboxTracing {
         return carrier.get(TRACEPARENT);
     }
 
-    /** Виконує публікацію в span-і, що продовжує збережений trace; без traceparent - просто виконує. */
+    /** Runs the publish in a span that continues the stored trace; without a traceparent it just runs it. */
     public <T> T inTrace(String traceparent, String eventType, Supplier<T> publish) {
         Tracer t = tracer.getIfAvailable();
         Propagator p = propagator.getIfAvailable();

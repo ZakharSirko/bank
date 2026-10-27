@@ -33,7 +33,7 @@ import ua.edu.transfer.account.repository.AccountRepository;
 import ua.edu.transfer.account.repository.LedgerEntryRepository;
 import ua.edu.transfer.account.saga.AccountCommand;
 import ua.edu.transfer.account.saga.AccountCommandHandler;
-import ua.edu.transfer.account.saga.ProcessedMessageCleanup;
+import ua.edu.transfer.common.messaging.ProcessedMessageCleanup;
 import ua.edu.transfer.account.saga.CommandResult;
 import ua.edu.transfer.account.service.AccountService;
 

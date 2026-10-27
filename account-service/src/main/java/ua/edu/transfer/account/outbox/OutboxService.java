@@ -1,5 +1,7 @@
 package ua.edu.transfer.account.outbox;
 
+import ua.edu.transfer.common.outbox.OutboxEnqueued;
+import ua.edu.transfer.common.outbox.OutboxTracing;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.context.ApplicationEventPublisher;

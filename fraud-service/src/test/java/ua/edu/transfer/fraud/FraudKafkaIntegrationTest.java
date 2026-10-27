@@ -23,7 +23,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 import ua.edu.transfer.fraud.domain.BlockedAccount;
 import ua.edu.transfer.fraud.domain.Decision;
-import ua.edu.transfer.fraud.messaging.ProcessedMessageCleanup;
+import ua.edu.transfer.common.messaging.ProcessedMessageCleanup;
 import ua.edu.transfer.fraud.repository.BlockedAccountRepository;
 import ua.edu.transfer.fraud.repository.FraudCheckRepository;
 

@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
-import ua.edu.transfer.fraud.config.KafkaBatchConfig;
+import ua.edu.transfer.common.messaging.KafkaBatchConfig;
 import ua.edu.transfer.fraud.service.FraudCheckService;
 
 import java.nio.charset.StandardCharsets;

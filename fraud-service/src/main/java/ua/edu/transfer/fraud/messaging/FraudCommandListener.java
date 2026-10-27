@@ -10,7 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
-import ua.edu.transfer.fraud.config.KafkaBatchConfig;
+import ua.edu.transfer.common.messaging.KafkaBatchConfig;
 import ua.edu.transfer.fraud.service.FraudCheckService;
 
 import java.util.List;

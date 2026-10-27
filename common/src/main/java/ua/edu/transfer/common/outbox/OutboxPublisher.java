@@ -1,9 +1,10 @@
-package ua.edu.transfer.account.outbox;
+package ua.edu.transfer.common.outbox;
 
 import jakarta.annotation.PreDestroy;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -18,7 +19,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -32,18 +32,18 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Publisher outbox. Семантика at-least-once: якщо відправка вдалась, а commit у БД ні, подія піде вдруге.
- * Споживачі дедуплікують за eventId.
+ * Transactional outbox publisher, at-least-once: if the send succeeds but the DB commit does not, the message goes out
+ * again, and consumers deduplicate by eventId / commandId.
  * <ul>
- *   <li><b>Коли:</b> одразу після коміту транзакції, що записала подію ({@link OutboxEnqueued}; якщо подію можна публікувати
- *       лише пізніше - через її затримку), і за таймером як запасний шлях (події інших інстансів, пропущені пробудження).</li>
- *   <li><b>Як:</b> пачку надсилаємо асинхронно (продюсер збирає записи в спільні запити до брокера) і чекаємо підтвердження
- *       всіх; повна пачка - одразу наступна, без паузи.</li>
- *   <li><b>Смуги:</b> події розкладено на {@code lanes} смуг за hash(ключ) mod lanes (PostgreSQL hashtext). Смуги
- *       публікуються паралельно, кожна - одним потоком на інстанс і під власним advisory-lock на всі інстанси. Усі події
- *       одного ключа потрапляють в одну смугу, тож ідуть у Kafka в порядку id; ідемпотентний продюсер не переставляє їх у
- *       партиції. Опублікованими позначаємо лише неперервний префікс підтверджених: після першої помилки решта пачки піде
- *       знову (дублікат, але не перестановка).</li>
+ *   <li><b>When:</b> right after the commit that wrote a message ({@link OutboxEnqueued}, or after its delay), plus a
+ *       timer as the fallback for messages of other instances and missed wake-ups.</li>
+ *   <li><b>How:</b> a batch is sent asynchronously (the producer coalesces records into shared requests) and then all
+ *       acks are awaited; a full batch is followed by the next one immediately.</li>
+ *   <li><b>Ordering:</b> messages are split into lanes by hash(key) mod lanes (PostgreSQL hashtext). Lanes publish in
+ *       parallel, each by one thread per instance and under its own cross-instance advisory lock. All messages of a key
+ *       share a lane, so they reach Kafka in id order, and the idempotent producer keeps that order in the partition.
+ *       Only the contiguous acknowledged prefix is marked published: after the first failure the rest of the batch is
+ *       sent again (a duplicate, never a reordering).</li>
  * </ul>
  */
 @Component
@@ -52,22 +52,23 @@ public class OutboxPublisher {
 
     private static final Logger log = LoggerFactory.getLogger(OutboxPublisher.class);
 
-    private final OutboxEventRepository repository;
+    private final OutboxStore store;
     private final KafkaTemplate<String, String> kafka;
     private final OutboxTracing tracing;
     private final TransactionTemplate tx;
     private final int batchSize;
     private final int maxBatchesPerRun;
     private final Duration ackTimeout;
+    private final Duration retention;
     private final List<Lane> lanes = new ArrayList<>();
-    /** Відкладені пробудження: події зі штучною затримкою стають доступними лише через delay. */
+    /** Delayed wake-ups for messages that only become publishable after not_before. */
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "outbox-publisher-timer");
         t.setDaemon(true);
         return t;
     });
 
-    /** Смуга публікації: власний потік і власний прапорець «прохід уже заплановано». */
+    /** A publishing lane: its own thread and its own "a pass is already scheduled" flag. */
     private static final class Lane {
         final int id;
         final ExecutorService worker;
@@ -83,25 +84,34 @@ public class OutboxPublisher {
         }
     }
 
-    public OutboxPublisher(OutboxEventRepository repository, KafkaTemplate<String, String> kafka, OutboxTracing tracing,
+    @Autowired
+    public OutboxPublisher(OutboxStore store, KafkaTemplate<String, String> kafka, OutboxTracing tracing,
                            PlatformTransactionManager transactionManager,
                            @Value("${outbox.publisher.batch-size:100}") int batchSize,
                            @Value("${outbox.publisher.max-batches-per-run:50}") int maxBatchesPerRun,
                            @Value("${outbox.publisher.ack-timeout:10s}") Duration ackTimeout,
-                           @Value("${outbox.publisher.lanes:4}") int lanes) {
-        this.repository = repository;
+                           @Value("${outbox.publisher.lanes:4}") int lanes,
+                           @Value("${outbox.publisher.retention:7d}") Duration retention) {
+        this.store = store;
         this.kafka = kafka;
         this.tracing = tracing;
         this.tx = new TransactionTemplate(transactionManager);
         this.batchSize = batchSize;
         this.maxBatchesPerRun = maxBatchesPerRun;
         this.ackTimeout = ackTimeout;
+        this.retention = retention;
         for (int i = 0; i < Math.max(1, lanes); i++) {
             this.lanes.add(new Lane(i));
         }
     }
 
-    /** Будить усі смуги; кілька пробуджень поспіль зливаються в один прохід кожної смуги. */
+    public OutboxPublisher(OutboxStore store, KafkaTemplate<String, String> kafka, OutboxTracing tracing,
+                           PlatformTransactionManager transactionManager, int batchSize, int maxBatchesPerRun,
+                           Duration ackTimeout, int lanes) {
+        this(store, kafka, tracing, transactionManager, batchSize, maxBatchesPerRun, ackTimeout, lanes, Duration.ofDays(7));
+    }
+
+    /** Wakes every lane; wake-ups that arrive while a pass is pending collapse into that pass. */
     public void wakeUp() {
         lanes.forEach(this::wake);
     }
@@ -111,7 +121,7 @@ public class OutboxPublisher {
             try {
                 lane.worker.execute(() -> drain(lane.id));
             } catch (RejectedExecutionException e) {
-                lane.scheduled.set(false); // зупинка застосунку
+                lane.scheduled.set(false); // shutting down
             }
         }
     }
@@ -124,7 +134,7 @@ public class OutboxPublisher {
             try {
                 timer.schedule(this::wakeUp, event.delay().toMillis(), TimeUnit.MILLISECONDS);
             } catch (RejectedExecutionException e) {
-                // зупинка застосунку
+                // shutting down
             }
         }
     }
@@ -134,10 +144,10 @@ public class OutboxPublisher {
         wakeUp();
     }
 
-    /** Публікує смугу, доки є повні пачки (не більше maxBatchesPerRun поспіль, далі - новий прохід). */
+    /** Publishes a lane while batches come back full (at most maxBatchesPerRun in a row, then a fresh pass). */
     void drain(int laneId) {
         Lane lane = lanes.get(laneId);
-        lane.scheduled.set(false); // події, закомічені під час цього проходу, запустять наступний
+        lane.scheduled.set(false); // messages committed during this pass trigger the next one
         try {
             for (int i = 0; i < maxBatchesPerRun; i++) {
                 if (publishBatch(laneId) < batchSize) {
@@ -150,36 +160,36 @@ public class OutboxPublisher {
         }
     }
 
-    /** Одна пачка смуги в одній транзакції. Повертає кількість опублікованих подій (0 - нічого або інший інстанс публікує). */
+    /** One batch of a lane in one transaction; returns how many were published (0: nothing, or another instance has the lane). */
     int publishBatch(int lane) {
         Integer published = tx.execute(status -> {
-            if (!repository.tryPublisherLock(lane)) {
+            if (!store.tryPublisherLock(lane)) {
                 return 0;
             }
-            List<OutboxEvent> batch = repository.lockNextBatch(batchSize, lanes.size(), lane);
+            List<? extends OutboxMessage> batch = store.lockNextBatch(batchSize, lanes.size(), lane);
             List<CompletableFuture<SendResult<String, String>>> acks = new ArrayList<>(batch.size());
-            for (OutboxEvent event : batch) {
-                acks.add(send(event));
+            for (OutboxMessage message : batch) {
+                acks.add(send(message));
             }
             return markAcknowledgedPrefix(batch, acks);
         });
         return published == null ? 0 : published;
     }
 
-    private CompletableFuture<SendResult<String, String>> send(OutboxEvent event) {
-        ProducerRecord<String, String> record =
-                new ProducerRecord<>(event.getTopic(), event.getAggregateId(), event.getPayload());
-        record.headers().add("eventId", event.getEventId().toString().getBytes(StandardCharsets.UTF_8));
-        record.headers().add("eventType", event.getEventType().getBytes(StandardCharsets.UTF_8));
+    private CompletableFuture<SendResult<String, String>> send(OutboxMessage message) {
+        ProducerRecord<String, String> record = new ProducerRecord<>(message.getTopic(), message.getKey(), message.getPayload());
+        record.headers().add("eventId", message.getEventId().toString().getBytes(StandardCharsets.UTF_8));
+        record.headers().add("eventType", message.getEventType().getBytes(StandardCharsets.UTF_8));
         try {
-            return tracing.inTrace(event.getTraceparent(), event.getEventType(), () -> kafka.send(record));
-        } catch (RuntimeException e) { // продюсер не прийняв запис (метадані недоступні довше max.block.ms тощо)
+            return tracing.inTrace(message.getTraceparent(), message.getEventType(), () -> kafka.send(record));
+        } catch (RuntimeException e) { // the producer refused the record (e.g. no metadata within max.block.ms)
             return CompletableFuture.failedFuture(e);
         }
     }
 
-    /** Позначає опублікованими події до першої непідтвердженої; повертає їх кількість. */
-    private int markAcknowledgedPrefix(List<OutboxEvent> batch, List<CompletableFuture<SendResult<String, String>>> acks) {
+    /** Marks messages published up to the first unacknowledged one and returns their number. */
+    private int markAcknowledgedPrefix(List<? extends OutboxMessage> batch,
+                                       List<CompletableFuture<SendResult<String, String>>> acks) {
         long deadline = System.nanoTime() + ackTimeout.toNanos();
         Instant now = Instant.now();
         for (int i = 0; i < batch.size(); i++) {
@@ -197,17 +207,17 @@ public class OutboxPublisher {
         return batch.size();
     }
 
-    @Scheduled(cron = "0 0 * * * *")
+    @Scheduled(cron = "${outbox.publisher.purge-cron:0 0 * * * *}")
     @Transactional
     public void purgePublished() {
-        int deleted = repository.deletePublishedBefore(Instant.now().minus(7, ChronoUnit.DAYS));
+        int deleted = store.deletePublishedBefore(Instant.now().minus(retention));
         if (deleted > 0) {
             log.info("Purged {} published outbox events", deleted);
         }
     }
 
     @PreDestroy
-    void stop() throws InterruptedException {
+    public void stop() throws InterruptedException {
         timer.shutdownNow();
         for (Lane lane : lanes) {
             lane.worker.shutdown();

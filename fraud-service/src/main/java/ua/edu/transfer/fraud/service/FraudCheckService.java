@@ -11,7 +11,7 @@ import ua.edu.transfer.fraud.domain.Decision;
 import ua.edu.transfer.fraud.domain.FraudCheck;
 import ua.edu.transfer.fraud.messaging.FraudCommand;
 import ua.edu.transfer.fraud.messaging.FraudReply;
-import ua.edu.transfer.fraud.messaging.ProcessedMessageStore;
+import ua.edu.transfer.common.messaging.ProcessedMessageStore;
 import ua.edu.transfer.fraud.outbox.OutboxService;
 import ua.edu.transfer.fraud.repository.BlockedAccountRepository;
 import ua.edu.transfer.fraud.repository.FraudCheckRepository;

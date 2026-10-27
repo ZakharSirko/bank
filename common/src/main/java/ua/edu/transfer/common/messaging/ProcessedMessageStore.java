@@ -1,4 +1,4 @@
-package ua.edu.transfer.fraud.messaging;
+package ua.edu.transfer.common.messaging;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -6,9 +6,9 @@ import org.springframework.stereotype.Component;
 import java.util.UUID;
 
 /**
- * Idempotent consumer. Запис виконується в тій самій транзакції, що й результат перевірки
- * (JpaTransactionManager віддає JdbcTemplate те саме з'єднання): або обидва зафіксовані, або жоден.
- * Гарантію дає первинний ключ (consumer, message_id), а не перевірка "чи вже бачили".
+ * Idempotent consumer. The insert runs in the same transaction as the state change it guards (JpaTransactionManager
+ * hands JdbcTemplate the same connection), so both commit or neither does. The primary key (consumer, message_id) is
+ * the guarantee, not a "seen before?" read: a concurrent duplicate blocks on the first one's commit and then conflicts.
  */
 @Component
 public class ProcessedMessageStore {
@@ -19,7 +19,7 @@ public class ProcessedMessageStore {
         this.jdbc = jdbc;
     }
 
-    /** @return true, якщо повідомлення нове (його треба обробити); false, якщо це дублікат. */
+    /** @return true if the message is new and must be processed, false for a duplicate */
     public boolean markProcessed(String consumer, UUID messageId) {
         return jdbc.update("""
                 INSERT INTO processed_messages (consumer, message_id, processed_at)

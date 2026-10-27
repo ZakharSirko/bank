@@ -1,4 +1,4 @@
-package ua.edu.transfer.transfers.outbox;
+package ua.edu.transfer.common.outbox;
 
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -8,9 +8,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 /**
- * Відставання outbox: скільки подій ще не опубліковано і скільки секунд чекає найстаріша з них.
- * Зростання обох означає, що Kafka недоступна або publisher не встигає - повідомлення учасникам саги затримуються.
- * Значення рахуються під час збору метрик (часткові індекси за published_at IS NULL роблять запити дешевими).
+ * Outbox backlog: unpublished messages and the age of the oldest one. Both growing means Kafka is down or the publisher
+ * cannot keep up, i.e. saga messages are delayed. Evaluated on scrape; the partial indexes on published_at IS NULL keep
+ * the queries cheap.
  */
 @Component
 public class OutboxMetrics implements MeterBinder {
@@ -25,11 +25,11 @@ public class OutboxMetrics implements MeterBinder {
     public void bindTo(MeterRegistry registry) {
         Gauge.builder("bank.outbox.pending", this,
                         m -> m.query("SELECT count(*) FROM outbox_events WHERE published_at IS NULL"))
-                .description("Неопубліковані події outbox")
+                .description("Unpublished outbox events")
                 .register(registry);
         Gauge.builder("bank.outbox.oldest.age", this, m -> m.query(
                         "SELECT coalesce(extract(epoch FROM now() - min(created_at)), 0) FROM outbox_events WHERE published_at IS NULL"))
-                .description("Вік найстарішої неопублікованої події outbox")
+                .description("Age of the oldest unpublished outbox event")
                 .baseUnit("seconds")
                 .register(registry);
     }
@@ -39,7 +39,7 @@ public class OutboxMetrics implements MeterBinder {
             Number value = jdbc.queryForObject(sql, Number.class);
             return value == null ? 0 : value.doubleValue();
         } catch (DataAccessException e) {
-            return Double.NaN; // БД недоступна: краще «немає даних», ніж хибний нуль
+            return Double.NaN; // DB unavailable: "no data" rather than a misleading zero
         }
     }
 }

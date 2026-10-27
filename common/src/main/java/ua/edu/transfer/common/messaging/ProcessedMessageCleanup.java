@@ -1,4 +1,4 @@
-package ua.edu.transfer.fraud.messaging;
+package ua.edu.transfer.common.messaging;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,13 +15,11 @@ import java.time.Duration;
 import java.time.Instant;
 
 /**
- * TTL-очищення processed_messages: без нього таблиця ідемпотентності росте з кожним повідомленням.
+ * TTL cleanup of processed_messages, which otherwise grows with every message.
  * <p>
- * Запис потрібен, лише поки дублікат ще може прийти. Повтори оркестратора приходять за хвилини
- * (step-timeout × max-attempts з паузами), але повторне читання топіка (скидання офсетів групи) може
- * повернути повідомлення за весь час зберігання в Kafka - звідси типове вікно 7 днів, як retention топіків.
- * Видалення порціями (batch-size), щоб не тримати довгу транзакцію й блокування на великій таблиці.
- * Індекс за processed_at - у міграції.
+ * A row is needed only while a duplicate can still arrive. Orchestrator retries come within minutes, but re-reading a
+ * topic (a consumer-group offset reset) can redeliver anything Kafka still retains, hence the 7-day default, matching
+ * topic retention. Deletes in chunks so no long transaction holds locks on a big table; processed_at is indexed.
  */
 @Component
 @ConditionalOnProperty(name = "app.processed-messages.cleanup.enabled", havingValue = "true", matchIfMissing = true)
@@ -41,14 +39,14 @@ public class ProcessedMessageCleanup {
         this(jdbc, retention, batchSize, Clock.systemUTC());
     }
 
-    ProcessedMessageCleanup(JdbcTemplate jdbc, Duration retention, int batchSize, Clock clock) {
+    public ProcessedMessageCleanup(JdbcTemplate jdbc, Duration retention, int batchSize, Clock clock) {
         this.jdbc = jdbc;
         this.retention = retention;
         this.batchSize = batchSize;
         this.clock = clock;
     }
 
-    /** @return скільки записів видалено */
+    /** @return number of deleted rows */
     @Scheduled(fixedDelayString = "${app.processed-messages.cleanup.interval:PT1H}", initialDelayString = "PT1M")
     public int purge() {
         Timestamp cutoff = Timestamp.from(Instant.now(clock).minus(retention));

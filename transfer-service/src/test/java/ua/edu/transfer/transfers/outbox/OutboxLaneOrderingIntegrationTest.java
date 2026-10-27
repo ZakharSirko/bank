@@ -1,5 +1,7 @@
 package ua.edu.transfer.transfers.outbox;
 
+import ua.edu.transfer.common.outbox.OutboxTracing;
+import ua.edu.transfer.common.outbox.OutboxPublisher;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.Test;

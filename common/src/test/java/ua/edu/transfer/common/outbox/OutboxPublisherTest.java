@@ -1,4 +1,4 @@
-package ua.edu.transfer.transfers.outbox;
+package ua.edu.transfer.common.outbox;
 
 import io.micrometer.tracing.Tracer;
 import io.micrometer.tracing.propagation.Propagator;
@@ -22,6 +22,8 @@ import java.util.concurrent.CompletableFuture;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.after;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
@@ -31,7 +33,26 @@ import static org.mockito.Mockito.when;
 
 class OutboxPublisherTest {
 
-    private final OutboxEventRepository repository = mock(OutboxEventRepository.class);
+    /** Minimal outbox row: what the publisher needs from a service's entity. */
+    static final class Message implements OutboxMessage {
+        final UUID eventId = UUID.randomUUID();
+        final String key;
+        Instant publishedAt;
+
+        Message(String key) {
+            this.key = key;
+        }
+
+        @Override public UUID getEventId() { return eventId; }
+        @Override public String getEventType() { return "Test"; }
+        @Override public String getTopic() { return "t"; }
+        @Override public String getKey() { return key; }
+        @Override public String getPayload() { return "{}"; }
+        @Override public String getTraceparent() { return null; }
+        @Override public void markPublished(Instant at) { publishedAt = at; }
+    }
+
+    private final OutboxStore store = mock(OutboxStore.class);
     @SuppressWarnings("unchecked")
     private final KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);
     private final PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
@@ -41,10 +62,10 @@ class OutboxPublisherTest {
     @BeforeEach
     void setUp() {
         when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
-        when(repository.tryPublisherLock(anyInt())).thenReturn(true);
+        when(store.tryPublisherLock(anyInt())).thenReturn(true);
         DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
         OutboxTracing tracing = new OutboxTracing(beans.getBeanProvider(Tracer.class), beans.getBeanProvider(Propagator.class));
-        publisher = new OutboxPublisher(repository, kafka, tracing, txManager, 3, 10, Duration.ofSeconds(2), 1);
+        publisher = new OutboxPublisher(store, kafka, tracing, txManager, 3, 10, Duration.ofSeconds(2), 1);
     }
 
     @AfterEach
@@ -54,13 +75,13 @@ class OutboxPublisherTest {
 
     @Test
     void sendsTheWholeBatchBeforeWaitingAndMarksEveryAcknowledgedEvent() {
-        List<OutboxEvent> batch = events(3);
-        when(repository.lockNextBatch(3, 1, 0)).thenReturn(batch);
+        List<Message> batch = messages(3);
+        doReturn(batch).when(store).lockNextBatch(3, 1, 0);
         CompletableFuture<SendResult<String, String>> first = new CompletableFuture<>();
         when(kafka.send(any(ProducerRecord.class))).thenAnswer(inv -> {
             sent.add(inv.getArgument(0));
-            // перше підтвердження приходить лише тоді, коли надіслано всю пачку: якби publisher чекав кожен запис
-            // окремо, він не дочекався б першого (таймаут) і нічого не опублікував би
+            // the first ack only arrives once the whole batch was sent: a publisher waiting for each record in turn
+            // would time out on the first one and publish nothing
             if (sent.size() == 3) {
                 first.complete(null);
             }
@@ -69,47 +90,47 @@ class OutboxPublisherTest {
 
         assertThat(publisher.publishBatch(0)).isEqualTo(3);
         assertThat(sent).extracting(ProducerRecord::key).containsExactly("k0", "k1", "k2");
-        assertThat(batch).allMatch(e -> e.getPublishedAt() != null);
+        assertThat(batch).allMatch(m -> m.publishedAt != null);
     }
 
     @Test
     void afterAFailedSendOnlyThePrefixIsMarkedSoOrderIsNotBroken() {
-        List<OutboxEvent> batch = events(3);
-        when(repository.lockNextBatch(3, 1, 0)).thenReturn(batch);
+        List<Message> batch = messages(3);
+        doReturn(batch).when(store).lockNextBatch(3, 1, 0);
         when(kafka.send(any(ProducerRecord.class)))
                 .thenReturn(CompletableFuture.completedFuture(null))
                 .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("broker down")))
                 .thenReturn(CompletableFuture.completedFuture(null));
 
         assertThat(publisher.publishBatch(0)).isEqualTo(1);
-        assertThat(batch.get(0).getPublishedAt()).isNotNull();
-        // третя подія підтверджена, але лишається неопублікованою: піде знову після другої (дублікат, не перестановка)
-        assertThat(batch.get(1).getPublishedAt()).isNull();
-        assertThat(batch.get(2).getPublishedAt()).isNull();
+        assertThat(batch.get(0).publishedAt).isNotNull();
+        // the third one was acked but stays unpublished: it goes again after the second (a duplicate, not a reordering)
+        assertThat(batch.get(1).publishedAt).isNull();
+        assertThat(batch.get(2).publishedAt).isNull();
     }
 
     @Test
     void anotherInstanceHoldsThePublisherLock_nothingIsRead() {
-        when(repository.tryPublisherLock(anyInt())).thenReturn(false);
+        when(store.tryPublisherLock(anyInt())).thenReturn(false);
 
         assertThat(publisher.publishBatch(0)).isZero();
-        verify(repository, never()).lockNextBatch(anyInt(), anyInt(), anyInt());
+        verify(store, never()).lockNextBatch(anyInt(), anyInt(), anyInt());
     }
 
     @Test
     void drainTakesFullBatchesBackToBackUntilAPartialOne() {
-        when(repository.lockNextBatch(3, 1, 0)).thenReturn(events(3), events(3), events(1));
+        doReturn(messages(3), messages(3), messages(1)).when(store).lockNextBatch(3, 1, 0);
         when(kafka.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.completedFuture(null));
 
         publisher.drain(0);
 
-        verify(repository, times(3)).lockNextBatch(3, 1, 0);
+        verify(store, times(3)).lockNextBatch(3, 1, 0);
         verify(kafka, times(7)).send(any(ProducerRecord.class));
     }
 
     @Test
     void wakeUpAfterCommitPublishesWithoutWaitingForThePoll() {
-        when(repository.lockNextBatch(3, 1, 0)).thenReturn(events(1), List.of());
+        doReturn(messages(1), List.of()).when(store).lockNextBatch(3, 1, 0);
         when(kafka.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.completedFuture(null));
 
         publisher.onEnqueued(OutboxEnqueued.INSTANCE);
@@ -117,11 +138,33 @@ class OutboxPublisherTest {
         verify(kafka, timeout(2000)).send(any(ProducerRecord.class));
     }
 
-    private static List<OutboxEvent> events(int n) {
-        List<OutboxEvent> events = new ArrayList<>();
+    @Test
+    void delayedMessage_wakesThePublisherOnlyWhenItBecomesAvailable() {
+        doReturn(messages(1), List.of()).when(store).lockNextBatch(3, 1, 0);
+        when(kafka.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.completedFuture(null));
+
+        publisher.onEnqueued(new OutboxEnqueued(Duration.ofMillis(300)));
+
+        verify(kafka, after(150).never()).send(any(ProducerRecord.class));   // not yet
+        verify(kafka, timeout(2000)).send(any(ProducerRecord.class));        // woken by the delay
+    }
+
+    @Test
+    void purgeDeletesRowsPublishedBeforeTheRetention() {
+        when(store.deletePublishedBefore(any())).thenReturn(5);
+        Instant before = Instant.now().minus(Duration.ofDays(7));
+
+        publisher.purgePublished();
+
+        verify(store).deletePublishedBefore(org.mockito.ArgumentMatchers.argThat(
+                cutoff -> !cutoff.isBefore(before) && cutoff.isBefore(before.plusSeconds(5))));
+    }
+
+    private static List<Message> messages(int n) {
+        List<Message> messages = new ArrayList<>();
         for (int i = 0; i < n; i++) {
-            events.add(new OutboxEvent(UUID.randomUUID(), "k" + i, "Test", "t", "{}", Instant.now()));
+            messages.add(new Message("k" + i));
         }
-        return events;
+        return messages;
     }
 }

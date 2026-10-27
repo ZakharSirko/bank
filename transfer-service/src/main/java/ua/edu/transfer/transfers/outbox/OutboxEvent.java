@@ -1,5 +1,6 @@
 package ua.edu.transfer.transfers.outbox;
 
+import ua.edu.transfer.common.outbox.OutboxMessage;
 import jakarta.persistence.*;
 
 import java.time.Instant;
@@ -7,7 +8,7 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "outbox_events")
-public class OutboxEvent {
+public class OutboxEvent implements OutboxMessage {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -60,6 +61,7 @@ public class OutboxEvent {
     public Long getId() { return id; }
     public UUID getEventId() { return eventId; }
     public String getMessageKey() { return messageKey; }
+    @Override public String getKey() { return messageKey; }
     public String getEventType() { return eventType; }
     public String getTopic() { return topic; }
     public String getPayload() { return payload; }

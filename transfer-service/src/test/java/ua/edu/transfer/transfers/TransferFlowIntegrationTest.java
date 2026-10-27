@@ -27,7 +27,7 @@ import ua.edu.transfer.transfers.exception.ConflictException;
 import ua.edu.transfer.transfers.repository.TransferRepository;
 import ua.edu.transfer.transfers.domain.TransferResolution;
 import ua.edu.transfer.transfers.saga.HandleResult;
-import ua.edu.transfer.transfers.saga.ProcessedMessageCleanup;
+import ua.edu.transfer.common.messaging.ProcessedMessageCleanup;
 import ua.edu.transfer.transfers.saga.SagaMessageType;
 import ua.edu.transfer.transfers.saga.TransferSagaService;
 import ua.edu.transfer.transfers.service.TransferCommandService;

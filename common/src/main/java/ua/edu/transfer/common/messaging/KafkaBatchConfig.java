@@ -1,4 +1,4 @@
-package ua.edu.transfer.fraud.config;
+package ua.edu.transfer.common.messaging;
 
 import org.springframework.boot.autoconfigure.kafka.ConcurrentKafkaListenerContainerFactoryConfigurer;
 import org.springframework.context.annotation.Bean;
@@ -10,9 +10,9 @@ import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
 import org.springframework.kafka.listener.ContainerProperties;
 
 /**
- * Фабрика пакетних слухачів ({@code containerFactory = BATCH_FACTORY}): ті самі налаштування, обробник помилок (повтори, DLT)
- * і статичне членство, що й в автоконфігурованої, але слухач отримує пачку записів, а офсети фіксуються за пачкою.
- * Пакет обробляє {@code messaging.BatchProcessing}.
+ * Batch listener factory ({@code containerFactory = BATCH_FACTORY}): same settings, error handler (retries, DLT) and
+ * static membership as the auto-configured one, but the listener gets a list of records and offsets are committed per
+ * batch. Requires the staticGroupMembership customizer from {@code ua.edu.transfer.common.kafka}.
  */
 @Configuration
 public class KafkaBatchConfig {
