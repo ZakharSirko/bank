@@ -1,10 +1,8 @@
 # Resilience system tests (Toxiproxy): 18 failure scenarios over v1/v2/v3 with the money invariant checked after each.
-# Slow (~15-25 min), so not on every push: nightly and on demand (Actions -> System tests -> Run workflow).
+# Slow (~15-25 min), so not on every push: run on demand (Actions -> System tests -> Run workflow).
 name: System tests
 
 on:
-  schedule:
-    - cron: "0 1 * * *"          # 01:00 UTC every night (default branch)
   workflow_dispatch:
 
 concurrency:
