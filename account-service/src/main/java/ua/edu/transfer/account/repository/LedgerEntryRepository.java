@@ -23,12 +23,17 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long> 
 
     List<LedgerEntry> findByTransferIdOrderById(UUID transferId);
 
-    /** Сума ще не згорнутих зарахувань рахунку (частковий індекс idx_ledger_unapplied). */
+    /** Whether the transfer already has a booking in this direction: the idempotency check of every money step. */
+    default boolean hasBooking(UUID transferId, LedgerEntry.Direction direction) {
+        return findByTransferIdOrderById(transferId).stream().anyMatch(e -> e.getDirection() == direction);
+    }
+
+    /** Pending (not yet folded) credits of an account; partial index idx_ledger_unapplied. */
     @Query(value = "SELECT coalesce(sum(amount), 0) FROM ledger_entries WHERE account_id = :accountId AND applied_at IS NULL",
             nativeQuery = true)
     BigDecimal sumPending(@Param("accountId") UUID accountId);
 
-    /** Незгорнуті зарахування кількох рахунків: [account_id, сума]. */
+    /** Pending credits of several accounts: rows of [account_id, sum]. */
     @Query(value = """
             SELECT account_id, sum(amount) FROM ledger_entries
             WHERE account_id IN (:accountIds) AND applied_at IS NULL GROUP BY account_id

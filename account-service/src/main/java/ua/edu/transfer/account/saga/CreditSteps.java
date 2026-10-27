@@ -1,0 +1,194 @@
+package ua.edu.transfer.account.saga;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import ua.edu.transfer.account.domain.Account;
+import ua.edu.transfer.account.domain.AccountStatus;
+import ua.edu.transfer.account.domain.FundReservation;
+import ua.edu.transfer.account.domain.LedgerEntry;
+import ua.edu.transfer.account.repository.AccountRepository;
+import ua.edu.transfer.account.repository.FundReservationRepository;
+import ua.edu.transfer.account.repository.LedgerEntryRepository;
+import ua.edu.transfer.account.saga.AccountCommandHandler.Channel;
+import ua.edu.transfer.account.service.AccountStatusGuard;
+import ua.edu.transfer.account.service.LedgerBooking;
+
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Beneficiary steps: CreditBeneficiary (v1, v2) and the atomic SettleTransfer of v3, in two modes (app.credits.mode):
+ * DIRECT credits under the beneficiary's account lock; DEFERRED books a pending credit under the reservation lock only,
+ * and CreditFolder later folds it into the balance, so concurrent credits to a popular account do not queue.
+ * Every credit requires an active reservation of the sender, otherwise the beneficiary's money would appear from nowhere.
+ */
+@Component
+@Transactional(propagation = Propagation.MANDATORY)
+class CreditSteps {
+
+    private final AccountRepository accounts;
+    private final FundReservationRepository reservations;
+    private final LedgerEntryRepository ledger;
+    private final LedgerBooking booking;
+    private final AccountStatusGuard statusGuard;
+    private final SagaReplies replies;
+    private final CreditMode creditMode;
+
+    CreditSteps(AccountRepository accounts, FundReservationRepository reservations, LedgerEntryRepository ledger,
+                LedgerBooking booking, AccountStatusGuard statusGuard, SagaReplies replies,
+                @Value("${app.credits.mode:DIRECT}") CreditMode creditMode) {
+        this.accounts = accounts;
+        this.reservations = reservations;
+        this.ledger = ledger;
+        this.booking = booking;
+        this.statusGuard = statusGuard;
+        this.replies = replies;
+        this.creditMode = creditMode;
+    }
+
+    /** Credits the beneficiary. Idempotent per transfer: a repeated credit (e.g. after manual completion) does not double it. */
+    CommandResult credit(AccountCommand c, Channel channel) {
+        if (creditMode == CreditMode.DEFERRED) {
+            return creditDeferred(c, channel);
+        }
+        Optional<Account> found = accounts.lockById(c.accountId());
+        if (ledger.hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
+            return replies.reply(c, channel, SagaReplyType.CREDITED, null);
+        }
+        if (found.isEmpty()) {
+            return replies.reply(c, channel, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_FOUND");
+        }
+        Account a = found.get();
+        if (a.getStatus() != AccountStatus.ACTIVE) {
+            return replies.reply(c, channel, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_ACTIVE");
+        }
+        if (a.getCurrency() != c.amount().currency()) {
+            return replies.reply(c, channel, SagaReplyType.CREDIT_FAILED, "CURRENCY_MISMATCH");
+        }
+        Optional<FundReservation> reservation = reservations.lockById(c.transferId());
+        if (reservation.isEmpty() || reservation.get().getStatus() == FundReservation.Status.RELEASED) {
+            return replies.reply(c, channel, SagaReplyType.CREDIT_FAILED, "NO_ACTIVE_RESERVATION");
+        }
+        a.credit(c.amount().value());
+        booking.book(a, c.transferId(), LedgerEntry.Direction.CREDIT, c.amount().value(), c.sourceAccountId(), "TRANSFER");
+        return replies.reply(c, channel, SagaReplyType.CREDITED, null);
+    }
+
+    /**
+     * Same checks as DIRECT, but the reservation lock comes first and is the only row lock: it makes the credit and the
+     * release of the same transfer mutually exclusive. The shared advisory lock keeps the account from being closed or
+     * blocked until the credit commits.
+     */
+    private CommandResult creditDeferred(AccountCommand c, Channel channel) {
+        Optional<FundReservation> reservation = reservations.lockById(c.transferId());
+        if (ledger.hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
+            return replies.reply(c, channel, SagaReplyType.CREDITED, null);
+        }
+        statusGuard.sharedForCredit(c.accountId());
+        Optional<Account> found = accounts.findById(c.accountId());
+        if (found.isEmpty()) {
+            return replies.reply(c, channel, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_FOUND");
+        }
+        Account a = found.get();
+        if (a.getStatus() != AccountStatus.ACTIVE) {
+            return replies.reply(c, channel, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_ACTIVE");
+        }
+        if (a.getCurrency() != c.amount().currency()) {
+            return replies.reply(c, channel, SagaReplyType.CREDIT_FAILED, "CURRENCY_MISMATCH");
+        }
+        if (reservation.isEmpty() || reservation.get().getStatus() == FundReservation.Status.RELEASED) {
+            return replies.reply(c, channel, SagaReplyType.CREDIT_FAILED, "NO_ACTIVE_RESERVATION");
+        }
+        booking.bookPendingCredit(a, c.transferId(), c.amount().value(), c.sourceAccountId(), "TRANSFER");
+        return replies.reply(c, channel, SagaReplyType.CREDITED, null);
+    }
+
+    /**
+     * v3 atomic settlement: credit and debit of the reservation in ONE local transaction (both accounts live here), so
+     * there is no "credited but not yet debited" state and one command/reply pair replaces two. Accounts are locked in
+     * id order (no deadlocks between settlements). Idempotent per transfer.
+     */
+    CommandResult settle(AccountCommand c, Channel channel) {
+        UUID sourceId = c.sourceAccountId() != null ? c.sourceAccountId() : c.accountId();
+        UUID destinationId = c.destinationAccountId();
+        if (destinationId == null) {
+            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_FOUND");
+        }
+        if (creditMode == CreditMode.DEFERRED) {
+            return settleDeferred(c, channel, sourceId, destinationId);
+        }
+        boolean sourceFirst = sourceId.compareTo(destinationId) < 0;
+        Optional<Account> firstLocked = accounts.lockById(sourceFirst ? sourceId : destinationId);
+        Optional<Account> secondLocked = accounts.lockById(sourceFirst ? destinationId : sourceId);
+        Optional<Account> source = sourceFirst ? firstLocked : secondLocked;
+        Optional<Account> destination = sourceFirst ? secondLocked : firstLocked;
+        // the reservation only after the account locks: read earlier, it could be stale by now
+        // (a concurrent release of the same transfer held the source account)
+        Optional<FundReservation> reservation = reservations.lockById(c.transferId());
+        if (reservation.isPresent() && reservation.get().getStatus() == FundReservation.Status.CONFIRMED
+                && ledger.hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
+            return replies.reply(c, channel, SagaReplyType.SETTLED, null);
+        }
+        if (reservation.isEmpty() || reservation.get().getStatus() != FundReservation.Status.RESERVED) {
+            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "NO_ACTIVE_RESERVATION");
+        }
+        if (destination.isEmpty()) {
+            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_FOUND");
+        }
+        Account to = destination.get();
+        if (to.getStatus() != AccountStatus.ACTIVE) {
+            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_ACTIVE");
+        }
+        FundReservation r = reservation.get();
+        if (to.getCurrency() != r.getCurrency()) {
+            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "CURRENCY_MISMATCH");
+        }
+        if (source.isEmpty()) {
+            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "ACCOUNT_NOT_FOUND");
+        }
+        Account from = source.get();
+        to.credit(r.getAmount());
+        booking.book(to, c.transferId(), LedgerEntry.Direction.CREDIT, r.getAmount(), from.getId(), "TRANSFER");
+        from.debitReserved(r.getAmount());
+        r.confirm();
+        booking.book(from, c.transferId(), LedgerEntry.Direction.DEBIT, r.getAmount(), to.getId(), "TRANSFER");
+        return replies.reply(c, channel, SagaReplyType.SETTLED, null);
+    }
+
+    /** DEFERRED settlement: the beneficiary is not locked, its credit is a pending booking. Locks: source account, reservation. */
+    private CommandResult settleDeferred(AccountCommand c, Channel channel, UUID sourceId, UUID destinationId) {
+        Optional<Account> source = accounts.lockById(sourceId);
+        Optional<FundReservation> reservation = reservations.lockById(c.transferId());
+        if (reservation.isPresent() && reservation.get().getStatus() == FundReservation.Status.CONFIRMED
+                && ledger.hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
+            return replies.reply(c, channel, SagaReplyType.SETTLED, null);
+        }
+        if (reservation.isEmpty() || reservation.get().getStatus() != FundReservation.Status.RESERVED) {
+            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "NO_ACTIVE_RESERVATION");
+        }
+        statusGuard.sharedForCredit(destinationId);
+        Optional<Account> destination = accounts.findById(destinationId);
+        if (destination.isEmpty()) {
+            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_FOUND");
+        }
+        Account to = destination.get();
+        if (to.getStatus() != AccountStatus.ACTIVE) {
+            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_ACTIVE");
+        }
+        FundReservation r = reservation.get();
+        if (to.getCurrency() != r.getCurrency()) {
+            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "CURRENCY_MISMATCH");
+        }
+        if (source.isEmpty()) {
+            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "ACCOUNT_NOT_FOUND");
+        }
+        Account from = source.get();
+        booking.bookPendingCredit(to, c.transferId(), r.getAmount(), from.getId(), "TRANSFER");
+        from.debitReserved(r.getAmount());
+        r.confirm();
+        booking.book(from, c.transferId(), LedgerEntry.Direction.DEBIT, r.getAmount(), to.getId(), "TRANSFER");
+        return replies.reply(c, channel, SagaReplyType.SETTLED, null);
+    }
+}
