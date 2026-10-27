@@ -25,6 +25,9 @@ import java.time.Duration;
  * @param wastedMessages скільки зайвих повідомлень коштує марна спекуляція (ReserveFunds, FundsReserved, ReleaseFunds, FundsReleased)
  * @param reviewHoldTimeout скільки тримати резерв переказу на ручній перевірці (режим SPECULATIVE)
  * @param bucketSmall    межі кошиків суми (у валюті UAH; для USD/EUR ділиться на usdRate): &lt;small, &lt;medium, &lt;large, ≥large
+ * @param coldStartCalibration холодний старт моделі витрат: перше виміряне значення замінює початкове (а не змішується з
+ *                       ним через EWMA), а затримка зняття резерву до першої компенсації оцінюється затримкою резерву
+ *                       (той самий учасник і такий самий обмін); false - початкові значення з налаштувань, як раніше
  */
 @ConfigurationProperties("saga.v3")
 public record RassProperties(
@@ -45,7 +48,8 @@ public record RassProperties(
         @DefaultValue("10000") BigDecimal bucketMedium,
         @DefaultValue("50000") BigDecimal bucketLarge,
         @DefaultValue("40") BigDecimal usdRate,
-        @DefaultValue("THOMPSON") Exploration exploration
+        @DefaultValue("THOMPSON") Exploration exploration,
+        @DefaultValue("true") boolean coldStartCalibration
 ) {
     public enum Mode { ADAPTIVE, ALWAYS_SPECULATIVE, ALWAYS_CONSERVATIVE }
 

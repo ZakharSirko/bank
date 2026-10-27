@@ -6,6 +6,7 @@ import ua.edu.transfer.transfers.config.RassProperties;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.List;
 import java.util.Random;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -14,11 +15,16 @@ import static org.assertj.core.api.Assertions.within;
 /** Правило рішення і модель витрат RASS: детерміновані unit-тести (ε = 0, якщо не сказано інше). */
 class RassModelTest {
 
+    /** Модель витрат без калібрування холодного старту (початкові значення змішуються з вимірами через EWMA). */
     static RassProperties props(RassProperties.Mode mode, double lambda, double epsilon) {
+        return props(mode, lambda, epsilon, false);
+    }
+
+    static RassProperties props(RassProperties.Mode mode, double lambda, double epsilon, boolean coldStartCalibration) {
         return new RassProperties(mode, lambda, epsilon, 0.99, 1, 9, 0.1,
                 Duration.ofMillis(800), Duration.ofMillis(700), Duration.ofMillis(800), Duration.ofMillis(5), 4, Duration.ofHours(24),
                 new BigDecimal("1000"), new BigDecimal("10000"), new BigDecimal("50000"), new BigDecimal("40"),
-                RassProperties.Exploration.EPSILON);
+                RassProperties.Exploration.EPSILON, coldStartCalibration);
     }
 
     @Test
@@ -133,5 +139,50 @@ class RassModelTest {
         assertThat(costs.latencyGainMs()).isCloseTo(10, within(0.01));
         // марний резерв утримується, доки не прийде відмова антифроду: у C_comp - затримка антифроду, не резерву
         assertThat(costs.compensationCostMs()).isCloseTo(700 + 300 + 20, within(0.01));
+    }
+
+    @Test
+    void coldStartCalibration_firstMeasurementReplacesThePrior() {
+        CostModel costs = new CostModel(props(RassProperties.Mode.ADAPTIVE, 0.2, 0, true), new SimpleMeterRegistry());
+        assertThat(costs.latencyGainMs()).isEqualTo(800);             // до вимірів - початкові значення
+        assertThat(costs.compensationCostMs()).isEqualTo(700 + 800 + 20);
+
+        costs.observeFraudLatency(Duration.ofMillis(120));             // перший вимір замінює 800, а не дає 0.9·800 + 0.1·120
+        costs.observeReserveLatency(Duration.ofMillis(60));
+        assertThat(costs.latencyGainMs()).isEqualTo(60);
+        costs.observeFraudLatency(Duration.ofMillis(220));             // далі - звичайна EWMA: 0.9·120 + 0.1·220 = 130
+        assertThat(costs.compensationCostMs()).isCloseTo(60 + 130 + 20, within(1e-9)); // зняття ≈ резерв, доки не виміряне
+    }
+
+    @Test
+    void coldStartCalibration_releaseLatencyFollowsTheReserve_untilACompensationIsObserved() {
+        CostModel costs = new CostModel(props(RassProperties.Mode.ADAPTIVE, 0.2, 0, true), new SimpleMeterRegistry());
+        costs.observeFraudLatency(Duration.ofMillis(100));
+        costs.observeReserveLatency(Duration.ofMillis(50));
+        assertThat(costs.compensationCostMs()).isEqualTo(50 + 100 + 20);
+
+        costs.observeReleaseLatency(Duration.ofMillis(90));            // перша компенсація: власна оцінка зняття
+        costs.observeReserveLatency(Duration.ofMillis(10));            // резерв далі на неї не впливає
+        assertThat(costs.compensationCostMs()).isCloseTo(90 + 100 + 20, within(1e-9));
+
+        costs.reset();                                                 // чистий старт - знову початкові значення
+        assertThat(costs.compensationCostMs()).isEqualTo(700 + 800 + 20);
+    }
+
+    @Test
+    void coldStartCalibration_makesTheRuleSpeculateFromTheFirstMeasurements() {
+        // p = 2 %, λ = 0.2. Без калібрування: ΔL = min(0.9·800 + 0.1·100, 0.9·800 + 0.1·50) = 725, C_comp = 700 + 730 + 20
+        // -> p* ≈ 0.1; з калібруванням: ΔL = 50, C_comp = 50 + 100 + 20 = 170 -> p* ≈ 0.06. Правило рішення те саме, змінюється
+        // лише оцінка витрат: обидві дають спекуляцію при p = 2 %, але калібрована відповідає виміряним, а не початковим
+        CostModel calibrated = new CostModel(props(RassProperties.Mode.ADAPTIVE, 0.2, 0, true), new SimpleMeterRegistry());
+        CostModel prior = new CostModel(props(RassProperties.Mode.ADAPTIVE, 0.2, 0, false), new SimpleMeterRegistry());
+        for (CostModel c : List.of(calibrated, prior)) {
+            c.observeFraudLatency(Duration.ofMillis(100));
+            c.observeReserveLatency(Duration.ofMillis(50));
+        }
+        assertThat(calibrated.compensationCostMs()).isEqualTo(170);
+        assertThat(prior.compensationCostMs()).isCloseTo(700 + 730 + 20, within(1e-9));
+        assertThat(calibrated.latencyGainMs()).isEqualTo(50);
+        assertThat(prior.latencyGainMs()).isCloseTo(725, within(1e-9));
     }
 }

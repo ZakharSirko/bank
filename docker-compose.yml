@@ -231,6 +231,7 @@ services:
       SAGA_V3_EPSILON: ${SAGA_V3_EPSILON:-0.05}
       SAGA_V3_DECAY: ${SAGA_V3_DECAY:-0.99}
       SAGA_V3_EXPLORATION: ${SAGA_V3_EXPLORATION:-THOMPSON}
+      SAGA_V3_COLD_START_CALIBRATION: ${SAGA_V3_COLD_START_CALIBRATION:-true}
       # спостережуваність: actuator на внутрішньому порту, трасування в Jaeger (OTLP)
       MANAGEMENT_SERVER_PORT: "9090"
       MANAGEMENT_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
