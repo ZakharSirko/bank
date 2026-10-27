@@ -1,0 +1,148 @@
+file,category,samples,share_pct
+profile_v3-adaptive-thompson_account-service.jfr,Spring other,368,26.4
+profile_v3-adaptive-thompson_account-service.jfr,Hibernate/JPA,335,24.0
+profile_v3-adaptive-thompson_account-service.jfr,Kafka client,185,13.3
+profile_v3-adaptive-thompson_account-service.jfr,JDBC/Hikari/PG,129,9.3
+profile_v3-adaptive-thompson_account-service.jfr,JSON (Jackson),85,6.1
+profile_v3-adaptive-thompson_account-service.jfr,metrics (Micrometer),83,6.0
+profile_v3-adaptive-thompson_account-service.jfr,logging,60,4.3
+profile_v3-adaptive-thompson_account-service.jfr,tracing/observation,48,3.4
+profile_v3-adaptive-thompson_account-service.jfr,own code (ua.edu),21,1.5
+profile_v3-adaptive-thompson_account-service.jfr,other: net.jpountz.lz4,20,1.4
+profile_v3-adaptive-thompson_account-service.jfr,Spring Kafka,14,1.0
+profile_v3-adaptive-thompson_account-service.jfr,other: org.antlr.v4,12,0.9
+profile_v3-adaptive-thompson_account-service.jfr,other: io.micrometer.common,11,0.8
+profile_v3-adaptive-thompson_account-service.jfr,Netty/Reactor (gateway),10,0.7
+profile_v3-adaptive-thompson_account-service.jfr,JDK only (GC/JIT/IO),4,0.3
+profile_v3-adaptive-thompson_account-service.jfr,Redis client,3,0.2
+profile_v3-adaptive-thompson_account-service.jfr,Tomcat/MVC,2,0.1
+profile_v3-adaptive-thompson_account-service.jfr,other: io.github.resilience4j,2,0.1
+profile_v3-adaptive-thompson_account-service.jfr,other: org.jboss.logging,1,0.1
+profile_v3-adaptive-thompson_account-service.jfr,other: com.sun.management,1,0.1
+profile_v3-adaptive-thompson_api-gateway.jfr,Netty/Reactor (gateway),379,37.7
+profile_v3-adaptive-thompson_api-gateway.jfr,JWT/Security,203,20.2
+profile_v3-adaptive-thompson_api-gateway.jfr,tracing/observation,146,14.5
+profile_v3-adaptive-thompson_api-gateway.jfr,Spring other,105,10.5
+profile_v3-adaptive-thompson_api-gateway.jfr,metrics (Micrometer),38,3.8
+profile_v3-adaptive-thompson_api-gateway.jfr,logging,33,3.3
+profile_v3-adaptive-thompson_api-gateway.jfr,Tomcat/MVC,31,3.1
+profile_v3-adaptive-thompson_api-gateway.jfr,other: io.micrometer.context,29,2.9
+profile_v3-adaptive-thompson_api-gateway.jfr,other: io.micrometer.common,26,2.6
+profile_v3-adaptive-thompson_api-gateway.jfr,JDK only (GC/JIT/IO),4,0.4
+profile_v3-adaptive-thompson_api-gateway.jfr,other: io.github.resilience4j,4,0.4
+profile_v3-adaptive-thompson_api-gateway.jfr,own code (ua.edu),3,0.3
+profile_v3-adaptive-thompson_api-gateway.jfr,Redis client,3,0.3
+profile_v3-adaptive-thompson_fraud-service.jfr,Kafka client,276,27.8
+profile_v3-adaptive-thompson_fraud-service.jfr,Spring other,178,17.9
+profile_v3-adaptive-thompson_fraud-service.jfr,Hibernate/JPA,159,16.0
+profile_v3-adaptive-thompson_fraud-service.jfr,metrics (Micrometer),68,6.8
+profile_v3-adaptive-thompson_fraud-service.jfr,JSON (Jackson),62,6.2
+profile_v3-adaptive-thompson_fraud-service.jfr,JDBC/Hikari/PG,60,6.0
+profile_v3-adaptive-thompson_fraud-service.jfr,tracing/observation,59,5.9
+profile_v3-adaptive-thompson_fraud-service.jfr,other: org.antlr.v4,48,4.8
+profile_v3-adaptive-thompson_fraud-service.jfr,logging,30,3.0
+profile_v3-adaptive-thompson_fraud-service.jfr,own code (ua.edu),15,1.5
+profile_v3-adaptive-thompson_fraud-service.jfr,other: net.jpountz.lz4,12,1.2
+profile_v3-adaptive-thompson_fraud-service.jfr,Spring Kafka,12,1.2
+profile_v3-adaptive-thompson_fraud-service.jfr,other: io.micrometer.common,10,1.0
+profile_v3-adaptive-thompson_fraud-service.jfr,Tomcat/MVC,2,0.2
+profile_v3-adaptive-thompson_fraud-service.jfr,JDK only (GC/JIT/IO),1,0.1
+profile_v3-adaptive-thompson_fraud-service.jfr,other: okhttp3.internal.http,1,0.1
+profile_v3-adaptive-thompson_fraud-service.jfr,other: org.apache.commons,1,0.1
+profile_v3-adaptive-thompson_transfer-service.jfr,Spring other,500,18.2
+profile_v3-adaptive-thompson_transfer-service.jfr,Hibernate/JPA,428,15.6
+profile_v3-adaptive-thompson_transfer-service.jfr,Kafka client,353,12.9
+profile_v3-adaptive-thompson_transfer-service.jfr,JWT/Security,275,10.0
+profile_v3-adaptive-thompson_transfer-service.jfr,metrics (Micrometer),204,7.4
+profile_v3-adaptive-thompson_transfer-service.jfr,Tomcat/MVC,203,7.4
+profile_v3-adaptive-thompson_transfer-service.jfr,JDBC/Hikari/PG,183,6.7
+profile_v3-adaptive-thompson_transfer-service.jfr,tracing/observation,179,6.5
+profile_v3-adaptive-thompson_transfer-service.jfr,logging,122,4.4
+profile_v3-adaptive-thompson_transfer-service.jfr,JSON (Jackson),77,2.8
+profile_v3-adaptive-thompson_transfer-service.jfr,own code (ua.edu),52,1.9
+profile_v3-adaptive-thompson_transfer-service.jfr,other: io.micrometer.common,44,1.6
+profile_v3-adaptive-thompson_transfer-service.jfr,other: net.jpountz.lz4,39,1.4
+profile_v3-adaptive-thompson_transfer-service.jfr,other: org.antlr.v4,29,1.1
+profile_v3-adaptive-thompson_transfer-service.jfr,other: jakarta.servlet.http,27,1.0
+profile_v3-adaptive-thompson_transfer-service.jfr,Spring Kafka,11,0.4
+profile_v3-adaptive-thompson_transfer-service.jfr,other: jakarta.servlet.ServletRequestWrapper,7,0.3
+profile_v3-adaptive-thompson_transfer-service.jfr,other: org.apache.commons,3,0.1
+profile_v3-adaptive-thompson_transfer-service.jfr,JDK only (GC/JIT/IO),2,0.1
+profile_v3-adaptive-thompson_transfer-service.jfr,other: okhttp3.internal.connection,2,0.1
+profile_v3-adaptive-thompson_transfer-service.jfr,other: okio.AsyncTimeout$Companion,1,0.0
+profile_v3-adaptive-thompson_transfer-service.jfr,other: kotlin.collections.CollectionsKt__MutableCollectionsKt,1,0.0
+profile_v3-adaptive-thompson_transfer-service.jfr,other: kotlin.text.StringsKt__StringsJVMKt,1,0.0
+profile_v3-adaptive-thompson_transfer-service.jfr,other: okio.InputStreamSource,1,0.0
+profile_v1_account-service.jfr,Hibernate/JPA,524,30.2
+profile_v1_account-service.jfr,Spring other,410,23.6
+profile_v1_account-service.jfr,Kafka client,172,9.9
+profile_v1_account-service.jfr,JDBC/Hikari/PG,135,7.8
+profile_v1_account-service.jfr,JSON (Jackson),134,7.7
+profile_v1_account-service.jfr,metrics (Micrometer),101,5.8
+profile_v1_account-service.jfr,logging,84,4.8
+profile_v1_account-service.jfr,tracing/observation,44,2.5
+profile_v1_account-service.jfr,other: net.jpountz.lz4,30,1.7
+profile_v1_account-service.jfr,own code (ua.edu),30,1.7
+profile_v1_account-service.jfr,other: org.antlr.v4,18,1.0
+profile_v1_account-service.jfr,Netty/Reactor (gateway),16,0.9
+profile_v1_account-service.jfr,other: io.micrometer.common,12,0.7
+profile_v1_account-service.jfr,Spring Kafka,11,0.6
+profile_v1_account-service.jfr,JWT/Security,3,0.2
+profile_v1_account-service.jfr,other: org.apache.commons,2,0.1
+profile_v1_account-service.jfr,Tomcat/MVC,2,0.1
+profile_v1_account-service.jfr,other: okhttp3.internal.connection,1,0.1
+profile_v1_account-service.jfr,JDK only (GC/JIT/IO),1,0.1
+profile_v1_account-service.jfr,other: okhttp3.internal.http,1,0.1
+profile_v1_account-service.jfr,other: okio.RealBufferedSource,1,0.1
+profile_v1_account-service.jfr,Redis client,1,0.1
+profile_v1_account-service.jfr,other: com.sun.management,1,0.1
+profile_v1_api-gateway.jfr,Netty/Reactor (gateway),398,36.3
+profile_v1_api-gateway.jfr,JWT/Security,216,19.7
+profile_v1_api-gateway.jfr,tracing/observation,195,17.8
+profile_v1_api-gateway.jfr,Spring other,101,9.2
+profile_v1_api-gateway.jfr,metrics (Micrometer),43,3.9
+profile_v1_api-gateway.jfr,logging,41,3.7
+profile_v1_api-gateway.jfr,other: io.micrometer.context,34,3.1
+profile_v1_api-gateway.jfr,Tomcat/MVC,29,2.6
+profile_v1_api-gateway.jfr,other: io.micrometer.common,24,2.2
+profile_v1_api-gateway.jfr,JDK only (GC/JIT/IO),5,0.5
+profile_v1_api-gateway.jfr,own code (ua.edu),5,0.5
+profile_v1_api-gateway.jfr,Redis client,3,0.3
+profile_v1_api-gateway.jfr,other: io.github.resilience4j,2,0.2
+profile_v1_fraud-service.jfr,Kafka client,244,24.7
+profile_v1_fraud-service.jfr,Spring other,207,21.0
+profile_v1_fraud-service.jfr,Hibernate/JPA,171,17.3
+profile_v1_fraud-service.jfr,JDBC/Hikari/PG,62,6.3
+profile_v1_fraud-service.jfr,JSON (Jackson),60,6.1
+profile_v1_fraud-service.jfr,tracing/observation,55,5.6
+profile_v1_fraud-service.jfr,metrics (Micrometer),49,5.0
+profile_v1_fraud-service.jfr,logging,45,4.6
+profile_v1_fraud-service.jfr,other: org.antlr.v4,37,3.7
+profile_v1_fraud-service.jfr,Spring Kafka,14,1.4
+profile_v1_fraud-service.jfr,other: io.micrometer.common,14,1.4
+profile_v1_fraud-service.jfr,own code (ua.edu),12,1.2
+profile_v1_fraud-service.jfr,other: net.jpountz.lz4,11,1.1
+profile_v1_fraud-service.jfr,Tomcat/MVC,4,0.4
+profile_v1_fraud-service.jfr,other: org.apache.commons,2,0.2
+profile_v1_fraud-service.jfr,other: org.jboss.logging,1,0.1
+profile_v1_transfer-service.jfr,Hibernate/JPA,460,16.9
+profile_v1_transfer-service.jfr,Spring other,455,16.7
+profile_v1_transfer-service.jfr,Kafka client,308,11.3
+profile_v1_transfer-service.jfr,JWT/Security,284,10.4
+profile_v1_transfer-service.jfr,Tomcat/MVC,248,9.1
+profile_v1_transfer-service.jfr,JDBC/Hikari/PG,200,7.3
+profile_v1_transfer-service.jfr,tracing/observation,171,6.3
+profile_v1_transfer-service.jfr,metrics (Micrometer),157,5.8
+profile_v1_transfer-service.jfr,logging,128,4.7
+profile_v1_transfer-service.jfr,JSON (Jackson),82,3.0
+profile_v1_transfer-service.jfr,other: io.micrometer.common,55,2.0
+profile_v1_transfer-service.jfr,own code (ua.edu),43,1.6
+profile_v1_transfer-service.jfr,other: net.jpountz.lz4,38,1.4
+profile_v1_transfer-service.jfr,other: org.antlr.v4,37,1.4
+profile_v1_transfer-service.jfr,other: jakarta.servlet.http,25,0.9
+profile_v1_transfer-service.jfr,Spring Kafka,17,0.6
+profile_v1_transfer-service.jfr,other: jakarta.servlet.ServletRequestWrapper,12,0.4
+profile_v1_transfer-service.jfr,JDK only (GC/JIT/IO),3,0.1
+profile_v1_transfer-service.jfr,other: org.apache.commons,3,0.1
+profile_v1_transfer-service.jfr,other: okio.SegmentPool,1,0.0
+profile_v1_transfer-service.jfr,other: okhttp3.HttpUrl$Builder,1,0.0

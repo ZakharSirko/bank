@@ -1,0 +1,5 @@
+policy,rep,to_conservative_s,back_to_speculative_s
+v3-adaptive-epsilon,1,10,10
+v3-adaptive-epsilon,2,10,10
+v3-adaptive-thompson,1,20,10
+v3-adaptive-thompson,2,20,10

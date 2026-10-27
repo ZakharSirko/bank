@@ -1,0 +1,60 @@
+"""Профіль CPU за бібліотеками із записів JFR (jdk.ExecutionSample): кожен зразок належить першій (найглибшій) не-JDK
+рамці стеку; зразки лише з рамками JDK (GC, JIT, IO) - окремо.
+
+python saga-comparison/jfr_summary.py saga-comparison/results-final-prof/raw/profile_*.jfr
+  -> results-final-prof/jfr_categories.csv (файл, категорія, зразки, частка %); потрібен jfr з JDK (змінна JFR або JAVA_HOME)
+"""
+import collections
+import csv
+import json
+import os
+import subprocess
+import sys
+
+JFR = os.environ.get("JFR") or os.path.join(os.environ.get("JAVA_HOME", ""), "bin", "jfr")
+CATS = [("logging", ("ch.qos.logback", "org.slf4j", "io.micrometer.core.instrument.binder.logging")),
+        ("tracing/observation", ("io.micrometer.observation", "io.micrometer.tracing", "io.opentelemetry", "brave.")),
+        ("metrics (Micrometer)", ("io.micrometer.core", "io.micrometer.prometheus", "io.prometheus")),
+        ("JSON (Jackson)", ("com.fasterxml.jackson",)),
+        ("Hibernate/JPA", ("org.hibernate", "jakarta.persistence")),
+        ("JDBC/Hikari/PG", ("org.postgresql", "com.zaxxer.hikari")),
+        ("Kafka client", ("org.apache.kafka",)),
+        ("Spring Kafka", ("org.springframework.kafka",)),
+        ("JWT/Security", ("com.nimbusds", "org.springframework.security")),
+        ("Netty/Reactor (gateway)", ("io.netty", "reactor.", "org.springframework.cloud.gateway",
+                                     "org.springframework.web.reactive", "org.springframework.http.server.reactive")),
+        ("Tomcat/MVC", ("org.apache.tomcat", "org.apache.coyote", "org.apache.catalina", "org.springframework.web")),
+        ("Redis client", ("io.lettuce",)),
+        ("Spring other", ("org.springframework",)),
+        ("own code (ua.edu)", ("ua.edu",))]
+
+
+def category(frames):
+    for fr in frames:
+        name = fr["method"]["type"]["name"].replace("/", ".")
+        if name.startswith(("java.", "jdk.", "sun.", "javax.")):
+            continue
+        for c, prefixes in CATS:
+            if name.startswith(prefixes):
+                return c
+        return "other: " + ".".join(name.split(".")[:3])
+    return "JDK only (GC/JIT/IO)"
+
+
+rows = []
+for f in sys.argv[1:]:
+    out = subprocess.run([JFR, "print", "--json", "--stack-depth", "40", "--events", "jdk.ExecutionSample", f],
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    ev = json.loads(out)["recording"]["events"]
+    c = collections.Counter(category(e["values"]["stackTrace"]["frames"]) for e in ev if e["values"].get("stackTrace"))
+    n = sum(c.values())
+    print(f"== {f} ({n} samples)")
+    for k, v in c.most_common():
+        rows.append({"file": os.path.basename(f), "category": k, "samples": v, "share_pct": round(100 * v / n, 1)})
+        print(f"   {100 * v / n:5.1f} %  {k}")
+if rows:
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[1]))), "jfr_categories.csv")
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)

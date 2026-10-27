@@ -1,0 +1,19 @@
+{
+  "name": "v3-adaptive-epsilon_r1_drift",
+  "version": "v3",
+  "rate": 20,
+  "duration": "90s",
+  "fundsFail": 0,
+  "sent": 1800,
+  "accepted": 1800,
+  "acceptedPerSecond": 19.993787268723402,
+  "failedShare": 0,
+  "acceptMs": {
+    "avg": 11.09574706611113,
+    "p50": 10.2688195,
+    "p95": 16.36791325,
+    "p99": 23.0827129,
+    "max": 64.147055
+  },
+  "droppedIterations": 0
+}

@@ -1,0 +1,19 @@
+{
+  "name": "v3-adaptive-thompson_r1_failmix",
+  "version": "v3",
+  "rate": 20,
+  "duration": "30s",
+  "fundsFail": 0.1,
+  "sent": 601,
+  "accepted": 601,
+  "acceptedPerSecond": 20.006889261463705,
+  "failedShare": 0,
+  "acceptMs": {
+    "avg": 8.960834396006657,
+    "p50": 8.535238,
+    "p95": 11.671444,
+    "p99": 14.172041,
+    "max": 19.054615
+  },
+  "droppedIterations": 0
+}
