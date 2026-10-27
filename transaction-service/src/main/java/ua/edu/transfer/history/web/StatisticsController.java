@@ -53,7 +53,7 @@ public class StatisticsController {
     }
 
     @GetMapping("/summary")
-    @Operation(summary = "\n" + "Consolidating the statement into a single query ($facet)")
+    @Operation(summary = "Consolidating the statement into a single query ($facet)")
     public StatementSummary summary(@PathVariable UUID accountId, @RequestParam String currency,
                                     @RequestParam Instant from, @RequestParam Instant to) {
         return service.summary(accountId, currency, from, to);

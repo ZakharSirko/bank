@@ -72,7 +72,7 @@ public class TransferController {
     }
 
     @GetMapping("/{id}")
-    @Operation(summary = "\n" + "Transfer status")
+    @Operation(summary = "Transfer status")
     @ApiResponse(responseCode = "404", description = "Transfer not found")
     @ApiResponse(responseCode = "403", description = "Transfer was initiated by another client")
     @PreAuthorize("@transferAccess.canRead(#id, authentication)")
@@ -81,7 +81,7 @@ public class TransferController {
     }
 
     @GetMapping("/{id}/history")
-    @Operation(summary = "\n" + "Saga transition history (audit)")
+    @Operation(summary = "Saga transition history (audit)")
     @PreAuthorize("@transferAccess.canRead(#id, authentication)")
     public List<HistoryEntryResponse> history(@PathVariable UUID id) {
         return queries.history(id).stream().map(TransferMapper::toResponse).toList();
@@ -101,7 +101,7 @@ public class TransferController {
     }
 
     @PostMapping("/{id}/review")
-    @Operation(summary = "\n" + "Operator decision regarding a transfer during manual review",
+    @Operation(summary = "Operator decision regarding a transfer during manual review",
             description = "Possible only for status MANUAL_REVIEW. Only OPERATOR or ADMIN.")
     @ApiResponse(responseCode = "409", description = "Transfer is not in manual review")
     @ApiResponse(responseCode = "403", description = "Only OPERATOR or ADMIN")

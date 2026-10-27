@@ -39,7 +39,7 @@ public class TransactionController {
     @PostMapping("/transactions")
     @Operation(summary = "Event with a history")
     @ApiResponse(responseCode = "201", description = "New operation")
-    @ApiResponse(responseCode = "200", description = "\n" + "An event with this eventId has already been accepted: the existing record is returned.")
+    @ApiResponse(responseCode = "200", description = "An event with this eventId has already been accepted: the existing record is returned.")
     @ApiResponse(responseCode = "409", description = "eventId has already been used for another transaction.")
     @ApiResponse(responseCode = "403", description = "Only OPERATOR or ADMIN; regular events arrive from Kafka")
     @PreAuthorize("hasAnyRole('OPERATOR', 'ADMIN')")

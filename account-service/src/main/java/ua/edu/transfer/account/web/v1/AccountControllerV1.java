@@ -56,7 +56,7 @@ public class AccountControllerV1 {
 
     @GetMapping("/{id}")
     @Operation(summary = "Get a Account by id")
-    @ApiResponse(responseCode = "404", description = "\n" + "Account not found")
+    @ApiResponse(responseCode = "404", description = "Account not found")
     @ApiResponse(responseCode = "403", description = "Account belongs to another client")
     @PreAuthorize("@accountAccess.canAccess(#id, authentication)")
     public AccountResponse get(@PathVariable UUID id) {
@@ -64,7 +64,7 @@ public class AccountControllerV1 {
     }
 
     @GetMapping
-    @Operation(summary = "\n" +"List of accounts with filtering, pagination, and sorting",
+    @Operation(summary = "List of accounts with filtering, pagination, and sorting",
             description = "Sorting: sort=<field>,<asc|desc>. \n" + "Allowed fields: createdAt, name, balance, currency, status. "
                     + "Max size = 100.")
     public PageResponse<AccountResponse> list(
@@ -77,16 +77,16 @@ public class AccountControllerV1 {
     }
 
     @PutMapping("/{id}")
-    @Operation(summary = "\n" + "Completely replace the editable invoice fields. (name, dailyLimit)")
-    @ApiResponse(responseCode = "409", description = "\n" + "Account closed or version conflict")
+    @Operation(summary = "Replace the editable account fields (name, dailyLimit)")
+    @ApiResponse(responseCode = "409", description = "Account closed or version conflict")
     @PreAuthorize("@accountAccess.canAccess(#id, authentication)")
     public AccountResponse update(@PathVariable UUID id, @Valid @RequestBody UpdateAccountRequest request) {
         return AccountMapper.toV1(service.update(id, request));
     }
 
     @PatchMapping("/{id}/status")
-    @Operation(summary = "\n" + "Change status (ACTIVE / BLOCKED / CLOSED)")
-    @ApiResponse(responseCode = "409", description = "\n" + "Invalid status transition")
+    @Operation(summary = "Change status (ACTIVE / BLOCKED / CLOSED)")
+    @ApiResponse(responseCode = "409", description = "Invalid status transition")
     @ApiResponse(responseCode = "403", description = "Only OPERATOR or ADMIN")
     @PreAuthorize("hasAnyRole('OPERATOR', 'ADMIN')")
     public AccountResponse changeStatus(@PathVariable UUID id, @Valid @RequestBody ChangeStatusRequest request) {
