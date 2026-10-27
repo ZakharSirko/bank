@@ -29,9 +29,9 @@ git log --oneline -1          # docs: resilience, contracts and load report (а�
    `stop` зберігає їхні дані, контейнери можна буде запустити знову через `start`.
 
 ```ps1
-docker compose -f account-service/docker-compose.yml stop
-docker compose -f transfer-service/docker-compose.yml stop
-docker compose -f transaction-service/docker-compose.yml stop
+docker compose -p account-service stop       # окремих compose-файлів сервісів уже немає: стеки зупиняються за назвою проєкту
+docker compose -p transfer-service stop
+docker compose -p transaction-service stop
 docker ps --format "{{.Names}}  {{.Ports}}"   # не має лишитися контейнерів з портами 5433/5434/6379/9092/27017
 ```
 
@@ -1044,4 +1044,4 @@ docker compose --profile apps --profile observability down -v --rmi local
 docker images --format "{{.Repository}}" | Select-String "^bank-(gw|fraud|obs)-e2e-" | ForEach-Object { docker image rm $_.ToString() }
 ```
 
-Повернути старі стеки сервісів (за потреби): `docker compose -f account-service/docker-compose.yml start` (і так само для двох інших).
+Повернути старі стеки сервісів (за потреби): `docker compose -p account-service start` (і так само для двох інших).

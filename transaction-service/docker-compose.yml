@@ -1,9 +1,0 @@
-services:
-  history-db:
-    image: mongo:7
-    ports:
-      - "27017:27017"
-    volumes:
-      - history-db-data:/data/db
-volumes:
-  history-db-data:

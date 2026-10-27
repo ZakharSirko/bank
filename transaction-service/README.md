@@ -17,7 +17,7 @@ Read-модель історії операцій платформи перек�
 
 ## Запуск
 ```bash
-docker compose up -d            # MongoDB (або кореневий docker-compose.yml разом з Kafka)
+docker compose up -d history-db kafka   # з кореня репозиторію: MongoDB і Kafka з кореневого docker-compose.yml
 mvn spring-boot:run             # порт 8081
 ```
 Swagger UI: http://localhost:8081/swagger-ui.html

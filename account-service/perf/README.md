@@ -2,7 +2,9 @@
 
 ## 0. Підготовка
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.perf.yml up -d
+# з account-service/: кореневий стек + накладка для замірів; далі всі `docker compose` у цій сесії працюють із ним
+$env:COMPOSE_FILE = "..\docker-compose.yml;docker-compose.perf.yml"
+docker compose up -d account-db redis kafka
 mvn spring-boot:run                       # Flyway створить схему
 docker compose exec account-db  psql -U postgres -d account_db -c "CREATE EXTENSION IF NOT EXISTS pg_stat_statements;"   
 Get-Content .\perf\01_seed.sql -Raw |                                                                                                                             
