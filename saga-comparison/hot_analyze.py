@@ -25,78 +25,78 @@ DIAG_POLICY = "v3-adaptive-thompson"
 
 
 def read(series, name):
-    p = os.path.join(HOT, series, name)
-    return pd.read_csv(p) if os.path.exists(p) else pd.DataFrame()
+    path = os.path.join(HOT, series, name)
+    return pd.read_csv(path) if os.path.exists(path) else pd.DataFrame()
 
 
-runs = {s: read(s, "runs.csv") for s in SERIES}
+runs = {series: read(series, "runs.csv") for series in SERIES}
 out = []
 
 
 def table(header, rows):
     out.append("| " + " | ".join(header) + " |")
     out.append("|" + "---|" * len(header))
-    for r in rows:
-        out.append("| " + " | ".join(str(x) for x in r) + " |")
+    for row in rows:
+        out.append("| " + " | ".join(str(cell) for cell in row) + " |")
     out.append("")
 
 
-def fmt(x, d=0):
-    return "—" if x is None or pd.isna(x) else f"{x:.{d}f}"
+def fmt(value, digits=0):
+    return "—" if value is None or pd.isna(value) else f"{value:.{digits}f}"
 
 
 # ---- ceiling and latency: 10 vs 1000
 out.append("## Пропускна здатність і затримка: 10 vs 1000 відправників\n")
 rows = []
-for p in ORDER:
-    for s in ("s10", "s1000"):
-        d = runs[s]
-        d = d[d["policy"] == p] if not d.empty else d
-        if d.empty:
+for policy in ORDER:
+    for series in ("s10", "s1000"):
+        frame = runs[series]
+        frame = frame[frame["policy"] == policy] if not frame.empty else frame
+        if frame.empty:
             continue
-        best = d.sort_values("throughput_completed_per_s").iloc[-1]
-        rows.append([NAME[p], SERIES[s], f"**{fmt(best['throughput_completed_per_s'], 1)}** (при {int(best['rate'])}/с)"]
-                    + [fmt(d[d["rate"] == r]["e2e_p50_ms"].mean()) + " / " + fmt(d[d["rate"] == r]["e2e_p95_ms"].mean())
-                       for r in (100, 200, 300)]
-                    + [fmt(100 * d[d["rate"] == 300]["http_error_share"].mean(), 1)])
+        best = frame.sort_values("throughput_completed_per_s").iloc[-1]
+        rows.append([NAME[policy], SERIES[series], f"**{fmt(best['throughput_completed_per_s'], 1)}** (при {int(best['rate'])}/с)"]
+                    + [fmt(frame[frame["rate"] == rate]["e2e_p50_ms"].mean()) + " / " + fmt(frame[frame["rate"] == rate]["e2e_p95_ms"].mean())
+                       for rate in (100, 200, 300)]
+                    + [fmt(100 * frame[frame["rate"] == 300]["http_error_share"].mean(), 1)])
 table(["Версія", "Відправників", "Стеля, переказів/с", "p50 / p95 при 100/с, мс", "p50 / p95 при 200/с, мс",
        "p50 / p95 при 300/с, мс", "429 при 300/с, %"], rows)
 
 out.append("**Усі рівні навантаження** (завершено переказів/с; частка 429; компенсацій на 1000):\n")
 rows = []
-for p in ORDER:
-    for s in SERIES:
-        d = runs[s]
-        if d.empty:
+for policy in ORDER:
+    for series in SERIES:
+        frame = runs[series]
+        if frame.empty:
             continue
-        d = d[d["policy"] == p]
-        for _, r in d.sort_values("rate").iterrows():
-            rows.append([NAME[p], SERIES[s], int(r["rate"]), r["transfers"], r["completed"], fmt(r["throughput_completed_per_s"], 1),
-                         fmt(r["e2e_p50_ms"]), fmt(r["e2e_p95_ms"]), fmt(100 * (r["http_error_share"] or 0), 1),
-                         fmt(r["compensations_per_1000"], 1), r["unsettled"], fmt(r["cpu_total_pct"]),
-                         fmt(r["cpu_account_pct"]), fmt(r["cpu_transfer_pct"])])
+        frame = frame[frame["policy"] == policy]
+        for _, row in frame.sort_values("rate").iterrows():
+            rows.append([NAME[policy], SERIES[series], int(row["rate"]), row["transfers"], row["completed"], fmt(row["throughput_completed_per_s"], 1),
+                         fmt(row["e2e_p50_ms"]), fmt(row["e2e_p95_ms"]), fmt(100 * (row["http_error_share"] or 0), 1),
+                         fmt(row["compensations_per_1000"], 1), row["unsettled"], fmt(row["cpu_total_pct"]),
+                         fmt(row["cpu_account_pct"]), fmt(row["cpu_transfer_pct"])])
 table(["Версія", "Серія", "Навантаження/с", "Переказів", "Завершено", "Завершено/с", "p50, мс", "p95, мс", "429, %",
        "Компенсацій/1000", "Не завершено", "CPU сума, %", "CPU account, %", "CPU transfer, %"], rows)
 
 # money invariant
 out.append("**Інваріант грошей** (сума балансів − сума депозитів; активних резервів після сесії):\n")
 rows = []
-for s in SERIES:
-    d = read(s, "sessions.csv")
-    for _, r in d.iterrows():
-        rows.append([SERIES[s], NAME.get(r["policy"], r["policy"]), r["money_balance_minus_deposits"], r["reservations_left"]])
+for series in SERIES:
+    frame = read(series, "sessions.csv")
+    for _, row in frame.iterrows():
+        rows.append([SERIES[series], NAME.get(row["policy"], row["policy"]), row["money_balance_minus_deposits"], row["reservations_left"]])
 table(["Серія", "Версія", "Різниця", "Резервів лишилось"], rows)
 
 # ---- charts
 for metric, label, fname in (("throughput_completed_per_s", "Завершено переказів/с", "hot_throughput.png"),
                              ("e2e_p50_ms", "Медіана e2e, мс", "hot_median.png")):
     fig, ax = plt.subplots(figsize=(8, 4.5))
-    for p in ORDER:
-        for s, style in (("s10", "--"), ("s1000", "-")):
-            d = runs[s]
-            d = d[d["policy"] == p].sort_values("rate") if not d.empty else d
-            if not d.empty:
-                ax.plot(d["rate"], d[metric], style, marker="o", color=COLOR[p], label=f"{NAME[p]}, {SERIES[s]}")
+    for policy in ORDER:
+        for series, style in (("s10", "--"), ("s1000", "-")):
+            frame = runs[series]
+            frame = frame[frame["policy"] == policy].sort_values("rate") if not frame.empty else frame
+            if not frame.empty:
+                ax.plot(frame["rate"], frame[metric], style, marker="o", color=COLOR[policy], label=f"{NAME[policy]}, {SERIES[series]}")
     if metric == "throughput_completed_per_s":
         ax.plot([100, 300], [100, 300], ":", color="grey", label="ідеал (= навантаження)")
     else:
@@ -115,16 +115,16 @@ if not cd.empty:
     out.append("## commit_delay (v3 RASS-TS, 1000 відправників)\n")
     base = runs["s1000"]
     rows = []
-    for r in sorted(set(cd["rate"])):
-        b = base[(base["policy"] == DIAG_POLICY) & (base["rate"] == r)]
-        a = cd[(cd["policy"] == DIAG_POLICY) & (cd["rate"] == r)]
-        if b.empty or a.empty:
+    for rate in sorted(set(cd["rate"])):
+        before = base[(base["policy"] == DIAG_POLICY) & (base["rate"] == rate)]
+        after = cd[(cd["policy"] == DIAG_POLICY) & (cd["rate"] == rate)]
+        if before.empty or after.empty:
             continue
-        b, a = b.iloc[0], a.iloc[0]
-        rows.append([int(r)] + [f"{fmt(b[c], dd)} → {fmt(a[c], dd)}" for c, dd in
+        before, after = before.iloc[0], after.iloc[0]
+        rows.append([int(rate)] + [f"{fmt(before[column], dd)} → {fmt(after[column], dd)}" for column, dd in
                                 (("throughput_completed_per_s", 1), ("e2e_p50_ms", 0), ("e2e_p95_ms", 0),
                                  ("cpu_total_pct", 0))]
-                    + [f"{fmt(100 * b['http_error_share'], 1)} → {fmt(100 * a['http_error_share'], 1)}"])
+                    + [f"{fmt(100 * before['http_error_share'], 1)} → {fmt(100 * after['http_error_share'], 1)}"])
     table(["Навантаження/с", "Завершено/с", "p50, мс", "p95, мс", "CPU сума, %", "429, %"], rows)
 
 # ---- wait diagnostics
@@ -147,34 +147,34 @@ def activity_class(state, wtype, wevent):
 
 
 chart = {}
-for s in ("s10", "s1000"):
-    act = read(s, "diag_activity.csv")
-    samples = read(s, "diag_samples.csv")
+for series in ("s10", "s1000"):
+    act = read(series, "diag_activity.csv")
+    samples = read(series, "diag_samples.csv")
     if act.empty:
         continue
     for db in ("account-db", "transfer-db"):
-        a = act[act["db"] == db]
-        n = samples[samples["db"] == db]["sample"].nunique() or 1
+        activity = act[act["db"] == db]
+        samples_count = samples[samples["db"] == db]["sample"].nunique() or 1
         agg = defaultdict(float)
-        for _, r in a.iterrows():
-            agg[activity_class(str(r["state"]), str(r["wait_event_type"]), str(r["wait_event"]))] += r["count"] / n
-        chart[(s, db)] = agg
-keys = sorted({k for v in chart.values() for k in v}, key=lambda k: (k.startswith("idle ("), k))
-cols = [(s, db) for s in ("s10", "s1000") for db in ("account-db", "transfer-db") if (s, db) in chart]
+        for _, row in activity.iterrows():
+            agg[activity_class(str(row["state"]), str(row["wait_event_type"]), str(row["wait_event"]))] += row["count"] / samples_count
+        chart[(series, db)] = agg
+keys = sorted({key for activity in chart.values() for key in activity}, key=lambda key: (key.startswith("idle ("), key))
+cols = [(series, db) for series in ("s10", "s1000") for db in ("account-db", "transfer-db") if (series, db) in chart]
 if cols:
-    table(["Стан / очікування"] + [f"{db}, {SERIES[s]}" for s, db in cols],
-          [[k] + [fmt(chart[c].get(k, 0), 1) for c in cols] for k in keys])
+    table(["Стан / очікування"] + [f"{db}, {SERIES[series]}" for series, db in cols],
+          [[key] + [fmt(chart[column].get(key, 0), 1) for column in cols] for key in keys])
 
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.5), sharey=False)
     for ax, db in zip(axes, ("account-db", "transfer-db")):
-        busy = [k for k in keys if not k.startswith("idle (")]
-        x = range(len(busy))
-        for i, s in enumerate(("s10", "s1000")):
-            if (s, db) in chart:
-                ax.barh([j + i * 0.4 for j in x], [chart[(s, db)].get(k, 0) for k in busy], height=0.4,
-                        label=SERIES[s], color=["#d62728", "#1f77b4"][i])
-        ax.set_yticks([j + 0.2 for j in x])
-        ax.set_yticklabels([k[:45] for k in busy], fontsize=7)
+        busy = [key for key in keys if not key.startswith("idle (")]
+        positions = range(len(busy))
+        for index, series in enumerate(("s10", "s1000")):
+            if (series, db) in chart:
+                ax.barh([position + index * 0.4 for position in positions], [chart[(series, db)].get(key, 0) for key in busy], height=0.4,
+                        label=SERIES[series], color=["#d62728", "#1f77b4"][index])
+        ax.set_yticks([position + 0.2 for position in positions])
+        ax.set_yticklabels([key[:45] for key in busy], fontsize=7)
         ax.set_title(db)
         ax.set_xlabel("з'єднань (середнє за зразок)")
         ax.legend(fontsize=8)
@@ -184,26 +184,26 @@ if cols:
 
 out.append("Очікувані замки (pg_locks, NOT granted), середнє за зразок:\n")
 rows = []
-for s in ("s10", "s1000"):
-    lk, samples = read(s, "diag_locks.csv"), read(s, "diag_samples.csv")
+for series in ("s10", "s1000"):
+    lk, samples = read(series, "diag_locks.csv"), read(series, "diag_samples.csv")
     for db in ("account-db", "transfer-db"):
-        n = samples[samples["db"] == db]["sample"].nunique() if not samples.empty else 0
-        w = lk[lk["db"] == db]["waiting"].sum() / n if n and not lk.empty else 0
+        samples_count = samples[samples["db"] == db]["sample"].nunique() if not samples.empty else 0
+        waiting = lk[lk["db"] == db]["waiting"].sum() / samples_count if samples_count and not lk.empty else 0
         mx = lk[lk["db"] == db].groupby("sample")["waiting"].sum().max() if not lk.empty and (lk["db"] == db).any() else 0
-        rows.append([SERIES[s], db, n, fmt(w, 1), mx])
+        rows.append([SERIES[series], db, samples_count, fmt(waiting, 1), mx])
 table(["Серія", "БД", "Зразків", "Очікує замка (середнє)", "Максимум"], rows)
 
 # ---- most expensive statements
 out.append("Найдорожчі запити account-db за фазу (pg_stat_statements; час виконання включає очікування замків):\n")
-for s in ("s10", "s1000"):
-    p = os.path.join(HOT, s, "raw", f"statements_{DIAG_POLICY}_account-db_load200.csv")
-    if not os.path.exists(p):
+for series in ("s10", "s1000"):
+    path = os.path.join(HOT, series, "raw", f"statements_{DIAG_POLICY}_account-db_load200.csv")
+    if not os.path.exists(path):
         continue
-    st = pd.read_csv(p).head(6)
-    out.append(f"*{SERIES[s]}:*\n")
+    st = pd.read_csv(path).head(6)
+    out.append(f"*{SERIES[series]}:*\n")
     table(["Викликів", "Сумарно, мс", "Середнє, мс", "Запит"],
-          [[r["calls"], fmt(r["total_ms"]), fmt(r["mean_ms"], 2), "`" + str(r["query"])[:110].replace("|", "/") + "`"]
-           for _, r in st.iterrows()])
+          [[row["calls"], fmt(row["total_ms"]), fmt(row["mean_ms"], 2), "`" + str(row["query"])[:110].replace("|", "/") + "`"]
+           for _, row in st.iterrows()])
 
 # ---- account-service thread dumps
 GROUPS = (("споживачі Kafka", re.compile(r"-C-\d+$")), ("смуги outbox", re.compile(r"^outbox-publisher-\d+$")),
@@ -228,44 +228,44 @@ def thread_class(state, frames):
 
 
 def parse_dumps(path):
-    with open(path, encoding="utf-8", errors="replace") as f:
-        lines = [l.split("| ", 1)[1] if "| " in l else l for l in f.read().splitlines()]
+    with open(path, encoding="utf-8", errors="replace") as file:
+        lines = [line.split("| ", 1)[1] if "| " in line else line for line in file.read().splitlines()]
     dumps, cur, thread = [], None, None
-    for l in lines:
-        if l.startswith("Full thread dump"):
+    for line in lines:
+        if line.startswith("Full thread dump"):
             cur = []
             dumps.append(cur)
             continue
         if cur is None:
             continue
-        m = re.match(r'^"([^"]+)"', l)
-        if m:
-            thread = {"name": m.group(1), "state": "", "frames": []}
+        match = re.match(r'^"([^"]+)"', line)
+        if match:
+            thread = {"name": match.group(1), "state": "", "frames": []}
             cur.append(thread)
-        elif thread and "java.lang.Thread.State:" in l:
-            thread["state"] = l.split("State:")[1].strip().split()[0]
-        elif thread and l.strip().startswith("at "):
-            thread["frames"].append(l.strip())
+        elif thread and "java.lang.Thread.State:" in line:
+            thread["state"] = line.split("State:")[1].strip().split()[0]
+        elif thread and line.strip().startswith("at "):
+            thread["frames"].append(line.strip())
     return dumps
 
 
 rows = []
-for s in ("s10", "s1000"):
-    p = os.path.join(HOT, s, "raw", f"threads_{DIAG_POLICY}_account-service_load200.txt")
-    if not os.path.exists(p):
+for series in ("s10", "s1000"):
+    path = os.path.join(HOT, series, "raw", f"threads_{DIAG_POLICY}_account-service_load200.txt")
+    if not os.path.exists(path):
         continue
-    dumps = parse_dumps(p)
+    dumps = parse_dumps(path)
     for gname, rx in GROUPS:
-        c = Counter()
+        counter = Counter()
         total = 0
-        for d in dumps:
-            for t in d:
-                if rx.search(t["name"]):
-                    c[thread_class(t["state"], t["frames"])] += 1
+        for dump in dumps:
+            for thread in dump:
+                if rx.search(thread["name"]):
+                    counter[thread_class(thread["state"], thread["frames"])] += 1
                     total += 1
         if total:
-            rows.append([SERIES[s], gname, len(dumps), f"{total / len(dumps):.0f}",
-                         "; ".join(f"{k} {100 * v / total:.0f} %" for k, v in c.most_common())])
+            rows.append([SERIES[series], gname, len(dumps), f"{total / len(dumps):.0f}",
+                         "; ".join(f"{key} {100 * value / total:.0f} %" for key, value in counter.most_common())])
 if rows:
     out.append(f"Стани потоків account-service у фазі 200/с ({NAME[DIAG_POLICY]}; знімки kill -3):\n")
     table(["Серія", "Потоки", "Знімків", "Потоків у групі", "Розподіл станів"], rows)

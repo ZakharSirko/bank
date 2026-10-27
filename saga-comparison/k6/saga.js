@@ -27,9 +27,9 @@ const NEW_AMOUNT = Number(__ENV.NEW_AMOUNT || 15000);
 
 const raw = () => JSON.parse(open('/data/accounts.json'));
 const META = new SharedArray('meta', () => {
-  const a = raw();
-  return [{ empty: a.empty, emptyToken: a.emptyToken || null, knownShare: a.knownShare || 0, amounts: a.amounts || [],
-    realistic: Array.isArray(a.tokens) && a.tokens.length > 0 }];
+  const accounts = raw();
+  return [{ empty: accounts.empty, emptyToken: accounts.emptyToken || null, knownShare: accounts.knownShare || 0, amounts: accounts.amounts || [],
+    realistic: Array.isArray(accounts.tokens) && accounts.tokens.length > 0 }];
 })[0];
 const SOURCES = new SharedArray('sources', () => raw().sources);
 const TOKENS = new SharedArray('tokens', () => raw().tokens || []);
@@ -54,9 +54,9 @@ export const options = {
 };
 
 function uuid() {
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
-    const r = Math.random() * 16 | 0;
-    return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, placeholder => {
+    const nibble = Math.random() * 16 | 0;
+    return (placeholder === 'x' ? nibble : (nibble & 0x3 | 0x8)).toString(16);
   });
 }
 
@@ -78,15 +78,15 @@ export default function (data) {
     source = Math.random() < FUNDS_FAIL ? META.empty : SOURCES[Math.floor(Math.random() * SOURCES.length)];
     destination = DESTINATIONS[Math.floor(Math.random() * DESTINATIONS.length)];
   } else {
-    const s = Math.floor(Math.random() * SOURCES.length);
-    source = SOURCES[s];
-    token = TOKENS[s];
+    const sourceIndex = Math.floor(Math.random() * SOURCES.length);
+    source = SOURCES[sourceIndex];
+    token = TOKENS[sourceIndex];
     if (Math.random() < FUNDS_FAIL) {
       source = META.empty;
       token = META.emptyToken;
     }
     if (KNOWN.length > 0 && Math.random() < META.knownShare) {
-      const known = KNOWN[s];
+      const known = KNOWN[sourceIndex];
       destination = DESTINATIONS[known[Math.floor(Math.random() * known.length)]];
     } else if (DEST_CDF.length > 0) {
       destination = DESTINATIONS[lowerBound(DEST_CDF, Math.random())];
@@ -95,9 +95,9 @@ export default function (data) {
     }
     amount = pickAmount(META.amounts);
   }
-  const i = exec.scenario.iterationInTest;
-  if (MODE === 'mixed' && i % 10 < NEW_PER_10) {
-    destination = FRESH[(Math.floor(i / 10) * NEW_PER_10 + i % 10) % FRESH.length];
+  const iteration = exec.scenario.iterationInTest;
+  if (MODE === 'mixed' && iteration % 10 < NEW_PER_10) {
+    destination = FRESH[(Math.floor(iteration / 10) * NEW_PER_10 + iteration % 10) % FRESH.length];
     amount = NEW_AMOUNT;
   }
   const res = http.post(`${GW}/api/${VERSION}/transfers`,
@@ -114,13 +114,13 @@ export default function (data) {
   failedShare.add(!ok);
 }
 
-/** First index where cdf[i] >= u (picks a rank from cumulative probabilities). */
-function lowerBound(cdf, u) {
+/** First index where cdf[index] >= target (picks a rank from cumulative probabilities). */
+function lowerBound(cdf, target) {
   let lo = 0;
   let hi = cdf.length - 1;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (cdf[mid] < u) {
+    if (cdf[mid] < target) {
       lo = mid + 1;
     } else {
       hi = mid;
@@ -134,28 +134,28 @@ function pickAmount(mix) {
   if (mix.length === 0) {
     return 1.00;
   }
-  let u = Math.random();
+  let draw = Math.random();
   for (const [value, share] of mix) {
-    if (u < share) {
+    if (draw < share) {
       return value;
     }
-    u -= share;
+    draw -= share;
   }
   return mix[mix.length - 1][0];
 }
 
 export function handleSummary(data) {
-  const m = data.metrics;
-  const v = (name, stat) => (m[name] && m[name].values[stat] !== undefined ? m[name].values[stat] : null);
+  const metrics = data.metrics;
+  const value = (name, stat) => (metrics[name] && metrics[name].values[stat] !== undefined ? metrics[name].values[stat] : null);
   const result = {
     name: NAME, version: VERSION, rate: RATE, duration: DURATION, fundsFail: FUNDS_FAIL,
-    sent: (v('transfers_accepted', 'count') || 0) + (v('transfers_failed', 'count') || 0),
-    accepted: v('transfers_accepted', 'count') || 0,
-    acceptedPerSecond: v('transfers_accepted', 'rate') || 0,
-    failedShare: v('transfers_failed_share', 'rate') || 0,
-    acceptMs: { avg: v('transfer_accept_ms', 'avg'), p50: v('transfer_accept_ms', 'med'),
-      p95: v('transfer_accept_ms', 'p(95)'), p99: v('transfer_accept_ms', 'p(99)'), max: v('transfer_accept_ms', 'max') },
-    droppedIterations: v('dropped_iterations', 'count') || 0,
+    sent: (value('transfers_accepted', 'count') || 0) + (value('transfers_failed', 'count') || 0),
+    accepted: value('transfers_accepted', 'count') || 0,
+    acceptedPerSecond: value('transfers_accepted', 'rate') || 0,
+    failedShare: value('transfers_failed_share', 'rate') || 0,
+    acceptMs: { avg: value('transfer_accept_ms', 'avg'), p50: value('transfer_accept_ms', 'med'),
+      p95: value('transfer_accept_ms', 'p(95)'), p99: value('transfer_accept_ms', 'p(99)'), max: value('transfer_accept_ms', 'max') },
+    droppedIterations: value('dropped_iterations', 'count') || 0,
   };
   return { [`/out/${NAME}.json`]: JSON.stringify(result, null, 2), stdout: JSON.stringify(result) + '\n' };
 }

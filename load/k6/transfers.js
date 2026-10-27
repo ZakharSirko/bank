@@ -47,9 +47,9 @@ function token(user) {
 }
 
 function uuid() {
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
-    const r = Math.random() * 16 | 0;
-    return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, placeholder => {
+    const nibble = Math.random() * 16 | 0;
+    return (placeholder === 'x' ? nibble : (nibble & 0x3 | 0x8)).toString(16);
   });
 }
 
@@ -58,19 +58,19 @@ function json(tokenValue, extra = {}) {
 }
 
 export function setup() {
-  const t = { client1: token('client1'), client2: token('client2'), operator: token('operator') };
+  const tokens = { client1: token('client1'), client2: token('client2'), operator: token('operator') };
   const owners = { client1: '11111111-1111-1111-1111-111111111111', client2: '22222222-2222-2222-2222-222222222222' };
   const accounts = {};
   for (const user of ['client1', 'client2']) {
-    const r = http.post(`${GW}/api/v1/accounts`, JSON.stringify({ ownerId: owners[user], currency: 'UAH', name: `k6 ${user}` }),
-      json(t[user]));
-    accounts[user] = r.json('id');
+    const response = http.post(`${GW}/api/v1/accounts`, JSON.stringify({ ownerId: owners[user], currency: 'UAH', name: `k6 ${user}` }),
+      json(tokens[user]));
+    accounts[user] = response.json('id');
     // deposit through the API (operator), idempotent by key
     http.post(`${GW}/api/v1/accounts/${accounts[user]}/deposits`,
       JSON.stringify({ amount: 1000000, currency: 'UAH', comment: 'k6 load test' }),
-      json(t.operator, { 'Idempotency-Key': uuid() }));
+      json(tokens.operator, { 'Idempotency-Key': uuid() }));
   }
-  return { t, accounts };
+  return { tokens, accounts };
 }
 
 export function transfer(data) {
@@ -80,7 +80,7 @@ export function transfer(data) {
   const destination = data.accounts[fromClient1 ? 'client2' : 'client1'];
   const res = http.post(`${GW}/api/v1/transfers`,
     JSON.stringify({ sourceAccountId: source, destinationAccountId: destination, amount: { value: 1.00, currency: 'UAH' } }),
-    Object.assign(json(data.t[user], { 'Idempotency-Key': uuid() }), { tags: { name: 'POST /api/v1/transfers' } }));
+    Object.assign(json(data.tokens[user], { 'Idempotency-Key': uuid() }), { tags: { name: 'POST /api/v1/transfers' } }));
   if (res.status === 202) {
     accepted.add(1);
     acceptLatency.add(res.timings.duration);
@@ -90,19 +90,19 @@ export function transfer(data) {
     failed.add(1);
   }
   limitedShare.add(res.status === 429);
-  check(res, { 'accepted or rate-limited': r => r.status === 202 || r.status === 429 });
+  check(res, { 'accepted or rate-limited': response => response.status === 202 || response.status === 429 });
 }
 
 export function read(data) {
   const user = Math.random() < 0.5 ? 'client1' : 'client2';
   const res = http.get(`${GW}/api/v1/accounts/${data.accounts[user]}`,
-    Object.assign(json(data.t[user]), { tags: { name: 'GET /api/v1/accounts/{id}' } }));
-  check(res, { 'read 200': r => r.status === 200 });
+    Object.assign(json(data.tokens[user]), { tags: { name: 'GET /api/v1/accounts/{id}' } }));
+  check(res, { 'read 200': response => response.status === 200 });
 }
 
 export function handleSummary(data) {
-  const m = data.metrics;
-  const value = (name, stat) => (m[name] && m[name].values[stat] !== undefined ? m[name].values[stat] : 0);
+  const metrics = data.metrics;
+  const value = (name, stat) => (metrics[name] && metrics[name].values[stat] !== undefined ? metrics[name].values[stat] : 0);
   const result = {
     name: NAME, rate: RATE, readRate: READ_RATE, duration: DURATION,
     transfers: {

@@ -34,27 +34,27 @@ def category(frames):
         name = fr["method"]["type"]["name"].replace("/", ".")
         if name.startswith(("java.", "jdk.", "sun.", "javax.")):
             continue
-        for c, prefixes in CATS:
+        for category, prefixes in CATS:
             if name.startswith(prefixes):
-                return c
+                return category
         return "other: " + ".".join(name.split(".")[:3])
     return "JDK only (GC/JIT/IO)"
 
 
 rows = []
-for f in sys.argv[1:]:
-    out = subprocess.run([JFR, "print", "--json", "--stack-depth", "40", "--events", "jdk.ExecutionSample", f],
+for path in sys.argv[1:]:
+    out = subprocess.run([JFR, "print", "--json", "--stack-depth", "40", "--events", "jdk.ExecutionSample", path],
                          capture_output=True, text=True, encoding="utf-8").stdout
     ev = json.loads(out)["recording"]["events"]
-    c = collections.Counter(category(e["values"]["stackTrace"]["frames"]) for e in ev if e["values"].get("stackTrace"))
-    n = sum(c.values())
-    print(f"== {f} ({n} samples)")
-    for k, v in c.most_common():
-        rows.append({"file": os.path.basename(f), "category": k, "samples": v, "share_pct": round(100 * v / n, 1)})
-        print(f"   {100 * v / n:5.1f} %  {k}")
+    counts = collections.Counter(category(event["values"]["stackTrace"]["frames"]) for event in ev if event["values"].get("stackTrace"))
+    total = sum(counts.values())
+    print(f"== {path} ({total} samples)")
+    for key, value in counts.most_common():
+        rows.append({"file": os.path.basename(path), "category": key, "samples": value, "share_pct": round(100 * value / total, 1)})
+        print(f"   {100 * value / total:5.1f} %  {key}")
 if rows:
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[1]))), "jfr_categories.csv")
     with open(path, "w", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=list(rows[0]))
-        w.writeheader()
-        w.writerows(rows)
+        writer = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)

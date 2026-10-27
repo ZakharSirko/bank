@@ -52,7 +52,7 @@ POLICIES = [  # name, endpoint, transfer-service variables
     ("v3-speculative", "v3", {"SAGA_V3_MODE": "ALWAYS_SPECULATIVE"}),
     ("v3-conservative", "v3", {"SAGA_V3_MODE": "ALWAYS_CONSERVATIVE"}),
 ]
-SWEEP_RATES = [int(r) for r in os.environ["SWEEP_RATES"].split(",")] if os.environ.get("SWEEP_RATES")     else ([5, 30] if PILOT else [5, 10, 20, 30, 50])
+SWEEP_RATES = [int(rate) for rate in os.environ["SWEEP_RATES"].split(",")] if os.environ.get("SWEEP_RATES")     else ([5, 30] if PILOT else [5, 10, 20, 30, 50])
 # POLICIES=v1,v3-adaptive: only these policies (default: the five of the main series)
 ONLY = set(os.environ["POLICIES"].split(",")) if os.environ.get("POLICIES") else \
     {"v1", "v2", "v3-adaptive", "v3-speculative", "v3-conservative"}
@@ -84,7 +84,7 @@ KNOWN_PER_CLIENT = int(os.environ.get("KNOWN_PER_CLIENT", 2))
 BUCKET_AMOUNT = {"lt1k": 1.00, "1k-10k": 5000.00, "10k-50k": 15000.00}
 REALISTIC = CLIENTS > 1
 # load levels with diagnostics (comma-separated: DIAG_RATE=300,500)
-DIAG_RATES = {int(r) for r in os.environ.get("DIAG_RATE", "0").split(",") if r}
+DIAG_RATES = {int(rate) for rate in os.environ.get("DIAG_RATE", "0").split(",") if rate}
 DIAG_POLICIES = set(os.environ.get("DIAG_POLICIES", "").split(",")) - {""}
 DIAG_SERVICES = os.environ.get("DIAG_SERVICES", "account-service").split(",")
 BASE_ENV = {
@@ -98,50 +98,50 @@ BASE_ENV = {
 WAITING = "('FRAUD_CHECK','RESERVING','CREDITING','COMPLETING','COMPENSATING','SCREENING','SETTLING')"
 
 
-def log(*a):
-    print(time.strftime("%H:%M:%S"), *a, flush=True)
+def log(*parts):
+    print(time.strftime("%H:%M:%S"), *parts, flush=True)
 
 
 def env(policy_env):
-    e = dict(os.environ)
-    e.update(BASE_ENV)
-    e.update(policy_env)
-    return e
+    environment = dict(os.environ)
+    environment.update(BASE_ENV)
+    environment.update(policy_env)
+    return environment
 
 
-def dc(e, *args, check=False):
-    r = subprocess.run(["docker", "compose", "-p", PROJECT, *args], cwd=ROOT, capture_output=True, text=True,
-                       encoding="utf-8", env=e)
-    if check and r.returncode != 0:
-        raise RuntimeError(f"docker compose {' '.join(args)}: {r.stderr[-2000:]}")
-    return r
+def dc(environment, *args, check=False):
+    result = subprocess.run(["docker", "compose", "-p", PROJECT, *args], cwd=ROOT, capture_output=True, text=True,
+                       encoding="utf-8", env=environment)
+    if check and result.returncode != 0:
+        raise RuntimeError(f"docker compose {' '.join(args)}: {result.stderr[-2000:]}")
+    return result
 
 
-def sql(e, db, query):
-    r = dc(e, "exec", "-T", db, "psql", "-U", "postgres", "-d", db.replace("-db", "_db"), "-tA", "-F", "|", "-c", query)
-    if r.returncode != 0:
-        raise RuntimeError(f"{db}: {r.stderr[-1000:]}")
-    return r.stdout.strip()
+def sql(environment, db, query):
+    result = dc(environment, "exec", "-T", db, "psql", "-U", "postgres", "-d", db.replace("-db", "_db"), "-tA", "-F", "|", "-c", query)
+    if result.returncode != 0:
+        raise RuntimeError(f"{db}: {result.stderr[-1000:]}")
+    return result.stdout.strip()
 
 
-def copy_csv(e, db, query, path):
-    r = dc(e, "exec", "-T", db, "psql", "-U", "postgres", "-d", db.replace("-db", "_db"), "-c",
+def copy_csv(environment, db, query, path):
+    result = dc(environment, "exec", "-T", db, "psql", "-U", "postgres", "-d", db.replace("-db", "_db"), "-c",
            f"COPY ({query}) TO STDOUT WITH CSV HEADER")
-    with open(path, "w", encoding="utf-8", newline="") as f:
-        f.write(r.stdout)
+    with open(path, "w", encoding="utf-8", newline="") as file:
+        file.write(result.stdout)
 
 
 def http(method, path, token=None, body=None, headers=None, base=GW):
-    h = dict(headers or {})
+    all_headers = dict(headers or {})
     if token:
-        h["Authorization"] = "Bearer " + token
+        all_headers["Authorization"] = "Bearer " + token
     data = json.dumps(body).encode() if body is not None else None
     if data:
-        h["Content-Type"] = "application/json"
-    req = urllib.request.Request(base + path, data=data, method=method, headers=h)
+        all_headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(base + path, data=data, method=method, headers=all_headers)
     try:
-        r = urllib.request.urlopen(req, timeout=30)
-        raw, status = r.read().decode(), r.status
+        response = urllib.request.urlopen(req, timeout=30)
+        raw, status = response.read().decode(), response.status
     except urllib.error.HTTPError as ex:
         raw, status = ex.read().decode(), ex.code
     try:
@@ -163,7 +163,7 @@ def kc_admin_token():
     return json.load(urllib.request.urlopen(KC_MASTER, form))["access_token"]
 
 
-def create_clients(n):
+def create_clients(count):
     """n dev clients of the realistic profile (loadNNNN, password = login, role CLIENT): [(id, username)].
     Created through the admin API when a session starts; realm-bank.json and its default users stay unchanged."""
     def admin(method, path, body=None):
@@ -172,11 +172,11 @@ def create_clients(n):
     admin_token = [kc_admin_token()]
     role = admin("GET", "/roles/CLIENT")[1]
 
-    def one(i):
-        name = f"load{i:04d}"
+    def one(index):
+        name = f"load{index:04d}"
         for attempt in range(3):
             status, _ = admin("POST", "/users", {
-                "username": name, "enabled": True, "emailVerified": True, "firstName": "Load", "lastName": f"{i:04d}",
+                "username": name, "enabled": True, "emailVerified": True, "firstName": "Load", "lastName": f"{index:04d}",
                 "email": f"{name}@bank.local", "credentials": [{"type": "password", "value": name, "temporary": False}]})
             if status in (201, 409):
                 break
@@ -187,18 +187,18 @@ def create_clients(n):
 
     result = []
     with ThreadPoolExecutor(16) as pool:
-        for start in range(0, n, 200):                     # in batches, with a fresh admin token between them
+        for start in range(0, count, 200):                     # in batches, with a fresh admin token between them
             admin_token[0] = kc_admin_token()
-            result += list(pool.map(one, range(start, min(n, start + 200))))
+            result += list(pool.map(one, range(start, min(count, start + 200))))
     return result
 
 
-def zipf_cdf(n, s):
+def zipf_cdf(count, exponent):
     """Cumulative Zipf(s) probabilities of ranks 1..n (k6 picks a recipient by binary search)."""
-    weights = [1 / (k ** s) for k in range(1, n + 1)]
+    weights = [1 / (rank ** exponent) for rank in range(1, count + 1)]
     total, acc, cdf = sum(weights), 0.0, []
-    for w in weights:
-        acc += w / total
+    for weight in weights:
+        acc += weight / total
         cdf.append(round(acc, 9))
     cdf[-1] = 1.0
     return cdf
@@ -216,10 +216,10 @@ class StatsSampler(threading.Thread):
     def run(self):
         while not self.stop_flag:
             phase = self.phase
-            r = subprocess.run(["docker", "stats", "--no-stream", "--format", "{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}"],
+            result = subprocess.run(["docker", "stats", "--no-stream", "--format", "{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}"],
                                capture_output=True, text=True, encoding="utf-8")
             if phase:
-                for line in r.stdout.splitlines():
+                for line in result.stdout.splitlines():
                     name, cpu, mem = (line.split("|") + ["", "", ""])[:3]
                     if not name.startswith(PROJECT + "-"):
                         continue
@@ -234,21 +234,21 @@ class StatsSampler(threading.Thread):
 
     def summary(self, phase):
         rows = {}
-        for p, container, cpu, mb in self.samples:
-            if p == phase:
+        for policy, container, cpu, mb in self.samples:
+            if policy == phase:
                 rows.setdefault(container, []).append((cpu, mb))
-        return {c: (sum(x[0] for x in v) / len(v), max(x[0] for x in v), sum(x[1] for x in v) / len(v), max(x[1] for x in v))
-                for c, v in rows.items()}
+        return {container: (sum(sample[0] for sample in samples) / len(samples), max(sample[0] for sample in samples), sum(sample[1] for sample in samples) / len(samples), max(sample[1] for sample in samples))
+                for container, samples in rows.items()}
 
 
 def append_csv(name, row):
     path = os.path.join(RES, name)
     new = not os.path.exists(path)
-    with open(path, "a", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(row.keys()))
+    with open(path, "a", encoding="utf-8", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=list(row.keys()))
         if new:
-            w.writeheader()
-        w.writerow(row)
+            writer.writeheader()
+        writer.writerow(row)
 
 
 def run_k6(version, rate, duration, name, funds_fail=0.0, mode="uniform"):
@@ -261,26 +261,26 @@ def run_k6(version, rate, duration, name, funds_fail=0.0, mode="uniform"):
 
 
 def k6_result(name):
-    with open(os.path.join(RES, "k6", f"{name}.json"), encoding="utf-8") as f:
-        return json.load(f)
+    with open(os.path.join(RES, "k6", f"{name}.json"), encoding="utf-8") as file:
+        return json.load(file)
 
 
-def db_now(e):
-    return sql(e, "transfer-db", "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
+def db_now(environment):
+    return sql(environment, "transfer-db", "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
 
 
-def drain(e, t0, t1, limit=240):
+def drain(environment, t0, t1, limit=240):
     for _ in range(limit):
-        n = int(sql(e, "transfer-db", f"SELECT count(*) FROM transfers WHERE created_at >= '{t0}' AND created_at < '{t1}' AND status IN {WAITING}"))
-        if n == 0:
+        open_count = int(sql(environment, "transfer-db", f"SELECT count(*) FROM transfers WHERE created_at >= '{t0}' AND created_at < '{t1}' AND status IN {WAITING}"))
+        if open_count == 0:
             return 0
         time.sleep(1)
-    return n
+    return open_count
 
 
-def collect(e, policy, rep, experiment, rate, t0, t1, tdrain, k6name, sampler, phase):
-    w = f"created_at >= '{t0}' AND created_at < '{t1}'"
-    row = sql(e, "transfer-db", f"""
+def collect(environment, policy, rep, experiment, rate, t0, t1, tdrain, k6name, sampler, phase):
+    window = f"created_at >= '{t0}' AND created_at < '{t1}'"
+    row = sql(environment, "transfer-db", f"""
         SELECT count(*),
           count(*) FILTER (WHERE status='COMPLETED'), count(*) FILTER (WHERE status='REJECTED'),
           count(*) FILTER (WHERE status='FAILED'), count(*) FILTER (WHERE status='MANUAL_REVIEW'),
@@ -292,32 +292,32 @@ def collect(e, policy, rep, experiment, rate, t0, t1, tdrain, k6name, sampler, p
           avg(extract(epoch FROM completed_at - created_at)) FILTER (WHERE completed_at IS NOT NULL),
           extract(epoch FROM max(completed_at) FILTER (WHERE status='COMPLETED') - min(created_at)),
           count(*) FILTER (WHERE saga_mode='SPECULATIVE'), avg(risk_estimate)
-        FROM transfers WHERE {w}""").split("|")
-    n = int(row[0] or 0)
-    num = lambda x: float(x) if x not in ("", None) else None
-    comp = int(sql(e, "transfer-db", f"SELECT count(*) FROM transfer_history h JOIN transfers t ON t.id = h.transfer_id WHERE t.{w} AND h.to_status='COMPENSATING'") or 0)
-    wasted = int(sql(e, "transfer-db", f"SELECT count(*) FROM transfer_history h JOIN transfers t ON t.id = h.transfer_id WHERE t.{w} AND h.to_status='COMPENSATING' AND t.saga_mode='SPECULATIVE' AND t.fraud_outcome IN ('REJECTED','REVIEW')") or 0)
+        FROM transfers WHERE {window}""").split("|")
+    transfers_count = int(row[0] or 0)
+    num = lambda value: float(value) if value not in ("", None) else None
+    comp = int(sql(environment, "transfer-db", f"SELECT count(*) FROM transfer_history h JOIN transfers t ON t.id = h.transfer_id WHERE t.{window} AND h.to_status='COMPENSATING'") or 0)
+    wasted = int(sql(environment, "transfer-db", f"SELECT count(*) FROM transfer_history h JOIN transfers t ON t.id = h.transfer_id WHERE t.{window} AND h.to_status='COMPENSATING' AND t.saga_mode='SPECULATIVE' AND t.fraud_outcome IN ('REJECTED','REVIEW')") or 0)
     saga_topics = ("account.commands", "account.replies", "fraud.commands", "fraud.events", "transfer.choreography")
     msgs = {}
     for db in ("transfer-db", "account-db", "fraud-db"):
-        out = sql(e, db, f"SELECT topic, count(*) FROM outbox_events WHERE created_at >= '{t0}' AND created_at < '{tdrain}' GROUP BY topic")
+        out = sql(environment, db, f"SELECT topic, count(*) FROM outbox_events WHERE created_at >= '{t0}' AND created_at < '{tdrain}' GROUP BY topic")
         for line in filter(None, out.splitlines()):
-            topic, c = line.split("|")
-            msgs[topic] = msgs.get(topic, 0) + int(c)
-    saga_msgs = sum(v for k, v in msgs.items() if k in saga_topics)
+            topic, count = line.split("|")
+            msgs[topic] = msgs.get(topic, 0) + int(count)
+    saga_msgs = sum(value for key, value in msgs.items() if key in saga_topics)
     writes = 0
     for db, tables in (("transfer-db", [("transfers", "created_at"), ("transfer_history", "occurred_at"), ("outbox_events", "created_at"), ("processed_messages", "processed_at")]),
                        ("account-db", [("ledger_entries", "booked_at"), ("fund_reservations", "created_at"), ("outbox_events", "created_at"), ("processed_messages", "processed_at")]),
                        ("fraud-db", [("fraud_checks", "checked_at"), ("outbox_events", "created_at"), ("processed_messages", "processed_at")])):
-        q = " + ".join(f"(SELECT count(*) FROM {t} WHERE {c} >= '{t0}' AND {c} < '{tdrain}')" for t, c in tables)
-        writes += int(sql(e, db, f"SELECT {q}"))
-    k = k6_result(k6name) if k6name else {}
+        query = " + ".join(f"(SELECT count(*) FROM {table} WHERE {column} >= '{t0}' AND {column} < '{tdrain}')" for table, column in tables)
+        writes += int(sql(environment, db, f"SELECT {query}"))
+    k6 = k6_result(k6name) if k6name else {}
     res = sampler.summary(phase)
-    cpu_total = sum(v[0] for v in res.values())
-    mem_total = sum(v[2] for v in res.values())
+    cpu_total = sum(usage[0] for usage in res.values())
+    mem_total = sum(usage[2] for usage in res.values())
     out = {
         "policy": policy, "rep": rep, "experiment": experiment, "rate": rate,
-        "transfers": n, "completed": int(row[1] or 0), "rejected": int(row[2] or 0), "failed": int(row[3] or 0),
+        "transfers": transfers_count, "completed": int(row[1] or 0), "rejected": int(row[2] or 0), "failed": int(row[3] or 0),
         "manual_review": int(row[4] or 0), "action_required": int(row[5] or 0), "unsettled": int(row[6] or 0),
         "e2e_p50_ms": round(num(row[7]) * 1000, 1) if num(row[7]) is not None else None,
         "e2e_p95_ms": round(num(row[8]) * 1000, 1) if num(row[8]) is not None else None,
@@ -325,16 +325,16 @@ def collect(e, policy, rep, experiment, rate, t0, t1, tdrain, k6name, sampler, p
         "e2e_avg_ms": round(num(row[10]) * 1000, 1) if num(row[10]) is not None else None,
         "e2e_all_terminal_avg_ms": round(num(row[11]) * 1000, 1) if num(row[11]) is not None else None,
         "throughput_completed_per_s": round(int(row[1] or 0) / num(row[12]), 2) if num(row[12]) else None,
-        "speculative_share": round(int(row[13] or 0) / n, 4) if n else None,
+        "speculative_share": round(int(row[13] or 0) / transfers_count, 4) if transfers_count else None,
         "avg_risk_estimate": round(num(row[14]), 5) if num(row[14]) is not None else None,
-        "compensations": comp, "compensations_per_1000": round(comp * 1000 / n, 2) if n else None,
+        "compensations": comp, "compensations_per_1000": round(comp * 1000 / transfers_count, 2) if transfers_count else None,
         "wasted_reservations": wasted,
-        "saga_messages_per_transfer": round(saga_msgs / n, 3) if n else None,
-        "all_messages_per_transfer": round(sum(msgs.values()) / n, 3) if n else None,
-        "db_rows_per_transfer": round(writes / n, 3) if n else None,
-        "accept_p50_ms": k.get("acceptMs", {}).get("p50"), "accept_p95_ms": k.get("acceptMs", {}).get("p95"),
-        "accept_p99_ms": k.get("acceptMs", {}).get("p99"), "http_error_share": k.get("failedShare"),
-        "k6_sent": k.get("sent"), "k6_dropped": k.get("droppedIterations"),
+        "saga_messages_per_transfer": round(saga_msgs / transfers_count, 3) if transfers_count else None,
+        "all_messages_per_transfer": round(sum(msgs.values()) / transfers_count, 3) if transfers_count else None,
+        "db_rows_per_transfer": round(writes / transfers_count, 3) if transfers_count else None,
+        "accept_p50_ms": k6.get("acceptMs", {}).get("p50"), "accept_p95_ms": k6.get("acceptMs", {}).get("p95"),
+        "accept_p99_ms": k6.get("acceptMs", {}).get("p99"), "http_error_share": k6.get("failedShare"),
+        "k6_sent": k6.get("sent"), "k6_dropped": k6.get("droppedIterations"),
         "cpu_total_pct": round(cpu_total, 1), "mem_total_mb": round(mem_total, 1),
         "cpu_transfer_pct": round(res.get("transfer-service", (0,))[0], 1),
         "cpu_account_pct": round(res.get("account-service", (0,))[0], 1),
@@ -346,16 +346,16 @@ def collect(e, policy, rep, experiment, rate, t0, t1, tdrain, k6name, sampler, p
         append_csv("resources.csv", {"policy": policy, "rep": rep, "experiment": experiment, "rate": rate, "container": container,
                                      "cpu_avg_pct": round(cpu_avg, 2), "cpu_max_pct": round(cpu_max, 2),
                                      "mem_avg_mb": round(mem_avg, 1), "mem_max_mb": round(mem_max, 1)})
-    msg_row = {"policy": policy, "rep": rep, "experiment": experiment, "rate": rate, "transfers": n}
-    msg_row.update({t: msgs.get(t, 0) for t in saga_topics + ("transfer.events", "transaction.events", "account.events")})
+    msg_row = {"policy": policy, "rep": rep, "experiment": experiment, "rate": rate, "transfers": transfers_count}
+    msg_row.update({topic: msgs.get(topic, 0) for topic in saga_topics + ("transfer.events", "transaction.events", "account.events")})
     append_csv("messages.csv", msg_row)
-    log(f"  {policy} r{rep} {experiment} @{rate}/s: n={n} done={out['completed']} rej={out['rejected']} "
+    log(f"  {policy} r{rep} {experiment} @{rate}/s: n={transfers_count} done={out['completed']} rej={out['rejected']} "
         f"e2e p50/p95={out['e2e_p50_ms']}/{out['e2e_p95_ms']} ms comp={comp} spec={out['speculative_share']} msgs/tr={out['saga_messages_per_transfer']}")
     return out
 
 
-def drift_timeseries(e, policy, rep, t0, t1):
-    out = sql(e, "transfer-db", f"""
+def drift_timeseries(environment, policy, rep, t0, t1):
+    out = sql(environment, "transfer-db", f"""
         SELECT floor(extract(epoch FROM t.created_at - '{t0}'::timestamptz) / 10) * 10 AS b, count(*),
           avg((t.saga_mode = 'SPECULATIVE')::int), avg(t.risk_estimate),
           percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM t.completed_at - t.created_at)) FILTER (WHERE t.status='COMPLETED'),
@@ -363,96 +363,96 @@ def drift_timeseries(e, policy, rep, t0, t1):
           avg((t.status = 'REJECTED')::int)
         FROM transfers t WHERE t.created_at >= '{t0}' AND t.created_at < '{t1}' GROUP BY 1 ORDER BY 1""")
     for line in filter(None, out.splitlines()):
-        b, n, spec, p, p95, comp, rej = (line.split("|") + [""] * 7)[:7]
-        n = int(n)
+        second, count, spec, risk_estimate, p95, comp, rej = (line.split("|") + [""] * 7)[:7]
+        count = int(count)
         append_csv("drift_timeseries.csv", {
-            "policy": policy, "rep": rep, "t_s": int(float(b)), "transfers": n,
+            "policy": policy, "rep": rep, "t_s": int(float(second)), "transfers": count,
             "speculative_share": round(float(spec), 4) if spec else None,
-            "risk_estimate": round(float(p), 5) if p else None,
+            "risk_estimate": round(float(risk_estimate), 5) if risk_estimate else None,
             "e2e_p95_ms": round(float(p95) * 1000, 1) if p95 else None,
-            "compensations_per_1000": round(int(comp or 0) * 1000 / n, 2) if n else None,
+            "compensations_per_1000": round(int(comp or 0) * 1000 / count, 2) if count else None,
             "reject_share": round(float(rej), 4) if rej else None})
 
 
 def session(policy, version, policy_env, rep):
-    e = env(policy_env)
+    environment = env(policy_env)
     log(f"=== {policy} rep {rep}: start (results: {RES})")
-    dc(e, "--profile", "apps", "down", "-v")
-    dc(e, "--profile", "apps", "up", "-d", "--build", "--wait", "--wait-timeout", "400", check=True)
+    dc(environment, "--profile", "apps", "down", "-v")
+    dc(environment, "--profile", "apps", "up", "-d", "--build", "--wait", "--wait-timeout", "400", check=True)
     c1, c2, op, adm = token("client1"), token("client2"), token("operator"), token("admin")
     if REALISTIC:
-        dests, fresh = realistic_setup(e, version, c2, op)
+        dests, fresh = realistic_setup(environment, version, c2, op)
     else:
-        dests, fresh = legacy_setup(e, version, c1, c2, op)
+        dests, fresh = legacy_setup(environment, version, c1, c2, op)
 
     sampler = StatsSampler()
     sampler.start()
 
     def block(accounts, on):
-        for a in accounts:
+        for account in accounts:
             if on:
-                http("POST", "/api/v1/fraud/blocklist", adm, {"accountId": a, "reason": "experiment"})
+                http("POST", "/api/v1/fraud/blocklist", adm, {"accountId": account, "reason": "experiment"})
             else:
-                http("DELETE", f"/api/v1/fraud/blocklist/{a}", adm)
+                http("DELETE", f"/api/v1/fraud/blocklist/{account}", adm)
 
     # ---- risk drift: 2 % -> 30 % -> 2 % fraud refusals (recipient blocklist), 20 transfers/s
     if "drift" in EXPERIMENTS:
-        drift_phase(e, policy, rep, version, dests, block, sampler)
+        drift_phase(environment, policy, rep, version, dests, block, sampler)
     if "load" in EXPERIMENTS:
-        load_sweep(e, policy, rep, version, sampler)
+        load_sweep(environment, policy, rep, version, sampler)
     if "failmix" in EXPERIMENTS:
-        failmix(e, policy, rep, version, dests, block, sampler)
+        failmix(environment, policy, rep, version, dests, block, sampler)
     if "mixed" in EXPERIMENTS:
-        mixed(e, policy, rep, version, dests, fresh, block, sampler)
+        mixed(environment, policy, rep, version, dests, fresh, block, sampler)
     sampler.stop_flag = True
-    finish_session(e, policy, rep)
+    finish_session(environment, policy, rep)
 
 
-def legacy_setup(e, version, c1, c2, op):
+def legacy_setup(environment, version, c1, c2, op):
     """Previous profile: all senders are client1's accounts, recipients are client2's accounts."""
     with ThreadPoolExecutor(16) as pool:   # hundreds of accounts: in parallel (list order kept)
-        sources = list(pool.map(lambda i: http("POST", "/api/v1/accounts", c1, {"ownerId": U1, "currency": "UAH",
-                                                                                 "name": f"src{i}"})[1]["id"], range(SOURCES)))
+        sources = list(pool.map(lambda index: http("POST", "/api/v1/accounts", c1, {"ownerId": U1, "currency": "UAH",
+                                                                                 "name": f"src{index}"})[1]["id"], range(SOURCES)))
         empty = http("POST", "/api/v1/accounts", c1, {"ownerId": U1, "currency": "UAH", "name": "empty"})[1]["id"]
-        dests = [http("POST", "/api/v1/accounts", c2, {"ownerId": U2, "currency": "UAH", "name": f"dst{i}"})[1]["id"] for i in range(DESTINATIONS)]
+        dests = [http("POST", "/api/v1/accounts", c2, {"ownerId": U2, "currency": "UAH", "name": f"dst{index}"})[1]["id"] for index in range(DESTINATIONS)]
         # 5 million on each: funds never run out with any number of senders (a transfer is 1.00)
-        codes = list(pool.map(lambda a: http("POST", f"/api/v1/accounts/{a}/deposits", op, {"amount": 5000000, "currency": "UAH"},
+        codes = list(pool.map(lambda account: http("POST", f"/api/v1/accounts/{account}/deposits", op, {"amount": 5000000, "currency": "UAH"},
                                              {"Idempotency-Key": str(uuid.uuid4())})[0], sources))
-    assert all(c == 201 for c in codes), codes
+    assert all(code == 201 for code in codes), codes
     # mixed: each "large" transfer goes to a new recipient (no successful incoming transfer yet), so the bucket stays new
-    fresh = [http("POST", "/api/v1/accounts", c2, {"ownerId": U2, "currency": "UAH", "name": f"new{i}"})[1]["id"]
-             for i in range(int(MIXED_RATE * MIXED_S * MIXED_NEW_SHARE * 1.2) if "mixed" in EXPERIMENTS else 0)]
+    fresh = [http("POST", "/api/v1/accounts", c2, {"ownerId": U2, "currency": "UAH", "name": f"new{index}"})[1]["id"]
+             for index in range(int(MIXED_RATE * MIXED_S * MIXED_NEW_SHARE * 1.2) if "mixed" in EXPERIMENTS else 0)]
     os.makedirs(WORK, exist_ok=True)
-    with open(os.path.join(WORK, "accounts.json"), "w", encoding="utf-8") as f:
-        json.dump({"sources": sources, "empty": empty, "destinations": dests, "fresh": fresh}, f)
+    with open(os.path.join(WORK, "accounts.json"), "w", encoding="utf-8") as file:
+        json.dump({"sources": sources, "empty": empty, "destinations": dests, "fresh": fresh}, file)
 
     # warm-up: one transfer to each recipient (recipients become "known", JVMs warm)
-    tw0 = db_now(e)
-    for i, d in enumerate(dests):
-        http("POST", f"/api/{version}/transfers", c1, {"sourceAccountId": sources[i % SOURCES], "destinationAccountId": d,
+    tw0 = db_now(environment)
+    for index, destination in enumerate(dests):
+        http("POST", f"/api/{version}/transfers", c1, {"sourceAccountId": sources[index % SOURCES], "destinationAccountId": destination,
              "amount": {"value": 1.00, "currency": "UAH"}}, {"Idempotency-Key": str(uuid.uuid4())})
-    drain(e, tw0, db_now(e))
+    drain(environment, tw0, db_now(environment))
     time.sleep(3)
     return dests, fresh
 
 
-def realistic_setup(e, version, c2, op):
+def realistic_setup(environment, version, c2, op):
     """Realistic profile: CLIENTS clients (SOURCES_PER_CLIENT accounts each), DESTINATIONS recipients with popularity
     DEST_DIST; during warm-up each client pays KNOWN_PER_CLIENT recipients (they become "known" to it).
     k6 gets the owner token of each sender account (account-service checks the owner)."""
     t0 = time.time()
     clients = create_clients(CLIENTS)
     with ThreadPoolExecutor(16) as pool:
-        tokens = list(pool.map(lambda c: token(c[1]), clients))
+        tokens = list(pool.map(lambda client: token(client[1]), clients))
         owners = [(cid, tok) for (cid, _), tok in zip(clients, tokens) for _ in range(SOURCES_PER_CLIENT)]
-        sources = list(pool.map(lambda o: http("POST", "/api/v1/accounts", op, {"ownerId": o[0], "currency": "UAH",
+        sources = list(pool.map(lambda owner: http("POST", "/api/v1/accounts", op, {"ownerId": owner[0], "currency": "UAH",
                                                                                 "name": "src"})[1]["id"], owners))
         empty = http("POST", "/api/v1/accounts", op, {"ownerId": clients[0][0], "currency": "UAH", "name": "empty"})[1]["id"]
-        dests = list(pool.map(lambda i: http("POST", "/api/v1/accounts", op, {"ownerId": U2, "currency": "UAH",
-                                                                              "name": f"dst{i}"})[1]["id"], range(DESTINATIONS)))
-        codes = list(pool.map(lambda a: http("POST", f"/api/v1/accounts/{a}/deposits", op, {"amount": 5000000, "currency": "UAH"},
+        dests = list(pool.map(lambda index: http("POST", "/api/v1/accounts", op, {"ownerId": U2, "currency": "UAH",
+                                                                              "name": f"dst{index}"})[1]["id"], range(DESTINATIONS)))
+        codes = list(pool.map(lambda account: http("POST", f"/api/v1/accounts/{account}/deposits", op, {"amount": 5000000, "currency": "UAH"},
                                              {"Idempotency-Key": str(uuid.uuid4())})[0], sources))
-    assert all(c == 201 for c in codes), codes
+    assert all(code == 201 for code in codes), codes
     cdf = zipf_cdf(DESTINATIONS, ZIPF_S) if DEST_DIST == "zipf" else None
     rng = random.Random(42)
 
@@ -468,42 +468,42 @@ def realistic_setup(e, version, c2, op):
         bucket, share = part.split(":")
         mix.append([BUCKET_AMOUNT[bucket], float(share)])
     os.makedirs(WORK, exist_ok=True)
-    with open(os.path.join(WORK, "accounts.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(WORK, "accounts.json"), "w", encoding="utf-8") as file:
         json.dump({"sources": sources, "tokens": [tok for _, tok in owners], "empty": empty, "emptyToken": tokens[0],
                    "destinations": dests, "destCdf": cdf, "known": known, "knownShare": KNOWN_SHARE,
-                   "amounts": mix, "fresh": []}, f)
+                   "amounts": mix, "fresh": []}, file)
     log(f"  realistic setup: {CLIENTS} clients, {len(sources)} sources, {DESTINATIONS} destinations ({DEST_DIST}), "
         f"amounts={AMOUNTS or 'lt1k'}, known share={KNOWN_SHARE}; {time.time() - t0:.0f} s")
 
     # warm-up: each client pays its "known" recipients (they become known to RASS and to the fraud check)
-    tw0 = db_now(e)
+    tw0 = db_now(environment)
     with ThreadPoolExecutor(16) as pool:
         list(pool.map(lambda job: http("POST", f"/api/{version}/transfers", job[0], {
             "sourceAccountId": job[1], "destinationAccountId": dests[job[2]], "amount": {"value": 1.00, "currency": "UAH"}},
             {"Idempotency-Key": str(uuid.uuid4())}),
-            [(tok, s, d) for (_, tok), s, ks in zip(owners, sources, known) for d in ks]))
-    drain(e, tw0, db_now(e))
+            [(tok, source, destination) for (_, tok), source, ks in zip(owners, sources, known) for destination in ks]))
+    drain(environment, tw0, db_now(environment))
     time.sleep(3)
     return dests, []
 
 
-def drift_phase(e, policy, rep, version, dests, block, sampler):
+def drift_phase(environment, policy, rep, version, dests, block, sampler):
     block(dests[:1], True)
     name = f"{policy}_r{rep}_drift"
     sampler.phase = "drift"
-    t0 = db_now(e)
-    p = run_k6(version, 20, f"{3 * DRIFT_PHASE_S}s", name)
+    t0 = db_now(environment)
+    k6_process = run_k6(version, 20, f"{3 * DRIFT_PHASE_S}s", name)
     time.sleep(DRIFT_PHASE_S)
     block(dests[1:15], True)
     time.sleep(DRIFT_PHASE_S)
     block(dests[1:15], False)
-    p.communicate()
-    t1 = db_now(e)
-    drain(e, t0, t1)
-    tdrain = db_now(e)
+    k6_process.communicate()
+    t1 = db_now(environment)
+    drain(environment, t0, t1)
+    tdrain = db_now(environment)
     sampler.phase = None
-    collect(e, policy, rep, "drift", 20, t0, t1, tdrain, name, sampler, "drift")
-    drift_timeseries(e, policy, rep, t0, t1)
+    collect(environment, policy, rep, "drift", 20, t0, t1, tdrain, name, sampler, "drift")
+    drift_timeseries(environment, policy, rep, t0, t1)
     block(dests[:1], False)
     time.sleep(5)
 
@@ -514,9 +514,9 @@ class DiagSampler(threading.Thread):
 
     DBS = ("account-db", "transfer-db")
 
-    def __init__(self, e, policy, rate):
+    def __init__(self, environment, policy, rate):
         super().__init__(daemon=True)
-        self.e, self.policy, self.rate = e, policy, rate
+        self.e, self.policy, self.rate = environment, policy, rate
         self.stop_flag = False
 
     def run(self):
@@ -533,14 +533,14 @@ class DiagSampler(threading.Thread):
                 except RuntimeError:
                     continue
                 for line in filter(None, acts.splitlines()):
-                    st, wt, we, n = line.split("|")
+                    st, wt, we, count = line.split("|")
                     append_csv("diag_activity.csv", {"policy": self.policy, "rate": self.rate, "db": db, "sample": sample,
-                                                     "state": st, "wait_event_type": wt, "wait_event": we, "count": int(n)})
+                                                     "state": st, "wait_event_type": wt, "wait_event": we, "count": int(count)})
                 append_csv("diag_samples.csv", {"policy": self.policy, "rate": self.rate, "db": db, "sample": sample})
                 for line in filter(None, locks.splitlines()):
-                    lt, mode, n = line.split("|")
+                    lt, mode, count = line.split("|")
                     append_csv("diag_locks.csv", {"policy": self.policy, "rate": self.rate, "db": db, "sample": sample,
-                                                  "locktype": lt, "mode": mode, "waiting": int(n)})
+                                                  "locktype": lt, "mode": mode, "waiting": int(count)})
                 # who keeps a transaction open without a query: its last query and its age
                 try:
                     idle = sql(self.e, db, """SELECT left(regexp_replace(query, '[[:space:]]+', ' ', 'g'), 80), count(*),
@@ -549,22 +549,22 @@ class DiagSampler(threading.Thread):
                 except RuntimeError:
                     idle = ""
                 for line in filter(None, idle.splitlines()):
-                    query, n, age = line.rsplit("|", 2)
+                    query, count, age = line.rsplit("|", 2)
                     append_csv("diag_idle_tx.csv", {"policy": self.policy, "rate": self.rate, "db": db, "sample": sample,
-                                                    "last_query": query, "count": int(n), "xact_age_ms": float(age or 0)})
+                                                    "last_query": query, "count": int(count), "xact_age_ms": float(age or 0)})
             elapsed = time.time() - started
-            for d in sorted(dumps):
-                if elapsed >= d:
-                    dumps.discard(d)
+            for dump in sorted(dumps):
+                if elapsed >= dump:
+                    dumps.discard(dump)
                     for service in DIAG_SERVICES:
                         dc(self.e, "exec", "-T", service, "kill", "-3", "1")
             time.sleep(1)
 
     @staticmethod
-    def reset_statements(e):
+    def reset_statements(environment):
         for db in DiagSampler.DBS:
-            sql(e, db, "CREATE EXTENSION IF NOT EXISTS pg_stat_statements")
-            sql(e, db, "SELECT pg_stat_statements_reset()")
+            sql(environment, db, "CREATE EXTENSION IF NOT EXISTS pg_stat_statements")
+            sql(environment, db, "SELECT pg_stat_statements_reset()")
 
     def finish(self, since):
         self.stop_flag = True
@@ -587,37 +587,37 @@ class DiagSampler(threading.Thread):
                 if line.startswith("JNI global refs"):
                     keep = False
             with open(os.path.join(RES, "raw", f"threads_{self.policy}_{service}_load{self.rate}.txt"), "w",
-                      encoding="utf-8") as f:
-                f.write("\n".join(dumps) + "\n")
+                      encoding="utf-8") as file:
+                file.write("\n".join(dumps) + "\n")
 
 
 DB_STATS_DBS = ("transfer-db", "account-db", "fraud-db")
 
 
-def db_stats(e):
+def db_stats(environment):
     """Database counters (commits, rows, WAL) for per-transfer costs: the difference of snapshots before the phase and after the queue drains."""
     out = {}
     for db in DB_STATS_DBS:
-        row = sql(e, db, """SELECT d.xact_commit, d.xact_rollback, d.tup_inserted, d.tup_updated, d.tup_deleted,
+        row = sql(environment, db, """SELECT d.xact_commit, d.xact_rollback, d.tup_inserted, d.tup_updated, d.tup_deleted,
             w.wal_records, w.wal_bytes, w.wal_write, w.wal_sync, w.wal_fpi, b.checkpoints_timed + b.checkpoints_req
             FROM pg_stat_database d, pg_stat_wal w, pg_stat_bgwriter b WHERE d.datname = current_database()""").split("|")
-        out[db] = [float(x) for x in row]
+        out[db] = [float(value) for value in row]
     return out
 
 
-def write_db_stats(e, policy, rep, rate, before, after, t0, t1):
-    n = int(sql(e, "transfer-db", f"SELECT count(*) FROM transfers WHERE created_at >= '{t0}' AND created_at < '{t1}'"))
+def write_db_stats(environment, policy, rep, rate, before, after, t0, t1):
+    transfers_count = int(sql(environment, "transfer-db", f"SELECT count(*) FROM transfers WHERE created_at >= '{t0}' AND created_at < '{t1}'"))
     names = ["commits", "rollbacks", "rows_inserted", "rows_updated", "rows_deleted", "wal_records", "wal_bytes",
              "wal_writes", "wal_syncs", "wal_fpi", "checkpoints"]
     for db in DB_STATS_DBS:
-        delta = [a - b for a, b in zip(after[db], before[db])]
-        row = {"policy": policy, "rep": rep, "rate": rate, "db": db, "transfers": n}
-        row.update({k: round(v) for k, v in zip(names, delta)})
-        row.update({f"{k}_per_transfer": round(v / n, 2) if n else None for k, v in zip(names, delta)})
+        delta = [after_value - before_value for after_value, before_value in zip(after[db], before[db])]
+        row = {"policy": policy, "rep": rep, "rate": rate, "db": db, "transfers": transfers_count}
+        row.update({key: round(value) for key, value in zip(names, delta)})
+        row.update({f"{key}_per_transfer": round(value / transfers_count, 2) if transfers_count else None for key, value in zip(names, delta)})
         append_csv("diag_dbstats.csv", row)
 
 
-def load_sweep(e, policy, rep, version, sampler):
+def load_sweep(environment, policy, rep, version, sampler):
     # ---- load sweep without refusals
     for rate in SWEEP_RATES:
         name = f"{policy}_r{rep}_load{rate}"
@@ -626,85 +626,85 @@ def load_sweep(e, policy, rep, version, sampler):
         diag = None
         stats_before = None
         if rate in DIAG_RATES and policy in DIAG_POLICIES:
-            stats_before = db_stats(e)
-            DiagSampler.reset_statements(e)
-            diag = DiagSampler(e, policy, rate)
+            stats_before = db_stats(environment)
+            DiagSampler.reset_statements(environment)
+            diag = DiagSampler(environment, policy, rate)
             since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             diag.start()
-        t0 = db_now(e)
+        t0 = db_now(environment)
         run_k6(version, rate, f"{LOAD_S}s", name).communicate()
         if diag:
             diag.finish(since)
-        t1 = db_now(e)
-        drain(e, t0, t1)
-        tdrain = db_now(e)
+        t1 = db_now(environment)
+        drain(environment, t0, t1)
+        tdrain = db_now(environment)
         if stats_before:
             time.sleep(2)                                       # backend statistics are flushed every ~1 s
-            write_db_stats(e, policy, rep, rate, stats_before, db_stats(e), t0, t1)
+            write_db_stats(environment, policy, rep, rate, stats_before, db_stats(environment), t0, t1)
         sampler.phase = None
-        collect(e, policy, rep, "load", rate, t0, t1, tdrain, name, sampler, phase)
+        collect(environment, policy, rep, "load", rate, t0, t1, tdrain, name, sampler, phase)
         time.sleep(5)
 
 
-def failmix(e, policy, rep, version, dests, block, sampler):
+def failmix(environment, policy, rep, version, dests, block, sampler):
     # ---- failure mix: 20 % fraud (10 of 50 recipients blocklisted) + 10 % insufficient funds, 20 transfers/s
     block(dests[:10], True)
     name = f"{policy}_r{rep}_failmix"
     sampler.phase = "failmix"
-    t0 = db_now(e)
+    t0 = db_now(environment)
     run_k6(version, 20, f"{LOAD_S}s", name, funds_fail=0.1).communicate()
-    t1 = db_now(e)
-    drain(e, t0, t1)
-    tdrain = db_now(e)
+    t1 = db_now(environment)
+    drain(environment, t0, t1)
+    tdrain = db_now(environment)
     sampler.phase = None
-    collect(e, policy, rep, "failmix", 20, t0, t1, tdrain, name, sampler, "failmix")
+    collect(environment, policy, rep, "failmix", 20, t0, t1, tdrain, name, sampler, "failmix")
     block(dests[:10], False)
     time.sleep(5)
 
 
-def mixed(e, policy, rep, version, dests, fresh, block, sampler):
+def mixed(environment, policy, rep, version, dests, fresh, block, sampler):
     # ---- buckets with different risk at once: 70 % 1.00 UAH to known recipients (2 % refusals, bucket lt1k|known),
     # 30 % 15 000 UAH to new recipients (40 % of them blocklisted, bucket 10k-50k|new)
     block(dests[:1], True)
     # refusing recipients alternate with the rest (i mod 5 < 2): the bucket's refusal share is constant over the run
-    block([a for i, a in enumerate(fresh) if i % 5 < round(5 * MIXED_NEW_REJECT)], True)
+    block([account for index, account in enumerate(fresh) if index % 5 < round(5 * MIXED_NEW_REJECT)], True)
     name = f"{policy}_r{rep}_mixed"
     sampler.phase = "mixed"
-    t0 = db_now(e)
+    t0 = db_now(environment)
     run_k6(version, MIXED_RATE, f"{MIXED_S}s", name, mode="mixed").communicate()
-    t1 = db_now(e)
-    drain(e, t0, t1)
-    tdrain = db_now(e)
+    t1 = db_now(environment)
+    drain(environment, t0, t1)
+    tdrain = db_now(environment)
     sampler.phase = None
-    collect(e, policy, rep, "mixed", MIXED_RATE, t0, t1, tdrain, name, sampler, "mixed")
+    collect(environment, policy, rep, "mixed", MIXED_RATE, t0, t1, tdrain, name, sampler, "mixed")
     block(dests[:1], False)
 
 
-def finish_session(e, policy, rep):
+def finish_session(environment, policy, rep):
     # JFR profiles (PROFILE_JFR_OPTS with dumponexit=true,filename=/tmp/profile.jfr): a graceful stop writes the recording,
     # and the file is copied out of the stopped container before it is removed
     for service in filter(None, os.environ.get("JFR_SERVICES", "").split(",")):
-        dc(e, "stop", "-t", "60", service)
-        dc(e, "cp", f"{service}:/tmp/profile.jfr", os.path.join(RES, "raw", f"profile_{policy}_{service}.jfr"))
-    copy_csv(e, "transfer-db", "SELECT id, saga_version, saga_mode, status, reason, created_at, completed_at, risk_bucket, "
+        dc(environment, "stop", "-t", "60", service)
+        dc(environment, "cp", f"{service}:/tmp/profile.jfr", os.path.join(RES, "raw", f"profile_{policy}_{service}.jfr"))
+    copy_csv(environment, "transfer-db", "SELECT id, saga_version, saga_mode, status, reason, created_at, completed_at, risk_bucket, "
              "risk_estimate, decision_reason, fraud_outcome, funds_outcome FROM transfers ORDER BY created_at",
              os.path.join(RES, "raw", f"transfers_{policy}_r{rep}.csv"))
-    errors = {s: sum(1 for l in dc(e, "logs", "--no-color", s).stdout.splitlines() if " ERROR " in l)
-              for s in ["api-gateway", "account-service", "transfer-service", "transaction-service", "fraud-service"]}
+    errors = {service: sum(1 for line in dc(environment, "logs", "--no-color", service).stdout.splitlines() if " ERROR " in line)
+              for service in ["api-gateway", "account-service", "transfer-service", "transaction-service", "fraud-service"]}
     # balances + credits not folded yet (CREDITS_MODE=DEFERRED; none in DIRECT) - deposits
-    money = sql(e, "account-db", "SELECT (SELECT sum(balance) FROM accounts) + (SELECT coalesce(sum(amount), 0) FROM ledger_entries "
+    money = sql(environment, "account-db", "SELECT (SELECT sum(balance) FROM accounts) + (SELECT coalesce(sum(amount), 0) FROM ledger_entries "
                                  "WHERE applied_at IS NULL) - (SELECT sum(amount) FROM deposits), "
                                  "(SELECT count(*) FROM fund_reservations WHERE status='RESERVED')")
     append_csv("sessions.csv", {"policy": policy, "rep": rep, "money_balance_minus_deposits": money.split("|")[0],
                                 "reservations_left": money.split("|")[1], "errors": json.dumps(errors)})
     log(f"=== {policy} rep {rep}: done; money diff={money}; errors={errors}")
-    dc(e, "--profile", "apps", "down", "-v")
+    dc(environment, "--profile", "apps", "down", "-v")
 
 
 def main():
     reps = int(sys.argv[1]) if len(sys.argv) > 1 else 3
-    for d in ("k6", "raw", "done"):
-        os.makedirs(os.path.join(RES, d), exist_ok=True)
+    for folder in ("k6", "raw", "done"):
+        os.makedirs(os.path.join(RES, folder), exist_ok=True)
     for rep in range(1, reps + 1):
         for policy, version, penv in POLICIES:
             if policy not in ONLY:

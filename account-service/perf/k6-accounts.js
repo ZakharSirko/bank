@@ -55,38 +55,38 @@ export function setup() {
 
   if (!items || items.length === 0) throw new Error('No accounts found. Run perf/01_seed.sql first.');
 
-  return { ids: items.map((a) => a.id), owners: items.map((a) => a.ownerId), hotId: items[0].id,};
+  return { ids: items.map((account) => account.id), owners: items.map((account) => account.ownerId), hotId: items[0].id,};
 }
 
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
 export function readById(data) {
-  const r = http.get(`${BASE}/api/v1/accounts/${pick(data.ids)}`, { tags: { name: 'GET /accounts/{id}' } });
-  check(r, { 'status 200': (x) => x.status === 200 });
+  const response = http.get(`${BASE}/api/v1/accounts/${pick(data.ids)}`, { tags: { name: 'GET /accounts/{id}' } });
+  check(response, { 'status 200': (result) => result.status === 200 });
 }
 
 export function listFilter(data) {
   const url = `${BASE}/api/v1/accounts?ownerId=${pick(data.owners)}&status=ACTIVE&size=20&sort=createdAt,desc`;
-  const r = http.get(url, { tags: { name: 'GET /accounts?filter' } });
-  check(r, { 'status 200': (x) => x.status === 200 });
+  const response = http.get(url, { tags: { name: 'GET /accounts?filter' } });
+  check(response, { 'status 200': (result) => result.status === 200 });
 }
 
 // page=20000 with size=20 -> OFFSET 400 000
 export function deepPage() {
-  const r = http.get(`${BASE}/api/v1/accounts?status=ACTIVE&page=20000&size=20&sort=createdAt,desc`,
+  const response = http.get(`${BASE}/api/v1/accounts?status=ACTIVE&page=20000&size=20&sort=createdAt,desc`,
     { tags: { name: 'GET /accounts?deep' } });
-  check(r, { 'status 200': (x) => x.status === 200 });
+  check(response, { 'status 200': (result) => result.status === 200 });
 }
 
 export function create() {
   const body = JSON.stringify({ ownerId: uuidv4(), currency: 'UAH', name: `perf-${Date.now()}` });
-  const r = http.post(`${BASE}/api/v1/accounts`, body,
+  const response = http.post(`${BASE}/api/v1/accounts`, body,
     { headers: { 'Content-Type': 'application/json' }, tags: { name: 'POST /accounts' } });
-  check(r, { 'status 201': (x) => x.status === 201 });
+  check(response, { 'status 201': (result) => result.status === 201 });
 }
 
 export function readByIdHot(data) {
-  const r = http.get(`${BASE}/api/v1/accounts/${data.hotId}`,
+  const response = http.get(`${BASE}/api/v1/accounts/${data.hotId}`,
       { tags: { name: 'GET /accounts/{id} hot-cache' } });
-  check(r, {'hot-cache status 200': (x) => x.status === 200,});
+  check(response, {'hot-cache status 200': (result) => result.status === 200,});
 }

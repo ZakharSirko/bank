@@ -23,27 +23,27 @@ NAME = {"v1": "v1", "v2": "v2", "v3-adaptive": "v3 RASS", "v3-adaptive-thompson"
 OUT = os.environ.get("OUT", "compare")
 # chart caption: what is compared (by default the outbox and Kafka optimisation)
 WHAT = os.environ.get("WHAT", "оптимізації outbox і Kafka")
-ALIAS = dict(a.split("=") for a in os.environ["ALIAS"].split(",")) if os.environ.get("ALIAS") else {}
+ALIAS = dict(pair.split("=") for pair in os.environ["ALIAS"].split(",")) if os.environ.get("ALIAS") else {}
 out = []
 
 
-def ms(m, sd):
-    if pd.isna(m):
+def ms(mean, sd):
+    if pd.isna(mean):
         return "—"
-    return f"{m:,.0f} ± {0 if pd.isna(sd) else sd:,.0f}".replace(",", " ")
+    return f"{mean:,.0f} ± {0 if pd.isna(sd) else sd:,.0f}".replace(",", " ")
 
 
-def num(m, sd, d=1):
-    if pd.isna(m):
+def num(mean, sd, digits=1):
+    if pd.isna(mean):
         return "—"
-    return f"{m:.{d}f} ± {0 if pd.isna(sd) else sd:.{d}f}"
+    return f"{mean:.{digits}f} ± {0 if pd.isna(sd) else sd:.{digits}f}"
 
 
 def table(header, rows):
     out.append("| " + " | ".join(header) + " |")
     out.append("|" + "---|" * len(header))
-    for r in rows:
-        out.append("| " + " | ".join(str(c) for c in r) + " |")
+    for row in rows:
+        out.append("| " + " | ".join(str(cell) for cell in row) + " |")
     out.append("")
 
 
@@ -51,44 +51,44 @@ lb = pd.read_csv(os.path.join(BEFORE, "summary_load.csv"))
 la = pd.read_csv(os.path.join(AFTER, "summary_load.csv"))
 rates = sorted(set(lb["rate"]) | set(la["rate"]))
 # policy pairs (before, after): equal names or a pair from ALIAS; NAME by the "after" name
-PAIRS = [(p, p) for p in ALL if p in set(lb["policy"]) and p in set(la["policy"])]
+PAIRS = [(policy, policy) for policy in ALL if policy in set(lb["policy"]) and policy in set(la["policy"])]
 for b_name, a_name in ALIAS.items():
     if b_name in set(lb["policy"]) and a_name in set(la["policy"]):
         PAIRS.append((b_name, a_name))
 PAIRS.sort(key=lambda pr: ALL.index(pr[1]))
-ORDER = [a for _, a in PAIRS]
-BEFORE_OF = {a: b for b, a in PAIRS}
+ORDER = [after for _, after in PAIRS]
+BEFORE_OF = {after: before for before, after in PAIRS}
 
 
-def cell(df, p, r, col, fmt):
+def cell(df, policy, rate, col, fmt):
     if df is lb:
-        p = BEFORE_OF.get(p, p)
-    d = df[(df["policy"] == p) & (df["rate"] == r)]
-    return fmt(d[f"{col}_mean"].iloc[0], d[f"{col}_sd"].iloc[0]) if not d.empty else "—"
+        policy = BEFORE_OF.get(policy, policy)
+    subset = df[(df["policy"] == policy) & (df["rate"] == rate)]
+    return fmt(subset[f"{col}_mean"].iloc[0], subset[f"{col}_sd"].iloc[0]) if not subset.empty else "—"
 
 
 for col, title, fmt in (("e2e_p50_ms", "Медіана e2e, мс", ms), ("e2e_p95_ms", "p95 e2e, мс", ms),
                         ("e2e_p99_ms", "p99 e2e, мс", ms),
                         ("throughput_completed_per_s", "Завершених переказів/с", num),
-                        ("http_error_share", "Частка відхилених POST (429 допуску)", lambda m, s: num(m, s, 3))):
+                        ("http_error_share", "Частка відхилених POST (429 допуску)", lambda mean, std: num(mean, std, 3))):
     out.append(f"**{title}** (до → після):\n")
     rows = []
-    for p in ORDER:
+    for policy in ORDER:
         for tag, df in (("до", lb), ("після", la)):
-            rows.append([f"{NAME[p]} {tag}"] + [cell(df, p, r, col, fmt) for r in rates])
-    table(["Політика"] + [f"{r}/с" for r in rates], rows)
+            rows.append([f"{NAME[policy]} {tag}"] + [cell(df, policy, rate, col, fmt) for rate in rates])
+    table(["Політика"] + [f"{rate}/с" for rate in rates], rows)
 
 # ceiling: the highest throughput over all load levels
 rows = []
 ceil = []
-for p in ORDER:
-    b = lb[lb["policy"] == BEFORE_OF[p]].sort_values("throughput_completed_per_s_mean").iloc[-1]
-    a = la[la["policy"] == p].sort_values("throughput_completed_per_s_mean").iloc[-1]
-    rows.append([NAME[p], f"{b['throughput_completed_per_s_mean']:.1f} (при {b['rate']:.0f}/с)",
-                 f"{a['throughput_completed_per_s_mean']:.1f} (при {a['rate']:.0f}/с)",
-                 f"×{a['throughput_completed_per_s_mean'] / b['throughput_completed_per_s_mean']:.2f}"])
-    ceil.append({"policy": p, "before": b["throughput_completed_per_s_mean"], "before_rate": b["rate"],
-                 "after": a["throughput_completed_per_s_mean"], "after_rate": a["rate"]})
+for policy in ORDER:
+    before = lb[lb["policy"] == BEFORE_OF[policy]].sort_values("throughput_completed_per_s_mean").iloc[-1]
+    after = la[la["policy"] == policy].sort_values("throughput_completed_per_s_mean").iloc[-1]
+    rows.append([NAME[policy], f"{before['throughput_completed_per_s_mean']:.1f} (при {before['rate']:.0f}/с)",
+                 f"{after['throughput_completed_per_s_mean']:.1f} (при {after['rate']:.0f}/с)",
+                 f"×{after['throughput_completed_per_s_mean'] / before['throughput_completed_per_s_mean']:.2f}"])
+    ceil.append({"policy": policy, "before": before["throughput_completed_per_s_mean"], "before_rate": before["rate"],
+                 "after": after["throughput_completed_per_s_mean"], "after_rate": after["rate"]})
 out.append("**Стеля пропускної здатності** (найбільше завершених переказів/с серед рівнів навантаження):\n")
 table(["Політика", "До", "Після", "Зміна"], rows)
 pd.DataFrame(ceil).to_csv(os.path.join(AFTER, f"{OUT}_ceiling.csv"), index=False)
@@ -97,13 +97,13 @@ pd.DataFrame(ceil).to_csv(os.path.join(AFTER, f"{OUT}_ceiling.csv"), index=False
 common = sorted(set(lb["rate"]) & set(la["rate"]))
 ORATE = int(os.environ.get("OVERHEAD_RATE", 30 if 30 in common else common[0]))
 rows = []
-for p in ORDER:
-    r = []
-    for col, f in (("saga_messages_per_transfer", lambda m, s: f"{m:.1f}"), ("all_messages_per_transfer", lambda m, s: f"{m:.1f}"),
-                   ("db_rows_per_transfer", lambda m, s: f"{m:.1f}"), ("cpu_total_pct", lambda m, s: num(m, s, 0)),
-                   ("cpu_kafka_pct", lambda m, s: num(m, s, 1))):
-        r.append(f"{cell(lb, p, ORATE, col, f)} → {cell(la, p, ORATE, col, f)}")
-    rows.append([NAME[p]] + r)
+for policy in ORDER:
+    row = []
+    for col, formatter in (("saga_messages_per_transfer", lambda mean, std: f"{mean:.1f}"), ("all_messages_per_transfer", lambda mean, std: f"{mean:.1f}"),
+                   ("db_rows_per_transfer", lambda mean, std: f"{mean:.1f}"), ("cpu_total_pct", lambda mean, std: num(mean, std, 0)),
+                   ("cpu_kafka_pct", lambda mean, std: num(mean, std, 1))):
+        row.append(f"{cell(lb, policy, ORATE, col, formatter)} → {cell(la, policy, ORATE, col, formatter)}")
+    rows.append([NAME[policy]] + row)
 out.append(f"**Накладні витрати при {ORATE}/с** (до → після):\n")
 table(["Політика", "Повідомлень саги", "Повідомлень усього", "Рядків БД", "CPU сумарно, %", "CPU Kafka, %"], rows)
 
@@ -116,15 +116,15 @@ if os.path.exists(rb_path) and os.path.exists(ra_path):
     containers = ["transfer-service", "account-service", "fraud-service", "transaction-service", "kafka", "transfer-db",
                   "account-db", "fraud-db", "api-gateway"]
     rows = []
-    for c in containers:
-        r = [c]
-        for p in ORDER:
-            x = resb[(resb["policy"] == BEFORE_OF[p]) & (resb["container"] == c)]["cpu_avg_pct"].mean()
-            y = resa[(resa["policy"] == p) & (resa["container"] == c)]["cpu_avg_pct"].mean()
-            r.append(f"{x:.0f} → {y:.0f}" if not (pd.isna(x) or pd.isna(y)) else "—")
-        rows.append(r)
+    for container in containers:
+        row = [container]
+        for policy in ORDER:
+            before = resb[(resb["policy"] == BEFORE_OF[policy]) & (resb["container"] == container)]["cpu_avg_pct"].mean()
+            after = resa[(resa["policy"] == policy) & (resa["container"] == container)]["cpu_avg_pct"].mean()
+            row.append(f"{before:.0f} → {after:.0f}" if not (pd.isna(before) or pd.isna(after)) else "—")
+        rows.append(row)
     out.append(f"**CPU за контейнерами при {top}/с, % одного ядра** (середнє за фазу; до → після):\n")
-    table(["Контейнер"] + [NAME[p] for p in ORDER], rows)
+    table(["Контейнер"] + [NAME[policy] for policy in ORDER], rows)
 
 # drift: cost J (only when both series have a drift)
 if os.path.exists(os.path.join(BEFORE, "summary_drift_cost.csv")) and os.path.exists(os.path.join(AFTER, "summary_drift_cost.csv")):
@@ -132,18 +132,18 @@ if os.path.exists(os.path.join(BEFORE, "summary_drift_cost.csv")) and os.path.ex
   da = pd.read_csv(os.path.join(AFTER, "summary_drift_cost.csv"))
   phases = list(dict.fromkeys(db["phase"]))
   rows = []
-  for p in ORDER:
-      r = [NAME[p]]
+  for policy in ORDER:
+      row = [NAME[policy]]
       for ph in phases:
-          b = db[(db["policy"] == BEFORE_OF[p]) & (db["phase"] == ph)]["J_ms_mean"]
-          a = da[(da["policy"] == p) & (da["phase"] == ph)]["J_ms_mean"]
-          r.append(f"{b.iloc[0]:.1f} → {a.iloc[0]:.1f}" if not b.empty and not a.empty else "—")
-      rows.append(r)
+          before = db[(db["policy"] == BEFORE_OF[policy]) & (db["phase"] == ph)]["J_ms_mean"]
+          after = da[(da["policy"] == policy) & (da["phase"] == ph)]["J_ms_mean"]
+          row.append(f"{before.iloc[0]:.1f} → {after.iloc[0]:.1f}" if not before.empty and not after.empty else "—")
+      rows.append(row)
   out.append("**Вартість J при дрейфі ризику, мс** (J = 0.2 · T + 1500 мс · частка компенсацій; до → після):\n")
   table(["Політика"] + phases, rows)
   rg = pd.read_csv(os.path.join(AFTER, "summary_drift_regret.csv"))
   rgb = pd.read_csv(os.path.join(BEFORE, "summary_drift_regret.csv"))
-  rows = [[r["phase"], f"{rb['regret_pct']:+.1f} %", f"{r['regret_pct']:+.1f} %"] for (_, r), (_, rb) in zip(rg.iterrows(), rgb.iterrows())]
+  rows = [[row["phase"], f"{rb['regret_pct']:+.1f} %", f"{row['regret_pct']:+.1f} %"] for (_, row), (_, rb) in zip(rg.iterrows(), rgb.iterrows())]
   out.append("**RASS відносно кращої фіксованої політики** (від'ємне - RASS дешевша):\n")
   table(["Фаза", "До", "Після"], rows)
 
@@ -154,21 +154,21 @@ if not os.path.exists(rb):
     rb = os.path.join(BEFORE, "resilience.csv")
 ra = os.path.join(AFTER, "resilience.csv")
 if os.path.exists(rb) and os.path.exists(ra):
-    b = pd.read_csv(rb)
-    a = pd.read_csv(ra)
-    scen = list(dict.fromkeys(b["scenario"].str.replace(r" in (COMPLETING|SETTLING)", "", regex=True)))
-    b["s"] = b["scenario"].str.replace(r" in (COMPLETING|SETTLING)", "", regex=True)
-    a["s"] = a["scenario"].str.replace(r" in (COMPLETING|SETTLING)", "", regex=True)
+    before = pd.read_csv(rb)
+    after = pd.read_csv(ra)
+    scen = list(dict.fromkeys(before["scenario"].str.replace(r" in (COMPLETING|SETTLING)", "", regex=True)))
+    before["s"] = before["scenario"].str.replace(r" in (COMPLETING|SETTLING)", "", regex=True)
+    after["s"] = after["scenario"].str.replace(r" in (COMPLETING|SETTLING)", "", regex=True)
     rows = []
-    for s in scen:
-        r = [s]
-        for v in ("v1", "v2", "v3"):
-            x = b[(b["version"] == v) & (b["s"] == s)]
-            y = a[(a["version"] == v) & (a["s"] == s)]
-            r.append(f"{x['settle_seconds_after_fault'].iloc[0]:.1f} → {y['settle_seconds_after_fault'].iloc[0]:.1f}"
-                     if not x.empty and not y.empty else "—")
-        rows.append(r)
-    viol = int(a["invariant_violations"].sum())
+    for scenario in scen:
+        row = [scenario]
+        for version in ("v1", "v2", "v3"):
+            before_subset = before[(before["version"] == version) & (before["s"] == scenario)]
+            after_subset = after[(after["version"] == version) & (after["s"] == scenario)]
+            row.append(f"{before_subset['settle_seconds_after_fault'].iloc[0]:.1f} → {after_subset['settle_seconds_after_fault'].iloc[0]:.1f}"
+                     if not before_subset.empty and not after_subset.empty else "—")
+        rows.append(row)
+    viol = int(after["invariant_violations"].sum())
     out.append(f"**Відновлення після збою, с** (системні тести; до → після; порушень інваріанта після: {viol}):\n")
     table(["Сценарій", "v1", "v2", "v3"], rows)
 
@@ -178,10 +178,10 @@ os.makedirs(CH, exist_ok=True)
 COLOR = {"v1": "#1f77b4", "v2": "#ff7f0e", "v3-adaptive": "#2ca02c", "v3-adaptive-thompson": "#2ca02c",
          "v3-adaptive-epsilon": "#bcbd22", "v3-speculative": "#9467bd", "v3-conservative": "#8c564b"}
 fig, ax = plt.subplots(figsize=(8, 4.8))
-for p in ORDER:
+for policy in ORDER:
     for tag, df, style in (("до", lb, "--"), ("після", la, "-")):
-        d = df[df["policy"] == (BEFORE_OF[p] if df is lb else p)].sort_values("rate")
-        ax.plot(d["rate"], d["e2e_p50_ms_mean"], style, marker="o", color=COLOR[p], label=f"{NAME[p]} {tag}")
+        subset = df[df["policy"] == (BEFORE_OF[policy] if df is lb else policy)].sort_values("rate")
+        ax.plot(subset["rate"], subset["e2e_p50_ms_mean"], style, marker="o", color=COLOR[policy], label=f"{NAME[policy]} {tag}")
 ax.set_yscale("log")
 ax.set_xlabel("Подане навантаження, переказів/с")
 ax.set_ylabel("Медіана тривалості саги, мс (лог. шкала)")
@@ -194,13 +194,13 @@ plt.close(fig)
 
 cd = pd.DataFrame(ceil)
 fig, ax = plt.subplots(figsize=(8, 4.2))
-x = range(len(cd))
-ax.bar([i - 0.2 for i in x], cd["before"], 0.4, label="до", color="#bbbbbb")
-ax.bar([i + 0.2 for i in x], cd["after"], 0.4, label="після", color="#2ca02c")
-for i, r in cd.iterrows():
-    ax.text(i - 0.2, r["before"] + 1, f"{r['before']:.1f}", ha="center", fontsize=8)
-    ax.text(i + 0.2, r["after"] + 1, f"{r['after']:.1f}", ha="center", fontsize=8)
-ax.set_xticks(list(x), [NAME[p] for p in cd["policy"]])
+positions = range(len(cd))
+ax.bar([index - 0.2 for index in positions], cd["before"], 0.4, label="до", color="#bbbbbb")
+ax.bar([index + 0.2 for index in positions], cd["after"], 0.4, label="після", color="#2ca02c")
+for index, row in cd.iterrows():
+    ax.text(index - 0.2, row["before"] + 1, f"{row['before']:.1f}", ha="center", fontsize=8)
+    ax.text(index + 0.2, row["after"] + 1, f"{row['after']:.1f}", ha="center", fontsize=8)
+ax.set_xticks(list(positions), [NAME[policy] for policy in cd["policy"]])
 ax.set_ylabel("Найбільше завершених переказів/с")
 ax.set_title(f"Стеля пропускної здатності до і після {WHAT}")
 ax.grid(axis="y", alpha=0.3)

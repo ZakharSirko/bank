@@ -10,23 +10,23 @@ import re
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "saga-comparison", "results")
-T = "transfer-service/src/main/java/ua/edu/transfer/transfers/"
-A = "account-service/src/main/java/ua/edu/transfer/account/"
-F = "fraud-service/src/main/java/ua/edu/transfer/fraud/"
+TRANSFER_SRC = "transfer-service/src/main/java/ua/edu/transfer/transfers/"
+ACCOUNT_SRC = "account-service/src/main/java/ua/edu/transfer/account/"
+FRAUD_SRC = "fraud-service/src/main/java/ua/edu/transfer/fraud/"
 
 GROUPS = {
-    "v1": [T + "saga/SagaTransitions.java", T + "saga/SagaRetryScanner.java", T + "saga/HandleResult.java"],
-    "v2": [T + "saga/ChoreographySaga.java", T + "saga/ChoreographyEvent.java", A + "saga/ChoreographyEvent.java",
-           A + "messaging/ChoreographyListener.java", F + "messaging/ChoreographyEvent.java",
-           F + "messaging/ChoreographyListener.java", "contracts/kafka/choreography-event.schema.json"],
-    "v3": [T + "saga/RassSaga.java", T + "saga/RassTransitions.java", T + "saga/rass/ModePolicy.java",
-           T + "saga/rass/CostModel.java", T + "saga/rass/RiskEstimator.java", T + "config/RassProperties.java",
+    "v1": [TRANSFER_SRC + "saga/SagaTransitions.java", TRANSFER_SRC + "saga/SagaRetryScanner.java", TRANSFER_SRC + "saga/HandleResult.java"],
+    "v2": [TRANSFER_SRC + "saga/ChoreographySaga.java", TRANSFER_SRC + "saga/ChoreographyEvent.java", ACCOUNT_SRC + "saga/ChoreographyEvent.java",
+           ACCOUNT_SRC + "messaging/ChoreographyListener.java", FRAUD_SRC + "messaging/ChoreographyEvent.java",
+           FRAUD_SRC + "messaging/ChoreographyListener.java", "contracts/kafka/choreography-event.schema.json"],
+    "v3": [TRANSFER_SRC + "saga/RassSaga.java", TRANSFER_SRC + "saga/RassTransitions.java", TRANSFER_SRC + "saga/rass/ModePolicy.java",
+           TRANSFER_SRC + "saga/rass/CostModel.java", TRANSFER_SRC + "saga/rass/RiskEstimator.java", TRANSFER_SRC + "config/RassProperties.java",
            "transfer-service/src/main/resources/db/migration/V8__rass.sql"],
-    "shared": [T + "saga/TransferSagaService.java", T + "saga/SagaMessenger.java", T + "saga/SagaMetrics.java",
-               T + "saga/SagaRecorder.java", T + "saga/SagaStarter.java", T + "saga/SagaCommand.java",
-               T + "saga/SagaMessageType.java", T + "messaging/SagaReplyListener.java", T + "domain/SagaVersion.java",
-               T + "web/TransferVersionsController.java", T + "service/TransferRegistrar.java",
-               A + "saga/AccountCommandHandler.java"],
+    "shared": [TRANSFER_SRC + "saga/TransferSagaService.java", TRANSFER_SRC + "saga/SagaMessenger.java", TRANSFER_SRC + "saga/SagaMetrics.java",
+               TRANSFER_SRC + "saga/SagaRecorder.java", TRANSFER_SRC + "saga/SagaStarter.java", TRANSFER_SRC + "saga/SagaCommand.java",
+               TRANSFER_SRC + "saga/SagaMessageType.java", TRANSFER_SRC + "messaging/SagaReplyListener.java", TRANSFER_SRC + "domain/SagaVersion.java",
+               TRANSFER_SRC + "web/TransferVersionsController.java", TRANSFER_SRC + "service/TransferRegistrar.java",
+               ACCOUNT_SRC + "saga/AccountCommandHandler.java"],
 }
 TESTS = {
     "v1": ["SagaTransitionsTest.java"],
@@ -55,14 +55,14 @@ def find(name):
 
 
 os.makedirs(OUT, exist_ok=True)
-with open(os.path.join(OUT, "qualitative_loc.csv"), "w", newline="", encoding="utf-8") as f:
-    w = csv.writer(f)
-    w.writerow(["group", "kind", "files", "code_lines", "file_list"])
-    for g, paths in GROUPS.items():
-        w.writerow([g, "main", len(paths), sum(code_lines(p) for p in paths), " ".join(os.path.basename(p) for p in paths)])
-    for g, names in TESTS.items():
-        paths = [find(n) for n in names]
-        w.writerow([g, "test", len(paths), sum(code_lines(p) for p in paths), " ".join(names)])
+with open(os.path.join(OUT, "qualitative_loc.csv"), "w", newline="", encoding="utf-8") as file:
+    writer = csv.writer(file)
+    writer.writerow(["group", "kind", "files", "code_lines", "file_list"])
+    for group, paths in GROUPS.items():
+        writer.writerow([group, "main", len(paths), sum(code_lines(path) for path in paths), " ".join(os.path.basename(path) for path in paths)])
+    for group, names in TESTS.items():
+        paths = [find(name) for name in names]
+        writer.writerow([group, "test", len(paths), sum(code_lines(path) for path in paths), " ".join(names)])
 
 # Messages of a successful transfer (commands/events and replies in Kafka) per the saga code; compared with messages.csv
 MESSAGES = [
@@ -75,8 +75,8 @@ MESSAGES = [
     ("v3", "fraud reject (speculative)", "CheckFraud||ReserveFunds > FraudRejected, FundsReserved; ReleaseFunds>FundsReleased", 6, 3),
     ("v3", "fraud reject (conservative)", "CheckFraud>FraudRejected", 2, 1),
 ]
-with open(os.path.join(OUT, "qualitative_messages.csv"), "w", newline="", encoding="utf-8") as f:
-    w = csv.writer(f)
-    w.writerow(["version", "path", "messages", "kafka_messages", "sequential_rounds"])
-    w.writerows(MESSAGES)
+with open(os.path.join(OUT, "qualitative_messages.csv"), "w", newline="", encoding="utf-8") as file:
+    writer = csv.writer(file)
+    writer.writerow(["version", "path", "messages", "kafka_messages", "sequential_rounds"])
+    writer.writerows(MESSAGES)
 print(open(os.path.join(OUT, "qualitative_loc.csv"), encoding="utf-8").read())

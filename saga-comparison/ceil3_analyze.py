@@ -29,21 +29,21 @@ COLOR = {"v1": "#1f77b4", "v2": "#ff7f0e", "v3-adaptive-thompson": "#2ca02c"}
 out = []
 
 
-def read(d, name):
-    p = os.path.join(d, name)
-    return pd.read_csv(p) if os.path.exists(p) else pd.DataFrame()
+def read(folder, name):
+    path = os.path.join(folder, name)
+    return pd.read_csv(path) if os.path.exists(path) else pd.DataFrame()
 
 
 def table(header, rows):
     out.append("| " + " | ".join(header) + " |")
     out.append("|" + "---|" * len(header))
-    for r in rows:
-        out.append("| " + " | ".join(str(x) for x in r) + " |")
+    for row in rows:
+        out.append("| " + " | ".join(str(cell) for cell in row) + " |")
     out.append("")
 
 
-def fmt(x, d=0):
-    return "—" if x is None or pd.isna(x) else f"{x:.{d}f}"
+def fmt(value, digits=0):
+    return "—" if value is None or pd.isna(value) else f"{value:.{digits}f}"
 
 
 r3, r4 = read(R3, "runs.csv"), read(R4, "runs.csv")
@@ -51,12 +51,12 @@ r3, r4 = read(R3, "runs.csv"), read(R4, "runs.csv")
 # ---- ceiling: R3 is the mean of two repeats' ceilings; R4 is one repeat
 out.append("## Стеля пропускної здатності, переказів/с\n")
 rows = []
-for p in ORDER:
-    c3 = r3[r3["policy"] == p].groupby("rep")["throughput_completed_per_s"].max()
-    d4 = r4[r4["policy"] == p]
+for policy in ORDER:
+    c3 = r3[r3["policy"] == policy].groupby("rep")["throughput_completed_per_s"].max()
+    d4 = r4[r4["policy"] == policy]
     best = d4.sort_values("throughput_completed_per_s").iloc[-1] if not d4.empty else None
     c4 = best["throughput_completed_per_s"] if best is not None else None
-    rows.append([NAME[p], f"{fmt(c3.mean(), 1)} ({' / '.join(fmt(c, 1) for c in c3)})",
+    rows.append([NAME[policy], f"{fmt(c3.mean(), 1)} ({' / '.join(fmt(ceiling, 1) for ceiling in c3)})",
                  f"**{fmt(c4, 1)}** (при {int(best['rate'])}/с)" if best is not None else "—",
                  f"{100 * (c4 / c3.mean() - 1):+.0f} %" if best is not None else "—"])
 table(["Версія", "R3: середнє (повт. 1 / 2)", "R4", "Зміна"], rows)
@@ -64,45 +64,45 @@ table(["Версія", "R3: середнє (повт. 1 / 2)", "R4", "Зміна
 # ---- per load level
 out.append("**За рівнями навантаження** (R3 - середнє двох повторень; завершено/с; p50 / p95, мс; 429; CPU сума, %):\n")
 rows = []
-for p in ORDER:
+for policy in ORDER:
     for rate in (400, 500, 600, 700):
-        a = r3[(r3["policy"] == p) & (r3["rate"] == rate)]
-        b = r4[(r4["policy"] == p) & (r4["rate"] == rate)]
-        def cell(d, col, k=1.0, dd=0):
-            return fmt(d[col].mean() * k, dd) if not d.empty else "—"
-        rows.append([NAME[p], rate,
-                     f"{cell(a, 'throughput_completed_per_s', dd=1)} → {cell(b, 'throughput_completed_per_s', dd=1)}",
-                     f"{cell(a, 'e2e_p50_ms')} / {cell(a, 'e2e_p95_ms')} → {cell(b, 'e2e_p50_ms')} / {cell(b, 'e2e_p95_ms')}",
-                     f"{cell(a, 'http_error_share', 100)} → {cell(b, 'http_error_share', 100)} %",
-                     f"{cell(a, 'cpu_total_pct')} → {cell(b, 'cpu_total_pct')}"])
+        before = r3[(r3["policy"] == policy) & (r3["rate"] == rate)]
+        after = r4[(r4["policy"] == policy) & (r4["rate"] == rate)]
+        def cell(frame, col, scale=1.0, dd=0):
+            return fmt(frame[col].mean() * scale, dd) if not frame.empty else "—"
+        rows.append([NAME[policy], rate,
+                     f"{cell(before, 'throughput_completed_per_s', dd=1)} → {cell(after, 'throughput_completed_per_s', dd=1)}",
+                     f"{cell(before, 'e2e_p50_ms')} / {cell(before, 'e2e_p95_ms')} → {cell(after, 'e2e_p50_ms')} / {cell(after, 'e2e_p95_ms')}",
+                     f"{cell(before, 'http_error_share', 100)} → {cell(after, 'http_error_share', 100)} %",
+                     f"{cell(before, 'cpu_total_pct')} → {cell(after, 'cpu_total_pct')}"])
 table(["Версія", "Навантаження/с", "Завершено/с", "p50 / p95, мс", "429", "CPU сума, %"], rows)
 
 # ---- CPU per transfer
 rows = []
-for p in ORDER:
+for policy in ORDER:
     for rate in (400, 500):
-        a = r3[(r3["policy"] == p) & (r3["rate"] == rate)]
-        b = r4[(r4["policy"] == p) & (r4["rate"] == rate)]
-        ca = (a["cpu_total_pct"] * 10 / a["throughput_completed_per_s"]).mean() if not a.empty else None
-        cb = (b["cpu_total_pct"] * 10 / b["throughput_completed_per_s"]).mean() if not b.empty else None
-        rows.append([NAME[p], rate, f"{fmt(ca, 1)} → {fmt(cb, 1)}"])
+        before = r3[(r3["policy"] == policy) & (r3["rate"] == rate)]
+        after = r4[(r4["policy"] == policy) & (r4["rate"] == rate)]
+        ca = (before["cpu_total_pct"] * 10 / before["throughput_completed_per_s"]).mean() if not before.empty else None
+        cb = (after["cpu_total_pct"] * 10 / after["throughput_completed_per_s"]).mean() if not after.empty else None
+        rows.append([NAME[policy], rate, f"{fmt(ca, 1)} → {fmt(cb, 1)}"])
 out.append("**CPU усіх контейнерів на один завершений переказ, мс** (R3 → R4):\n")
 table(["Версія", "Навантаження/с", "CPU-мс на переказ"], rows)
 
 # ---- invariant
 out.append("**Інваріант грошей R4** (баланси + незгорнуті − депозити; активних резервів):\n")
 table(["Версія", "Різниця", "Резервів", "ERROR у логах"],
-      [[NAME.get(r["policy"], r["policy"]), r["money_balance_minus_deposits"], r["reservations_left"], r["errors"]]
-       for _, r in read(R4, "sessions.csv").iterrows()])
+      [[NAME.get(row["policy"], row["policy"]), row["money_balance_minus_deposits"], row["reservations_left"], row["errors"]]
+       for _, row in read(R4, "sessions.csv").iterrows()])
 
 # ---- tracing A/B (v3)
 ab = []
-for tag, d in (("100 %", "trace-100"), ("10 %", "trace-10")):
-    x = read(os.path.join(OUT, d), "runs.csv")
-    for _, r in x[x["rate"] >= 500].iterrows():
-        ab.append([tag, int(r["rate"]), fmt(r["throughput_completed_per_s"], 1), f"{fmt(r['e2e_p50_ms'])} / {fmt(r['e2e_p95_ms'])}",
-                   fmt(100 * r["http_error_share"], 1) + " %", fmt(r["cpu_total_pct"]),
-                   fmt(r["cpu_total_pct"] * 10 / r["throughput_completed_per_s"], 1)])
+for tag, folder in (("100 %", "trace-100"), ("10 %", "trace-10")):
+    frame = read(os.path.join(OUT, folder), "runs.csv")
+    for _, record in frame[frame["rate"] >= 500].iterrows():
+        ab.append([tag, int(record["rate"]), fmt(record["throughput_completed_per_s"], 1), f"{fmt(record['e2e_p50_ms'])} / {fmt(record['e2e_p95_ms'])}",
+                   fmt(100 * record["http_error_share"], 1) + " %", fmt(record["cpu_total_pct"]),
+                   fmt(record["cpu_total_pct"] * 10 / record["throughput_completed_per_s"], 1)])
 if ab:
     out.append("## A/B трасування (v3 RASS-TS, та сама збірка, 1 повторення)\n")
     table(["Трасування", "Навантаження/с", "Завершено/с", "p50 / p95, мс", "429", "CPU сума, %", "CPU-мс на переказ"], ab)
@@ -110,26 +110,26 @@ if ab:
 # ---- WAL per statement before/after fillfactor
 for db in ("transfer-db", "account-db"):
     frames = []
-    for tag, d in (("до", "diag-wal"), ("fillfactor 70", "diag-wal-ff")):
-        p = os.path.join(OUT, d, "raw", f"statements_v3-adaptive-thompson_{db}_load500.csv")
-        if not os.path.exists(p):
+    for tag, folder in (("до", "diag-wal"), ("fillfactor 70", "diag-wal-ff")):
+        path = os.path.join(OUT, folder, "raw", f"statements_v3-adaptive-thompson_{db}_load500.csv")
+        if not os.path.exists(path):
             continue
-        s = pd.read_csv(p)
-        s["k"] = s["query"].str[:70]
-        g = s.groupby("k")[["wal_bytes", "calls"]].sum()
-        frames.append((g["wal_bytes"] / g["calls"]).rename(tag))
+        statements = pd.read_csv(path)
+        statements["k"] = statements["query"].str[:70]
+        grouped = statements.groupby("k")[["wal_bytes", "calls"]].sum()
+        frames.append((grouped["wal_bytes"] / grouped["calls"]).rename(tag))
     if len(frames) == 2:
-        t = pd.concat(frames, axis=1).dropna().sort_values("до", ascending=False).head(6)
+        top = pd.concat(frames, axis=1).dropna().sort_values("до", ascending=False).head(6)
         out.append(f"**WAL на виклик запиту, байт ({db}, v3 при 500/с)**:\n")
-        table(["Запит", "до", "fillfactor 70"], [["`" + k.replace("|", "/") + "`", fmt(r["до"]), fmt(r["fillfactor 70"])]
-                                                for k, r in t.iterrows()])
+        table(["Запит", "до", "fillfactor 70"], [["`" + statement.replace("|", "/") + "`", fmt(row["до"]), fmt(row["fillfactor 70"])]
+                                                for statement, row in top.iterrows()])
 rows = []
-for tag, d in (("до fillfactor", "diag-wal"), ("fillfactor 70", "diag-wal-ff"), ("R4 (усі зміни)", "final")):
-    x = read(os.path.join(OUT, d), "diag_dbstats.csv")
-    for _, r in x[(x["rate"] == 500)].iterrows():
-        rows.append([tag, NAME.get(r["policy"], r["policy"]), r["db"], fmt(r["commits_per_transfer"], 2),
-                     fmt(r["rows_inserted_per_transfer"], 1), fmt(r["rows_updated_per_transfer"], 1),
-                     fmt(r["wal_bytes_per_transfer"] / 1024, 1), fmt(r["wal_syncs_per_transfer"], 2)])
+for tag, folder in (("до fillfactor", "diag-wal"), ("fillfactor 70", "diag-wal-ff"), ("R4 (усі зміни)", "final")):
+    frame = read(os.path.join(OUT, folder), "diag_dbstats.csv")
+    for _, record in frame[(frame["rate"] == 500)].iterrows():
+        rows.append([tag, NAME.get(record["policy"], record["policy"]), record["db"], fmt(record["commits_per_transfer"], 2),
+                     fmt(record["rows_inserted_per_transfer"], 1), fmt(record["rows_updated_per_transfer"], 1),
+                     fmt(record["wal_bytes_per_transfer"] / 1024, 1), fmt(record["wal_syncs_per_transfer"], 2)])
 if rows:
     out.append("**Витрати БД на переказ при 500/с** (різниця лічильників pg_stat_database і pg_stat_wal за фазу / переказів):\n")
     table(["Серія", "Версія", "БД", "Коміти", "Вставлено рядків", "Оновлено рядків", "WAL, КБ", "fsync WAL"], rows)
@@ -154,41 +154,41 @@ act, samples = read(R4, "diag_activity.csv"), read(R4, "diag_samples.csv")
 if not act.empty:
     agg = defaultdict(float)
     keys = set()
-    for (p, db), g in act[act["rate"] == 500].groupby(["policy", "db"]):
-        n = samples[(samples["policy"] == p) & (samples["db"] == db) & (samples["rate"] == 500)]["sample"].nunique() or 1
-        for _, r in g.iterrows():
-            k = activity_class(str(r["state"]), str(r["wait_event_type"]), str(r["wait_event"]))
-            if k:
-                agg[(p, db, k)] += r["count"] / n
-                keys.add(k)
-    cols = [(p, db) for db in ("transfer-db", "account-db") for p in ORDER]
+    for (policy, db), group in act[act["rate"] == 500].groupby(["policy", "db"]):
+        samples_count = samples[(samples["policy"] == policy) & (samples["db"] == db) & (samples["rate"] == 500)]["sample"].nunique() or 1
+        for _, record in group.iterrows():
+            activity = activity_class(str(record["state"]), str(record["wait_event_type"]), str(record["wait_event"]))
+            if activity:
+                agg[(policy, db, activity)] += record["count"] / samples_count
+                keys.add(activity)
+    cols = [(policy, db) for db in ("transfer-db", "account-db") for policy in ORDER]
     out.append("## Чого чекають з'єднання БД у R4 (500/с; середнє за зразок)\n")
-    table(["Стан / очікування"] + [f"{db}, {NAME[p]}" for p, db in cols],
-          [[k] + [fmt(agg.get((p, db, k), 0), 1) for p, db in cols] for k in sorted(keys)])
+    table(["Стан / очікування"] + [f"{db}, {NAME[policy]}" for policy, db in cols],
+          [[key] + [fmt(agg.get((policy, db, key), 0), 1) for policy, db in cols] for key in sorted(keys)])
 
 # ---- CPU per container at 500/s
 res3, res4 = read(R3, "resources.csv"), read(R4, "resources.csv")
 rows = []
-for c in ["transfer-service", "transfer-db", "account-service", "account-db", "fraud-service", "fraud-db", "kafka",
+for container in ["transfer-service", "transfer-db", "account-service", "account-db", "fraud-service", "fraud-db", "kafka",
           "api-gateway", "transaction-service", "jaeger"]:
-    row = [c]
-    for p in ORDER:
-        a = res3[(res3["policy"] == p) & (res3["rate"] == 500) & (res3["container"] == c)]["cpu_avg_pct"].mean()
-        b = res4[(res4["policy"] == p) & (res4["rate"] == 500) & (res4["container"] == c)]["cpu_avg_pct"].mean()
-        row.append(f"{fmt(a)} → {fmt(b)}")
+    row = [container]
+    for policy in ORDER:
+        before = res3[(res3["policy"] == policy) & (res3["rate"] == 500) & (res3["container"] == container)]["cpu_avg_pct"].mean()
+        after = res4[(res4["policy"] == policy) & (res4["rate"] == 500) & (res4["container"] == container)]["cpu_avg_pct"].mean()
+        row.append(f"{fmt(before)} → {fmt(after)}")
     rows.append(row)
 out.append("**CPU за контейнерами при 500/с, % одного ядра** (R3 → R4):\n")
-table(["Контейнер"] + [NAME[p] for p in ORDER], rows)
+table(["Контейнер"] + [NAME[policy] for policy in ORDER], rows)
 
 # ---- chart
 fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), sharey=True)
-for ax, p in zip(axes, ORDER):
-    a = r3[r3["policy"] == p].groupby("rate")["throughput_completed_per_s"].mean()
-    b = r4[r4["policy"] == p].set_index("rate")["throughput_completed_per_s"].sort_index()
-    ax.plot(a.index, a.values, "--", marker="o", color=COLOR[p], label="R3 (етап 2, середнє 2 повторень)")
-    ax.plot(b.index, b.values, "-", marker="o", color=COLOR[p], label="R4 (етап 3)")
+for ax, policy in zip(axes, ORDER):
+    before = r3[r3["policy"] == policy].groupby("rate")["throughput_completed_per_s"].mean()
+    after = r4[r4["policy"] == policy].set_index("rate")["throughput_completed_per_s"].sort_index()
+    ax.plot(before.index, before.values, "--", marker="o", color=COLOR[policy], label="R3 (етап 2, середнє 2 повторень)")
+    ax.plot(after.index, after.values, "-", marker="o", color=COLOR[policy], label="R4 (етап 3)")
     ax.plot([100, 700], [100, 700], ":", color="grey", linewidth=0.8)
-    ax.set_title(NAME[p])
+    ax.set_title(NAME[policy])
     ax.set_xlabel("Навантаження, переказів/с")
     ax.grid(alpha=0.3)
     ax.legend(fontsize=8)

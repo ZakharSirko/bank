@@ -25,7 +25,7 @@ GW = os.environ.get("GW", "http://localhost:8088")
 KC = os.environ.get("KC_BASE", "http://localhost:8180") + "/realms/bank/protocol/openid-connect/token"
 JAEGER = os.environ.get("JAEGER", "http://localhost:16686")
 PROJECT = os.environ.get("PROJECT", "bank")
-N = int(os.environ.get("N", "5"))
+TRANSFERS = int(os.environ.get("N", "5"))
 VERSIONS = os.environ.get("VERSIONS", "v1,v2,v3").split(",")
 OUT = os.environ.get("OUT", "spans.csv")
 U1, U2 = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
@@ -41,8 +41,8 @@ def token(user):
 def http(method, path, tok, body=None, headers=None):
     req = urllib.request.Request(GW + path, method=method, data=json.dumps(body).encode() if body is not None else None,
                                  headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json", **(headers or {})})
-    with urllib.request.urlopen(req) as r:
-        raw = r.read().decode()
+    with urllib.request.urlopen(req) as response:
+        raw = response.read().decode()
         return json.loads(raw) if raw else None
 
 
@@ -51,9 +51,9 @@ def trace_id(transfer):
                           capture_output=True, text=True, encoding="utf-8").stdout
     for line in logs.splitlines():
         if f"Transfer {transfer} accepted" in line:
-            m = re.search(r"\[([0-9a-f]{32}),", line)
-            if m:
-                return m.group(1)
+            match = re.search(r"\[([0-9a-f]{32}),", line)
+            if match:
+                return match.group(1)
     return None
 
 
@@ -64,36 +64,36 @@ def main():
     http("POST", f"/api/v1/accounts/{src}/deposits", op, {"amount": 10000, "currency": "UAH"}, {"Idempotency-Key": str(uuid.uuid4())})
     rows = []
     for version in VERSIONS:
-        for i in range(N):
-            t = http("POST", f"/api/{version}/transfers", c1, {"sourceAccountId": src, "destinationAccountId": dst,
+        for index in range(TRANSFERS):
+            transfer = http("POST", f"/api/{version}/transfers", c1, {"sourceAccountId": src, "destinationAccountId": dst,
                                                                "amount": {"value": 1.00, "currency": "UAH"}},
                      {"Idempotency-Key": str(uuid.uuid4())})
             for _ in range(60):
-                t = http("GET", f"/api/v1/transfers/{t['id']}", c1)
-                if t["status"] in TERMINAL:
+                transfer = http("GET", f"/api/v1/transfers/{transfer['id']}", c1)
+                if transfer["status"] in TERMINAL:
                     break
                 time.sleep(0.5)
             time.sleep(6)  # trace tail: transaction-service, state events, batched span export
-            tid = trace_id(t["id"])
+            tid = trace_id(transfer["id"])
             try:
                 data = json.load(urllib.request.urlopen(f"{JAEGER}/api/traces/{tid}"))["data"][0] if tid else {"spans": [], "processes": {}}
-            except urllib.error.HTTPError as e:
-                raise SystemExit(f"trace {tid} not in Jaeger ({e.code}): the stack must run with TRACING_SAMPLING_PROBABILITY=1.0")
-            services = sorted({p["serviceName"] for p in data["processes"].values()})
-            kafka = sum(1 for s in data["spans"] if s["operationName"].endswith((" send", " receive")))
-            row = {"version": version, "transfer": t["id"], "status": t["status"], "mode": t.get("sagaMode"), "trace": tid,
+            except urllib.error.HTTPError as exception:
+                raise SystemExit(f"trace {tid} not in Jaeger ({exception.code}): the stack must run with TRACING_SAMPLING_PROBABILITY=1.0")
+            services = sorted({process["serviceName"] for process in data["processes"].values()})
+            kafka = sum(1 for span in data["spans"] if span["operationName"].endswith((" send", " receive")))
+            row = {"version": version, "transfer": transfer["id"], "status": transfer["status"], "mode": transfer.get("sagaMode"), "trace": tid,
                    "spans": len(data["spans"]), "kafka_spans": kafka, "services": len(services)}
             rows.append(row)
             print(row, flush=True)
     os.makedirs(os.path.join(ROOT, "saga-comparison", "results"), exist_ok=True)
-    with open(os.path.join(ROOT, "saga-comparison", "results", OUT), "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0]))
-        w.writeheader()
-        w.writerows(rows)
+    with open(os.path.join(ROOT, "saga-comparison", "results", OUT), "w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
     for version in VERSIONS:
-        s = [r["spans"] for r in rows if r["version"] == version]
-        k = [r["kafka_spans"] for r in rows if r["version"] == version]
-        print(f"{version}: spans median {statistics.median(s)} (min {min(s)}, max {max(s)}), Kafka send/receive median {statistics.median(k)}")
+        span_counts = [row["spans"] for row in rows if row["version"] == version]
+        kafka_counts = [row["kafka_spans"] for row in rows if row["version"] == version]
+        print(f"{version}: spans median {statistics.median(span_counts)} (min {min(span_counts)}, max {max(span_counts)}), Kafka send/receive median {statistics.median(kafka_counts)}")
 
 
 if __name__ == "__main__":

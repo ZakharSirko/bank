@@ -35,29 +35,29 @@ COLOR = {"v1": "#1f77b4", "v2": "#ff7f0e", "v3-adaptive-thompson": "#2ca02c"}
 out = []
 
 
-def read(*p):
-    path = os.path.join(*p)
+def read(*parts):
+    path = os.path.join(*parts)
     return pd.read_csv(path) if os.path.exists(path) else pd.DataFrame()
 
 
 def table(header, rows):
     out.append("| " + " | ".join(header) + " |")
     out.append("|" + "---|" * len(header))
-    for r in rows:
-        out.append("| " + " | ".join(str(x) for x in r) + " |")
+    for row in rows:
+        out.append("| " + " | ".join(str(cell) for cell in row) + " |")
     out.append("")
 
 
-def fmt(x, d=0):
-    return "—" if x is None or pd.isna(x) else f"{x:,.{d}f}".replace(",", " ")
+def fmt(value, digits=0):
+    return "—" if value is None or pd.isna(value) else f"{value:,.{digits}f}".replace(",", " ")
 
 
-def ms(s, d=0, k=1.0):
+def ms(series, digits=0, scale=1.0):
     """mean ± standard deviation (over repeats)."""
-    s = s.dropna() * k
-    if s.empty:
+    series = series.dropna() * scale
+    if series.empty:
         return "—"
-    return fmt(s.mean(), d) if len(s) < 2 else f"{fmt(s.mean(), d)} ± {fmt(s.std(), d)}"
+    return fmt(series.mean(), digits) if len(series) < 2 else f"{fmt(series.mean(), digits)} ± {fmt(series.std(), digits)}"
 
 
 load = read(LOAD, "runs.csv")
@@ -67,43 +67,43 @@ load = load[load["experiment"] == "load"] if not load.empty else load
 out.append("## Стеля пропускної здатності (реалістичний профіль, 3 повторення)\n")
 r4 = read(HERE, "results-ceil3", "final", "runs.csv")
 rows, ceil = [], {}
-for p in ORDER:
-    d = load[load["policy"] == p]
-    per_rep = d.loc[d.groupby("rep")["throughput_completed_per_s"].idxmax()] if not d.empty else d
-    ceil[p] = per_rep["throughput_completed_per_s"]
-    b = r4[r4["policy"] == p]["throughput_completed_per_s"].max() if not r4.empty else None
-    rows.append([NAME[p], ms(per_rep["throughput_completed_per_s"], 1),
-                 " / ".join(fmt(x, 1) for x in per_rep["throughput_completed_per_s"]),
-                 ", ".join(str(int(r)) for r in per_rep["rate"]), fmt(b, 1),
-                 f"{100 * (ceil[p].mean() / b - 1):+.0f} %" if b else "—"])
+for policy in ORDER:
+    subset = load[load["policy"] == policy]
+    per_rep = subset.loc[subset.groupby("rep")["throughput_completed_per_s"].idxmax()] if not subset.empty else subset
+    ceil[policy] = per_rep["throughput_completed_per_s"]
+    before = r4[r4["policy"] == policy]["throughput_completed_per_s"].max() if not r4.empty else None
+    rows.append([NAME[policy], ms(per_rep["throughput_completed_per_s"], 1),
+                 " / ".join(fmt(value, 1) for value in per_rep["throughput_completed_per_s"]),
+                 ", ".join(str(int(rate)) for rate in per_rep["rate"]), fmt(before, 1),
+                 f"{100 * (ceil[policy].mean() / before - 1):+.0f} %" if before else "—"])
 table(["Версія", "Стеля, переказів/с (середнє ± σ)", "Повторення 1 / 2 / 3", "При навантаженні, /с",
        "R4 (етап 3)", "Зміна"], rows)
 
 # ---- per load level
 out.append("**За рівнями навантаження** (середнє ± σ трьох повторень):\n")
 rows = []
-for p in ORDER:
+for policy in ORDER:
     for rate in sorted(load["rate"].unique()):
-        d = load[(load["policy"] == p) & (load["rate"] == rate)]
-        rows.append([NAME[p], int(rate), ms(d["throughput_completed_per_s"], 1), ms(d["e2e_p50_ms"]), ms(d["e2e_p95_ms"]),
-                     ms(d["e2e_p99_ms"]), ms(d["http_error_share"], 1, 100), ms(d["cpu_total_pct"] * 10 / d["throughput_completed_per_s"], 1),
-                     ms(d["speculative_share"], 2) if p.startswith("v3") else "—"])
+        subset = load[(load["policy"] == policy) & (load["rate"] == rate)]
+        rows.append([NAME[policy], int(rate), ms(subset["throughput_completed_per_s"], 1), ms(subset["e2e_p50_ms"]), ms(subset["e2e_p95_ms"]),
+                     ms(subset["e2e_p99_ms"]), ms(subset["http_error_share"], 1, 100), ms(subset["cpu_total_pct"] * 10 / subset["throughput_completed_per_s"], 1),
+                     ms(subset["speculative_share"], 2) if policy.startswith("v3") else "—"])
 table(["Версія", "Навантаження/с", "Завершено/с", "p50, мс", "p95, мс", "p99, мс", "429, %", "CPU-мс на переказ",
        "Частка спекуляцій"], rows)
 
 # ---- R4 (stage 3, 1 repeat) -> final (mean of 3 repeats) per level
 rows = []
-for p in ORDER:
+for policy in ORDER:
     for rate in (500, 600, 700):
-        a = r4[(r4["policy"] == p) & (r4["rate"] == rate)] if not r4.empty else r4
-        b = load[(load["policy"] == p) & (load["rate"] == rate)]
-        if a.empty or b.empty:
+        before = r4[(r4["policy"] == policy) & (r4["rate"] == rate)] if not r4.empty else r4
+        after = load[(load["policy"] == policy) & (load["rate"] == rate)]
+        if before.empty or after.empty:
             continue
-        rows.append([NAME[p], rate, f"{fmt(a['throughput_completed_per_s'].mean(), 1)} → {fmt(b['throughput_completed_per_s'].mean(), 1)}",
-                     f"{fmt(a['e2e_p50_ms'].mean())} / {fmt(a['e2e_p95_ms'].mean())} → {fmt(b['e2e_p50_ms'].mean())} / {fmt(b['e2e_p95_ms'].mean())}",
-                     f"{fmt(100 * a['http_error_share'].mean(), 1)} → {fmt(100 * b['http_error_share'].mean(), 1)}",
-                     f"{fmt((a['cpu_total_pct'] * 10 / a['throughput_completed_per_s']).mean(), 1)} → "
-                     f"{fmt((b['cpu_total_pct'] * 10 / b['throughput_completed_per_s']).mean(), 1)}"])
+        rows.append([NAME[policy], rate, f"{fmt(before['throughput_completed_per_s'].mean(), 1)} → {fmt(after['throughput_completed_per_s'].mean(), 1)}",
+                     f"{fmt(before['e2e_p50_ms'].mean())} / {fmt(before['e2e_p95_ms'].mean())} → {fmt(after['e2e_p50_ms'].mean())} / {fmt(after['e2e_p95_ms'].mean())}",
+                     f"{fmt(100 * before['http_error_share'].mean(), 1)} → {fmt(100 * after['http_error_share'].mean(), 1)}",
+                     f"{fmt((before['cpu_total_pct'] * 10 / before['throughput_completed_per_s']).mean(), 1)} → "
+                     f"{fmt((after['cpu_total_pct'] * 10 / after['throughput_completed_per_s']).mean(), 1)}"])
 out.append("**R4 (етап 3, 1 повторення) → фінал (середнє 3 повторень)** при тому самому навантаженні:\n")
 table(["Версія", "Навантаження/с", "Завершено/с", "p50 / p95, мс", "429, %", "CPU-мс на переказ"], rows)
 
@@ -112,10 +112,10 @@ for metric, ylabel, fname, log in (("throughput_completed_per_s", "Заверш�
                                    ("e2e_p95_ms", "p95 тривалості саги, мс", "final_p95.png", True),
                                    ("e2e_p50_ms", "p50 тривалості саги, мс", "final_p50.png", True)):
     fig, ax = plt.subplots(figsize=(7.5, 4.5))
-    for p in ORDER:
-        g = load[load["policy"] == p].groupby("rate")[metric]
-        m, s = g.mean(), g.std()
-        ax.errorbar(m.index, m.values, yerr=s.values, marker="o", capsize=3, color=COLOR[p], label=NAME[p])
+    for policy in ORDER:
+        grouped = load[load["policy"] == policy].groupby("rate")[metric]
+        mean, std = grouped.mean(), grouped.std()
+        ax.errorbar(mean.index, mean.values, yerr=std.values, marker="o", capsize=3, color=COLOR[policy], label=NAME[policy])
     if metric == "throughput_completed_per_s":
         ax.plot([100, 700], [100, 700], ":", color="grey", linewidth=0.8, label="подане навантаження")
     if log:
@@ -137,14 +137,14 @@ HISTORY = [  # stage, report, v1, v2, v3
     ("етап 2 (R3)", "CEILING-OPT-2-REPORT.md", 378, 381, 424),
     ("етап 3 (R4)", "CEILING-OPT-3-REPORT.md", 450, 426, 545),
 ]
-final = tuple(ceil[p].mean() for p in ORDER)
+final = tuple(ceil[policy].mean() for policy in ORDER)
 fig, ax = plt.subplots(figsize=(9, 4.5))
-labels = [h[0] for h in HISTORY] + ["фінал"]
-w = 0.27
-for i, p in enumerate(ORDER):
-    vals = [h[2 + i] for h in HISTORY] + [final[i]]
-    xs = [x + (i - 1) * w for x in range(len(labels))]
-    ax.bar(xs, vals, w, color=COLOR[p], label=NAME[p])
+labels = [stage[0] for stage in HISTORY] + ["фінал"]
+width = 0.27
+for index, policy in enumerate(ORDER):
+    vals = [stage[2 + index] for stage in HISTORY] + [final[index]]
+    xs = [position + (index - 1) * width for position in range(len(labels))]
+    ax.bar(xs, vals, width, color=COLOR[policy], label=NAME[policy])
 ax.set_xticks(range(len(labels)))
 ax.set_xticklabels(labels, fontsize=8, rotation=12)
 ax.set_ylabel("Стеля, переказів/с (логарифмічна шкала)")
@@ -159,8 +159,8 @@ fig.savefig(os.path.join(CH, "final_ceiling_history.png"), dpi=150)
 plt.close(fig)
 out.append("**Історія стелі, переказів/с** (до етапу 3 - з відповідних звітів, профілі й тривалості фаз різні):\n")
 table(["Етап", "Звіт", NAME["v1"], NAME["v2"], NAME["v3-adaptive-thompson"]],
-      [[h[0], h[1], h[2], h[3], h[4]] for h in HISTORY] + [["**фінал**", "FINAL-RESULTS-REPORT.md"] +
-                                                          [f"**{fmt(v)}**" for v in final]])
+      [[stage[0], stage[1], stage[2], stage[3], stage[4]] for stage in HISTORY] + [["**фінал**", "FINAL-RESULTS-REPORT.md"] +
+                                                          [f"**{fmt(value)}**" for value in final]])
 
 # ---- risk: analyze.py summaries
 for name, title in (("summary_failmix.csv", "Бізнес-відмови (20 % антифрод + 10 % брак коштів, 20/с)"),
@@ -169,45 +169,45 @@ for name, title in (("summary_failmix.csv", "Бізнес-відмови (20 % �
                     ("summary_drift_lag.csv", "Дрейф ризику: запізнення перемикання, с"),
                     ("summary_mixed.csv", "Змішані кошики"),
                     ("summary_mixed_regret.csv", "Змішані кошики: відставання від найкращої фіксованої")):
-    s = read(RISK, name)
-    if s.empty:
+    summary = read(RISK, name)
+    if summary.empty:
         continue
     out.append(f"**{title}** (`results-final/risk/{name}`):\n")
-    s = s.copy()
-    if "policy" in s.columns:
-        s["policy"] = s["policy"].map(lambda x: NAME.get(x, x))
-    table(list(s.columns), [[fmt(v, 2) if isinstance(v, float) else v for v in r] for r in s.itertuples(index=False)])
+    summary = summary.copy()
+    if "policy" in summary.columns:
+        summary["policy"] = summary["policy"].map(lambda value: NAME.get(value, value))
+    table(list(summary.columns), [[fmt(value, 2) if isinstance(value, float) else value for value in row] for row in summary.itertuples(index=False)])
 
 # ---- money invariant and ERRORs in logs
 out.append("## Інваріант грошей у кожній сесії\n")
 rows = []
-for tag, d in (("навантаження", LOAD), ("ризик", RISK)):
-    s = read(d, "sessions.csv")
-    for _, r in s.iterrows():
-        rows.append([tag, NAME.get(r["policy"], r["policy"]), r["rep"], r["money_balance_minus_deposits"],
-                     r["reservations_left"], sum(json.loads(r["errors"]).values())])
+for tag, folder in (("навантаження", LOAD), ("ризик", RISK)):
+    sessions = read(folder, "sessions.csv")
+    for _, row in sessions.iterrows():
+        rows.append([tag, NAME.get(row["policy"], row["policy"]), row["rep"], row["money_balance_minus_deposits"],
+                     row["reservations_left"], sum(json.loads(row["errors"]).values())])
 table(["Серія", "Політика", "Повт.", "Баланси + незгорнуті − депозити", "Активних резервів", "ERROR у логах (5 сервісів)"], rows)
 
 # ---- failures
-res = [pd.read_csv(f).assign(rep=i + 1) for i, f in enumerate(sorted(glob.glob(os.path.join(OUT, "resilience", "resilience_r*.csv"))))]
+res = [pd.read_csv(path).assign(rep=index + 1) for index, path in enumerate(sorted(glob.glob(os.path.join(OUT, "resilience", "resilience_r*.csv"))))]
 if res:
-    r = pd.concat(res)
-    r["scenario"] = r["scenario"].str.replace(r" in (COMPLETING|SETTLING)", " (між зарахуванням і списанням)", regex=True)
-    g = r.groupby(["version", "scenario"], sort=False)
-    t = g.agg(transfers=("transfers", "sum"), completed=("completed", "sum"), settle=("settle_seconds_after_fault", "mean"),
+    resilience = pd.concat(res)
+    resilience["scenario"] = resilience["scenario"].str.replace(r" in (COMPLETING|SETTLING)", " (між зарахуванням і списанням)", regex=True)
+    grouped = resilience.groupby(["version", "scenario"], sort=False)
+    totals = grouped.agg(transfers=("transfers", "sum"), completed=("completed", "sum"), settle=("settle_seconds_after_fault", "mean"),
               settle_min=("settle_seconds_after_fault", "min"), settle_max=("settle_seconds_after_fault", "max"),
               violations=("invariant_violations", "sum"), reps=("rep", "nunique")).reset_index()
     out.append(f"## Збої інфраструктури ({len(res)} повторення)\n")
     table(["Версія", "Сценарій", "Переказів (усього)", "Завершено", "Завершення після збою, с (середнє; мін–макс)",
            "Порушень інваріанта"],
-          [[x.version, x.scenario, x.transfers, x.completed, f"{fmt(x.settle, 1)} ({fmt(x.settle_min, 1)}–{fmt(x.settle_max, 1)})",
-            x.violations] for x in t.itertuples()])
+          [[scenario.version, scenario.scenario, scenario.transfers, scenario.completed, f"{fmt(scenario.settle, 1)} ({fmt(scenario.settle_min, 1)}–{fmt(scenario.settle_max, 1)})",
+            scenario.violations] for scenario in totals.itertuples()])
 
 # ---- analyze.py charts -> results-final/charts
-for d, prefix in ((LOAD, "load_"), (RISK, "risk_")):
-    for f in glob.glob(os.path.join(d, "charts", "*.png")):
-        name = os.path.basename(f)
-        shutil.copy(f, os.path.join(CH, name if name.startswith(prefix) else prefix + name))
+for folder, prefix in ((LOAD, "load_"), (RISK, "risk_")):
+    for path in glob.glob(os.path.join(folder, "charts", "*.png")):
+        name = os.path.basename(path)
+        shutil.copy(path, os.path.join(CH, name if name.startswith(prefix) else prefix + name))
 
 text = "\n".join(out)
 open(os.path.join(OUT, "final.md"), "w", encoding="utf-8").write(text)
