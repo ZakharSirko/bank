@@ -162,7 +162,7 @@ class AccountSecurityIntegrationTest {
     void tokenWithoutKnownRole_cannotAccessAccounts() throws Exception {
         String id = open(client(CLIENT1), CLIENT1);
         RequestPostProcessor noRole = org.springframework.security.test.web.servlet.request
-                .SecurityMockMvcRequestPostProcessors.jwt().jwt(j -> j.subject(UUID.randomUUID().toString()));
+                .SecurityMockMvcRequestPostProcessors.jwt().jwt(token -> token.subject(UUID.randomUUID().toString()));
 
         mvc.perform(get("/api/v1/accounts/{id}", id).with(noRole)).andExpect(status().isForbidden());
     }

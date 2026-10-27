@@ -46,9 +46,9 @@ public class LedgerBooking {
      * @param counterpartyAccountId counterpart account in this bank, or null (deposits)
      * @param category              history category: TRANSFER, DEPOSIT
      */
-    public LedgerEntry book(Account a, UUID reference, LedgerEntry.Direction direction, BigDecimal amount,
+    public LedgerEntry book(Account account, UUID reference, LedgerEntry.Direction direction, BigDecimal amount,
                             UUID counterpartyAccountId, String category) {
-        return publish(a, ledger.save(new LedgerEntry(a, reference, direction, amount, Instant.now())),
+        return publish(account, ledger.save(new LedgerEntry(account, reference, direction, amount, Instant.now())),
                 counterpartyAccountId, category);
     }
 
@@ -56,30 +56,31 @@ public class LedgerBooking {
      * Deferred credit (app.credits.mode=DEFERRED): a CREDIT booking without a balance change and the same history event;
      * CreditFolder folds it into the balance.
      */
-    public LedgerEntry bookPendingCredit(Account a, UUID reference, BigDecimal amount, UUID counterpartyAccountId,
+    public LedgerEntry bookPendingCredit(Account account, UUID reference, BigDecimal amount, UUID counterpartyAccountId,
                                          String category) {
-        return publish(a, ledger.save(LedgerEntry.pendingCredit(a, reference, amount, Instant.now())),
+        return publish(account, ledger.save(LedgerEntry.pendingCredit(account, reference, amount, Instant.now())),
                 counterpartyAccountId, category);
     }
 
-    private LedgerEntry publish(Account a, LedgerEntry entry, UUID counterpartyAccountId, String category) {
+    private LedgerEntry publish(Account account, LedgerEntry entry, UUID counterpartyAccountId, String category) {
         UUID reference = entry.getTransferId();
         LedgerEntry.Direction direction = entry.getDirection();
         BigDecimal amount = entry.getAmount();
-        evict(a.getId());
+        evict(account.getId());
 
         TransactionBookedEvent.Counterparty counterparty = counterpartyAccountId == null ? null
                 : accounts.findById(counterpartyAccountId)
-                        .map(o -> new TransactionBookedEvent.Counterparty(o.getName(), o.getIban(), null))
+                        .map(counterpartyAccount -> new TransactionBookedEvent.Counterparty(
+                                counterpartyAccount.getName(), counterpartyAccount.getIban(), null))
                         .orElse(null);
-        UUID eventId = UUID.nameUUIDFromBytes(("booking:" + reference + ":" + a.getId() + ":" + direction)
+        UUID eventId = UUID.nameUUIDFromBytes(("booking:" + reference + ":" + account.getId() + ":" + direction)
                 .getBytes(StandardCharsets.UTF_8));
-        TransactionBookedEvent event = new TransactionBookedEvent(eventId, reference, a.getId(), a.getOwnerId(),
+        TransactionBookedEvent event = new TransactionBookedEvent(eventId, reference, account.getId(), account.getOwnerId(),
                 direction.name(),
-                new TransactionBookedEvent.Money(amount, a.getCurrency().name()), counterparty,
+                new TransactionBookedEvent.Money(amount, account.getCurrency().name()), counterparty,
                 category, List.of(), entry.getBookedAt());
         // key = account: one account's events stay ordered within a partition
-        outbox.enqueue(eventId, "Account", a.getId().toString(), "TransactionBooked",
+        outbox.enqueue(eventId, "Account", account.getId().toString(), "TransactionBooked",
                 topics.transactionEvents(), event);
         return entry;
     }

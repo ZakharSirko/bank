@@ -66,14 +66,14 @@ class AccountApiIntegrationTest {
     }
 
     private String createAccount(UUID owner, String currency, String name) throws Exception {
-        MvcResult r = mvc.perform(post("/api/v1/accounts")
+        MvcResult result = mvc.perform(post("/api/v1/accounts")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"ownerId":"%s","currency":"%s","name":"%s"}
                                 """.formatted(owner, currency, name)))
                 .andExpect(status().isCreated())
                 .andReturn();
-        return JsonPath.read(r.getResponse().getContentAsString(), "$.id");
+        return JsonPath.read(result.getResponse().getContentAsString(), "$.id");
     }
 
     @Test
@@ -127,8 +127,8 @@ class AccountApiIntegrationTest {
     @Test
     void pagination_splitsResultIntoPages() throws Exception {
         UUID owner = UUID.randomUUID();
-        for (int i = 1; i <= 5; i++) {
-            createAccount(owner, "UAH", "acc-" + i);
+        for (int number = 1; number <= 5; number++) {
+            createAccount(owner, "UAH", "acc-" + number);
         }
 
         mvc.perform(get("/api/v1/accounts?size=2&page=0&sort=name,asc"))

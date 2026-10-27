@@ -101,13 +101,13 @@ class DeferredCreditsIntegrationTest {
 
     @Test
     void pendingCredit_isVisibleButNotSpendable_untilFolded() throws Exception {
-        UUID t = UUID.randomUUID();
-        assertThat(handle("ReserveFunds", t, source, source, beneficiary, "100.00", CLIENT1)).isEqualTo("FundsReserved");
-        assertThat(handle("CreditBeneficiary", t, beneficiary, source, beneficiary, "100.00", CLIENT1)).isEqualTo("Credited");
+        UUID transferId = UUID.randomUUID();
+        assertThat(handle("ReserveFunds", transferId, source, source, beneficiary, "100.00", CLIENT1)).isEqualTo("FundsReserved");
+        assertThat(handle("CreditBeneficiary", transferId, beneficiary, source, beneficiary, "100.00", CLIENT1)).isEqualTo("Credited");
 
         // the booking exists at once (history, idempotency, step checks), the beneficiary's balance does not change yet
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger_entries WHERE transfer_id = ? AND direction = 'CREDIT'"
-                + " AND applied_at IS NULL AND balance_after IS NULL", Integer.class, t)).isOne();
+                + " AND applied_at IS NULL AND balance_after IS NULL", Integer.class, transferId)).isOne();
         assertThat(balance(beneficiary)).isEqualByComparingTo("0");
         mvc.perform(get("/api/v1/accounts/{id}", beneficiary).with(operator()))
                 .andExpect(status().isOk())
@@ -118,13 +118,13 @@ class DeferredCreditsIntegrationTest {
         assertThat(handle("ReserveFunds", UUID.randomUUID(), beneficiary, beneficiary, source, "50.00", CLIENT2))
                 .isEqualTo("ReserveFailed");
 
-        assertThat(handle("ConfirmDebit", t, source, source, beneficiary, "100.00", CLIENT1)).isEqualTo("Debited");
+        assertThat(handle("ConfirmDebit", transferId, source, source, beneficiary, "100.00", CLIENT1)).isEqualTo("Debited");
         assertMoneyBalanced();
 
         assertThat(folder.foldAll()).isEqualTo(1);
         assertThat(balance(beneficiary)).isEqualByComparingTo("100.00");
         assertThat(jdbc.queryForObject("SELECT balance_after FROM ledger_entries WHERE transfer_id = ? AND direction = 'CREDIT'",
-                BigDecimal.class, t)).isEqualByComparingTo("100.00");
+                BigDecimal.class, transferId)).isEqualByComparingTo("100.00");
         mvc.perform(get("/api/v1/accounts/{id}", beneficiary).with(operator()))
                 .andExpect(jsonPath("$.balance").value(100.0))
                 .andExpect(jsonPath("$.pendingCredits").value(0.0))
@@ -140,12 +140,12 @@ class DeferredCreditsIntegrationTest {
      */
     @Test
     void settle_doesNotWaitForTheBeneficiaryRow() throws Exception {
-        UUID t = UUID.randomUUID();
-        handle("ReserveFunds", t, source, source, beneficiary, "100.00", CLIENT1);
+        UUID transferId = UUID.randomUUID();
+        handle("ReserveFunds", transferId, source, source, beneficiary, "100.00", CLIENT1);
         CountDownLatch holding = new CountDownLatch(1);
         CountDownLatch done = new CountDownLatch(1);
         CompletableFuture<Void> lockHolder = CompletableFuture.runAsync(() -> new TransactionTemplate(transactionManager)
-                .executeWithoutResult(s -> {
+                .executeWithoutResult(status -> {
                     // this is how a saga step or a batch where it is the sender holds the account (AccountRepository.lockById)
                     jdbc.queryForList("SELECT id FROM accounts WHERE id = ? FOR NO KEY UPDATE", beneficiary);
                     holding.countDown();
@@ -154,7 +154,7 @@ class DeferredCreditsIntegrationTest {
         await(holding, 10);
 
         long started = System.nanoTime();
-        String reply = handle("SettleTransfer", t, source, source, beneficiary, "100.00", CLIENT1);
+        String reply = handle("SettleTransfer", transferId, source, source, beneficiary, "100.00", CLIENT1);
         long ms = (System.nanoTime() - started) / 1_000_000;
         done.countDown();
         lockHolder.get(10, TimeUnit.SECONDS);
@@ -171,24 +171,24 @@ class DeferredCreditsIntegrationTest {
     void concurrentCredits_withConcurrentFolders_applyEachEntryExactlyOnce() throws Exception {
         int transfers = 40;
         List<UUID> ids = new ArrayList<>();
-        for (int i = 0; i < transfers; i++) {
-            UUID t = UUID.randomUUID();
-            ids.add(t);
-            handle("ReserveFunds", t, source, source, beneficiary, "10.00", CLIENT1);
+        for (int index = 0; index < transfers; index++) {
+            UUID transferId = UUID.randomUUID();
+            ids.add(transferId);
+            handle("ReserveFunds", transferId, source, source, beneficiary, "10.00", CLIENT1);
         }
         AtomicBoolean crediting = new AtomicBoolean(true);
         List<CompletableFuture<Void>> folders = List.of(
                 CompletableFuture.runAsync(() -> { while (crediting.get()) { folder.foldAll(); } }),
                 CompletableFuture.runAsync(() -> { while (crediting.get()) { folder.foldAll(); } }));
         ExecutorService pool = Executors.newFixedThreadPool(8);
-        List<CompletableFuture<String>> credits = ids.stream().map(t -> CompletableFuture.supplyAsync(
-                () -> handle("CreditBeneficiary", t, beneficiary, source, beneficiary, "10.00", CLIENT1), pool)).toList();
-        for (CompletableFuture<String> c : credits) {
-            assertThat(c.get(30, TimeUnit.SECONDS)).isEqualTo("Credited");
+        List<CompletableFuture<String>> credits = ids.stream().map(transferId -> CompletableFuture.supplyAsync(
+                () -> handle("CreditBeneficiary", transferId, beneficiary, source, beneficiary, "10.00", CLIENT1), pool)).toList();
+        for (CompletableFuture<String> credit : credits) {
+            assertThat(credit.get(30, TimeUnit.SECONDS)).isEqualTo("Credited");
         }
         crediting.set(false);
-        for (CompletableFuture<Void> f : folders) {
-            f.get(30, TimeUnit.SECONDS);
+        for (CompletableFuture<Void> folder : folders) {
+            folder.get(30, TimeUnit.SECONDS);
         }
         pool.shutdown();
         folder.foldAll();
@@ -197,12 +197,12 @@ class DeferredCreditsIntegrationTest {
         List<BigDecimal> balanceAfter = jdbc.queryForList("SELECT balance_after FROM ledger_entries WHERE account_id = ?"
                 + " AND direction = 'CREDIT' ORDER BY id", BigDecimal.class, beneficiary);
         assertThat(balanceAfter).hasSize(transfers);
-        for (int i = 0; i < transfers; i++) {
-            assertThat(balanceAfter.get(i)).as("booking %d applied exactly once, in id order", i)
-                    .isEqualByComparingTo(BigDecimal.TEN.multiply(BigDecimal.valueOf(i + 1)));
+        for (int index = 0; index < transfers; index++) {
+            assertThat(balanceAfter.get(index)).as("booking %d applied exactly once, in id order", index)
+                    .isEqualByComparingTo(BigDecimal.TEN.multiply(BigDecimal.valueOf(index + 1)));
         }
-        for (UUID t : ids) {
-            handle("ConfirmDebit", t, source, source, beneficiary, "10.00", CLIENT1);
+        for (UUID transferId : ids) {
+            handle("ConfirmDebit", transferId, source, source, beneficiary, "10.00", CLIENT1);
         }
         assertMoneyBalanced();
     }
@@ -210,11 +210,11 @@ class DeferredCreditsIntegrationTest {
     /** A crash in the middle of folding rolls back and applies nothing; the next fold applies exactly once. */
     @Test
     void rolledBackFold_appliesNothing_andTheNextFoldAppliesOnce() throws Exception {
-        UUID t = UUID.randomUUID();
-        handle("ReserveFunds", t, source, source, beneficiary, "100.00", CLIENT1);
-        handle("SettleTransfer", t, source, source, beneficiary, "100.00", CLIENT1);
+        UUID transferId = UUID.randomUUID();
+        handle("ReserveFunds", transferId, source, source, beneficiary, "100.00", CLIENT1);
+        handle("SettleTransfer", transferId, source, source, beneficiary, "100.00", CLIENT1);
 
-        Throwable crash = catchThrowable(() -> new TransactionTemplate(transactionManager).executeWithoutResult(s -> {
+        Throwable crash = catchThrowable(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             assertThat(folder.foldAll()).isEqualTo(1);
             throw new IllegalStateException("crash before commit");
         }));
@@ -235,15 +235,15 @@ class DeferredCreditsIntegrationTest {
      */
     @Test
     void closingAnAccount_waitsForAnInFlightCredit_andRefusesWhilePending() throws Exception {
-        UUID t = UUID.randomUUID();
-        handle("ReserveFunds", t, source, source, beneficiary, "100.00", CLIENT1);
+        UUID transferId = UUID.randomUUID();
+        handle("ReserveFunds", transferId, source, source, beneficiary, "100.00", CLIENT1);
         CountDownLatch credited = new CountDownLatch(1);
         CompletableFuture<String> credit = CompletableFuture.supplyAsync(() -> new TransactionTemplate(transactionManager)
-                .execute(s -> {
-                    String r = handle("CreditBeneficiary", t, beneficiary, source, beneficiary, "100.00", CLIENT1);
+                .execute(status -> {
+                    String result = handle("CreditBeneficiary", transferId, beneficiary, source, beneficiary, "100.00", CLIENT1);
                     credited.countDown();
                     sleep(700);                                      // the credit has not committed yet
-                    return r;
+                    return result;
                 }));
         await(credited, 10);
 
@@ -265,11 +265,11 @@ class DeferredCreditsIntegrationTest {
     @Test
     void randomConcurrentTransfers_withFolding_keepTheMoneyInvariantAtEverySnapshot() throws Exception {
         List<UUID> all = new ArrayList<>(List.of(source, beneficiary));
-        for (int i = 0; i < 4; i++) {
+        for (int round = 0; round < 4; round++) {
             all.add(account(CLIENT1));
         }
-        for (UUID a : all.subList(1, all.size())) {
-            deposit(a, "1000.00");
+        for (UUID account : all.subList(1, all.size())) {
+            deposit(account, "1000.00");
         }
         Random random = new Random(7);
         Map<UUID, Boolean> settled = new ConcurrentHashMap<>();
@@ -278,15 +278,15 @@ class DeferredCreditsIntegrationTest {
         CompletableFuture<Void> folding = CompletableFuture.runAsync(() -> { while (running.get()) { folder.foldAll(); } });
         CompletableFuture<Void> checking = CompletableFuture.runAsync(() -> {
             while (running.get()) {
-                String v = snapshotViolation();
-                if (v != null) {
-                    violations.add(v);
+                String violation = snapshotViolation();
+                if (violation != null) {
+                    violations.add(violation);
                 }
             }
         });
         ExecutorService pool = Executors.newFixedThreadPool(8);
         List<CompletableFuture<Void>> work = new ArrayList<>();
-        for (int i = 0; i < 120; i++) {
+        for (int index = 0; index < 120; index++) {
             UUID from = all.get(random.nextInt(all.size()));
             UUID to = all.get(random.nextInt(all.size()));
             if (from.equals(to)) {
@@ -294,20 +294,20 @@ class DeferredCreditsIntegrationTest {
             }
             String amount = (1 + random.nextInt(100)) + ".00";
             boolean settle = random.nextDouble() < 0.7;
-            UUID t = UUID.randomUUID();
+            UUID transferId = UUID.randomUUID();
             UUID owner = from.equals(beneficiary) ? CLIENT2 : CLIENT1;
             work.add(CompletableFuture.runAsync(() -> {
-                handle("ReserveFunds", t, from, from, to, amount, owner);
+                handle("ReserveFunds", transferId, from, from, to, amount, owner);
                 if (settle) {
-                    settled.put(t, "Settled".equals(handle("SettleTransfer", t, from, from, to, amount, owner)));
+                    settled.put(transferId, "Settled".equals(handle("SettleTransfer", transferId, from, from, to, amount, owner)));
                 } else {
-                    handle("ReleaseFunds", t, from, from, to, amount, owner);
-                    settled.put(t, false);
+                    handle("ReleaseFunds", transferId, from, from, to, amount, owner);
+                    settled.put(transferId, false);
                 }
             }, pool));
         }
-        for (CompletableFuture<Void> w : work) {
-            w.get(60, TimeUnit.SECONDS);
+        for (CompletableFuture<Void> task : work) {
+            task.get(60, TimeUnit.SECONDS);
         }
         running.set(false);
         folding.get(30, TimeUnit.SECONDS);
@@ -319,26 +319,26 @@ class DeferredCreditsIntegrationTest {
         assertThat(snapshotViolation()).isNull();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger_entries WHERE applied_at IS NULL", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT coalesce(sum(reserved), 0) FROM accounts", BigDecimal.class)).isEqualByComparingTo("0");
-        settled.forEach((t, ok) -> {
+        settled.forEach((transferId, ok) -> {
             int credits = jdbc.queryForObject("SELECT count(*) FROM ledger_entries WHERE transfer_id = ? AND direction = 'CREDIT'",
-                    Integer.class, t);
+                    Integer.class, transferId);
             int debits = jdbc.queryForObject("SELECT count(*) FROM ledger_entries WHERE transfer_id = ? AND direction = 'DEBIT'",
-                    Integer.class, t);
-            assertThat(credits).as("transfer %s settled=%s", t, ok).isEqualTo(ok ? 1 : 0);
-            assertThat(debits).as("transfer %s settled=%s", t, ok).isEqualTo(ok ? 1 : 0);
+                    Integer.class, transferId);
+            assertThat(credits).as("transfer %s settled=%s", transferId, ok).isEqualTo(ok ? 1 : 0);
+            assertThat(debits).as("transfer %s settled=%s", transferId, ok).isEqualTo(ok ? 1 : 0);
         });
     }
 
     /** One query, one snapshot: a money-invariant violation, or null. */
     private String snapshotViolation() {
-        Map<String, Object> s = jdbc.queryForMap("""
+        Map<String, Object> snapshot = jdbc.queryForMap("""
                 SELECT (SELECT coalesce(sum(balance), 0) FROM accounts)
                        + (SELECT coalesce(sum(amount), 0) FROM ledger_entries WHERE applied_at IS NULL)
                        - (SELECT coalesce(sum(amount), 0) FROM deposits) AS diff,
                        (SELECT count(*) FROM accounts WHERE balance < 0 OR reserved < 0 OR reserved > balance) AS bad
                 """);
-        boolean ok = ((BigDecimal) s.get("diff")).signum() == 0 && ((Number) s.get("bad")).longValue() == 0;
-        return ok ? null : s.toString();
+        boolean ok = ((BigDecimal) snapshot.get("diff")).signum() == 0 && ((Number) snapshot.get("bad")).longValue() == 0;
+        return ok ? null : snapshot.toString();
     }
 
     private void assertMoneyBalanced() {
@@ -375,7 +375,7 @@ class DeferredCreditsIntegrationTest {
     private static void await(CountDownLatch latch, int seconds) {
         try {
             latch.await(seconds, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
+        } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
         }
     }
@@ -383,7 +383,7 @@ class DeferredCreditsIntegrationTest {
     private static void sleep(long ms) {
         try {
             Thread.sleep(ms);
-        } catch (InterruptedException e) {
+        } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
         }
     }

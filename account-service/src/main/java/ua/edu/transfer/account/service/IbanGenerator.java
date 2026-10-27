@@ -12,7 +12,7 @@ final class IbanGenerator {
 
     static String next() {
         StringBuilder sb = new StringBuilder("UA");
-        for (int i = 0; i < 27; i++) {
+        for (int position = 0; position < 27; position++) {
             sb.append(RANDOM.nextInt(10));
         }
         return sb.toString();

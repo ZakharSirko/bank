@@ -33,20 +33,20 @@ class SagaReplies {
         this.reserveExtraLatency = reserveExtraLatency;
     }
 
-    CommandResult reply(AccountCommand c, Channel channel, SagaReplyType type, String reason) {
+    CommandResult reply(AccountCommand command, Channel channel, SagaReplyType type, String reason) {
         // deterministic id: a redelivered command produces the same reply id, so consumers deduplicate it
-        UUID eventId = UUID.nameUUIDFromBytes((c.commandId() + ":reply").getBytes(StandardCharsets.UTF_8));
+        UUID eventId = UUID.nameUUIDFromBytes((command.commandId() + ":reply").getBytes(StandardCharsets.UTF_8));
         Duration delay = type == SagaReplyType.FUNDS_RESERVED || type == SagaReplyType.RESERVE_FAILED
                 ? reserveExtraLatency : Duration.ZERO;
         if (channel == Channel.CHOREOGRAPHY) {
-            ChoreographyEvent event = new ChoreographyEvent(eventId, type.wireName(), c.transferId(),
-                    c.sourceAccountId(), c.destinationAccountId(),
-                    new ChoreographyEvent.Money(c.amount().value(), c.amount().currency()), c.initiatorId(),
+            ChoreographyEvent event = new ChoreographyEvent(eventId, type.wireName(), command.transferId(),
+                    command.sourceAccountId(), command.destinationAccountId(),
+                    new ChoreographyEvent.Money(command.amount().value(), command.amount().currency()), command.initiatorId(),
                     reason, Instant.now());
-            outbox.enqueue(eventId, "Transfer", c.transferId().toString(), type.wireName(), topics.choreography(), event, delay);
+            outbox.enqueue(eventId, "Transfer", command.transferId().toString(), type.wireName(), topics.choreography(), event, delay);
         } else {
-            SagaReply payload = new SagaReply(eventId, type.wireName(), c.transferId(), c.accountId(), reason, Instant.now());
-            outbox.enqueue(eventId, "Transfer", c.transferId().toString(), type.wireName(), topics.accountReplies(), payload, delay);
+            SagaReply payload = new SagaReply(eventId, type.wireName(), command.transferId(), command.accountId(), reason, Instant.now());
+            outbox.enqueue(eventId, "Transfer", command.transferId().toString(), type.wireName(), topics.accountReplies(), payload, delay);
         }
         return CommandResult.replied(type, reason);
     }

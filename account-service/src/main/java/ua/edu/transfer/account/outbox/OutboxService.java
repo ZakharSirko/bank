@@ -37,12 +37,12 @@ public class OutboxService {
      * pattern: the event and the state change commit or roll back together.
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    public void record(String eventType, Account a) {
+    public void record(String eventType, Account account) {
         UUID eventId = UUID.randomUUID();
         Instant now = Instant.now();
-        AccountEventPayload payload = new AccountEventPayload(eventId, eventType, a.getId(), a.getOwnerId(),
-                a.getIban(), a.getName(), a.getCurrency(), a.getStatus(), a.getDailyLimit(), now);
-        enqueue(eventId, "Account", a.getId().toString(), eventType, ACCOUNT_EVENTS_TOPIC, payload);
+        AccountEventPayload payload = new AccountEventPayload(eventId, eventType, account.getId(), account.getOwnerId(),
+                account.getIban(), account.getName(), account.getCurrency(), account.getStatus(), account.getDailyLimit(), now);
+        enqueue(eventId, "Account", account.getId().toString(), eventType, ACCOUNT_EVENTS_TOPIC, payload);
     }
 
     /**
@@ -71,8 +71,8 @@ public class OutboxService {
             repository.save(event);
             // the publisher wakes up after the commit (or when the event becomes available)
             events.publishEvent(delay.isZero() ? OutboxEnqueued.INSTANCE : new OutboxEnqueued(delay));
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Cannot serialize " + eventType, e);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("Cannot serialize " + eventType, exception);
         }
     }
 }

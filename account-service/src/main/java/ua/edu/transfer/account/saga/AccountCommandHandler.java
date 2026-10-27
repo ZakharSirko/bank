@@ -42,36 +42,36 @@ public class AccountCommandHandler {
     }
 
     @Transactional
-    public CommandResult handle(AccountCommand c) {
-        return handle(c, Channel.ORCHESTRATION);
+    public CommandResult handle(AccountCommand command) {
+        return handle(command, Channel.ORCHESTRATION);
     }
 
     /** The same handling (and the same safeguards) for every saga version; only the reply channel differs. */
     @Transactional
-    public CommandResult handle(AccountCommand c, Channel channel) {
-        Optional<SagaCommandType> type = SagaCommandType.fromWire(c.commandType());
+    public CommandResult handle(AccountCommand command, Channel channel) {
+        Optional<SagaCommandType> type = SagaCommandType.fromWire(command.commandType());
         if (type.isEmpty()) {
-            log.info("Ignoring unsupported command '{}' for transfer {}", c.commandType(), c.transferId());
+            log.info("Ignoring unsupported command '{}' for transfer {}", command.commandType(), command.transferId());
             return CommandResult.of(CommandResult.Status.IGNORED);
         }
-        if (!processed.markProcessed(CONSUMER, c.commandId())) {
+        if (!processed.markProcessed(CONSUMER, command.commandId())) {
             // the reply to the first copy is already in the outbox and will be delivered (at-least-once)
-            log.info("Duplicate command {} ({}) for transfer {} skipped", c.commandId(), c.commandType(), c.transferId());
+            log.info("Duplicate command {} ({}) for transfer {} skipped", command.commandId(), command.commandType(), command.transferId());
             return CommandResult.of(CommandResult.Status.DUPLICATE);
         }
         CommandResult result = switch (type.get()) {
-            case RESERVE_FUNDS -> reservationSteps.reserve(c, channel);
-            case CONFIRM_DEBIT -> reservationSteps.confirmDebit(c, channel);
-            case RELEASE_FUNDS -> reservationSteps.release(c, channel);
-            case CREDIT_BENEFICIARY -> creditSteps.credit(c, channel);
-            case SETTLE_TRANSFER -> creditSteps.settle(c, channel);
+            case RESERVE_FUNDS -> reservationSteps.reserve(command, channel);
+            case CONFIRM_DEBIT -> reservationSteps.confirmDebit(command, channel);
+            case RELEASE_FUNDS -> reservationSteps.release(command, channel);
+            case CREDIT_BENEFICIARY -> creditSteps.credit(command, channel);
+            case SETTLE_TRANSFER -> creditSteps.settle(command, channel);
         };
         // a successful step logs at DEBUG; a refused one (with its reason) at INFO
         if (result.reason() != null) {
-            log.info("Transfer {}: {} on account {} -> {} ({})", c.transferId(), c.commandType(), c.accountId(),
+            log.info("Transfer {}: {} on account {} -> {} ({})", command.transferId(), command.commandType(), command.accountId(),
                     result.reply() != null ? result.reply() : result.status(), result.reason());
         } else {
-            log.debug("Transfer {}: {} on account {} -> {}", c.transferId(), c.commandType(), c.accountId(),
+            log.debug("Transfer {}: {} on account {} -> {}", command.transferId(), command.commandType(), command.accountId(),
                     result.reply() != null ? result.reply() : result.status());
         }
         return result;

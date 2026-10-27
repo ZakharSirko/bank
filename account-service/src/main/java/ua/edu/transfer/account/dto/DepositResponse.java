@@ -10,8 +10,8 @@ import java.util.UUID;
 public record DepositResponse(UUID id, UUID accountId, BigDecimal amount, CurrencyCode currency, String comment,
                               UUID createdBy, Instant createdAt) {
 
-    public static DepositResponse of(Deposit d) {
-        return new DepositResponse(d.getId(), d.getAccountId(), d.getAmount(), d.getCurrency(), d.getComment(),
-                d.getCreatedBy(), d.getCreatedAt());
+    public static DepositResponse of(Deposit deposit) {
+        return new DepositResponse(deposit.getId(), deposit.getAccountId(), deposit.getAmount(), deposit.getCurrency(),
+                deposit.getComment(), deposit.getCreatedBy(), deposit.getCreatedAt());
     }
 }

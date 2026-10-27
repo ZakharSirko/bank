@@ -47,48 +47,48 @@ class ReservationSteps {
     }
 
     /** Holds the amount on the source account: the available balance drops, the balance does not yet. */
-    CommandResult reserve(AccountCommand c, Channel channel) {
-        Optional<Account> found = accounts.lockById(c.accountId());
-        Optional<FundReservation> existing = reservations.findById(c.transferId());
+    CommandResult reserve(AccountCommand command, Channel channel) {
+        Optional<Account> found = accounts.lockById(command.accountId());
+        Optional<FundReservation> existing = reservations.findById(command.transferId());
         if (existing.isPresent()) {
             // RELEASED here means the orchestrator already cancelled the reservation (timeout) and this command is late
             return existing.get().getStatus() == FundReservation.Status.RELEASED
-                    ? replies.reply(c, channel, SagaReplyType.RESERVE_FAILED, "RESERVATION_CANCELLED")
-                    : replies.reply(c, channel, SagaReplyType.FUNDS_RESERVED, null);
+                    ? replies.reply(command, channel, SagaReplyType.RESERVE_FAILED, "RESERVATION_CANCELLED")
+                    : replies.reply(command, channel, SagaReplyType.FUNDS_RESERVED, null);
         }
         if (found.isEmpty()) {
-            return replies.reply(c, channel, SagaReplyType.RESERVE_FAILED, "ACCOUNT_NOT_FOUND");
+            return replies.reply(command, channel, SagaReplyType.RESERVE_FAILED, "ACCOUNT_NOT_FOUND");
         }
-        Account a = found.get();
-        BigDecimal amount = c.amount().value();
-        String reason = rejection(a, c, amount);
+        Account account = found.get();
+        BigDecimal amount = command.amount().value();
+        String reason = rejection(account, command, amount);
         if (reason != null) {
-            return replies.reply(c, channel, SagaReplyType.RESERVE_FAILED, reason);
+            return replies.reply(command, channel, SagaReplyType.RESERVE_FAILED, reason);
         }
-        a.reserve(amount);
-        reservations.save(FundReservation.reserved(c.transferId(), a.getId(), amount, a.getCurrency()));
-        booking.evict(a.getId());
-        return replies.reply(c, channel, SagaReplyType.FUNDS_RESERVED, null);
+        account.reserve(amount);
+        reservations.save(FundReservation.reserved(command.transferId(), account.getId(), amount, account.getCurrency()));
+        booking.evict(account.getId());
+        return replies.reply(command, channel, SagaReplyType.FUNDS_RESERVED, null);
     }
 
-    private String rejection(Account a, AccountCommand c, BigDecimal amount) {
+    private String rejection(Account account, AccountCommand command, BigDecimal amount) {
         // ownership is checked by the data owner: transfer-service does not know whose account it is
-        if (c.initiatorId() != null && !c.initiatorId().equals(a.getOwnerId())) {
+        if (command.initiatorId() != null && !command.initiatorId().equals(account.getOwnerId())) {
             return "NOT_ACCOUNT_OWNER";
         }
-        if (a.getStatus() != AccountStatus.ACTIVE) {
+        if (account.getStatus() != AccountStatus.ACTIVE) {
             return "ACCOUNT_NOT_ACTIVE";
         }
-        if (a.getCurrency() != c.amount().currency()) {
+        if (account.getCurrency() != command.amount().currency()) {
             return "CURRENCY_MISMATCH";
         }
-        if (a.getAvailableBalance().compareTo(amount) < 0) {
+        if (account.getAvailableBalance().compareTo(amount) < 0) {
             return "INSUFFICIENT_FUNDS";
         }
-        if (a.getDailyLimit() != null) {
+        if (account.getDailyLimit() != null) {
             Instant startOfDay = LocalDate.now(ZoneOffset.UTC).atStartOfDay().toInstant(ZoneOffset.UTC);
-            BigDecimal spent = ledger.sumDebitsSince(a.getId(), startOfDay).add(reservations.sumActive(a.getId()));
-            if (spent.add(amount).compareTo(a.getDailyLimit()) > 0) {
+            BigDecimal spent = ledger.sumDebitsSince(account.getId(), startOfDay).add(reservations.sumActive(account.getId()));
+            if (spent.add(amount).compareTo(account.getDailyLimit()) > 0) {
                 return "DAILY_LIMIT_EXCEEDED";
             }
         }
@@ -96,66 +96,68 @@ class ReservationSteps {
     }
 
     /** Finalises the debit: the reserved amount leaves the source account. */
-    CommandResult confirmDebit(AccountCommand c, Channel channel) {
-        Optional<Account> found = accounts.lockById(c.accountId());
-        Optional<FundReservation> reservation = reservations.lockById(c.transferId());
+    CommandResult confirmDebit(AccountCommand command, Channel channel) {
+        Optional<Account> found = accounts.lockById(command.accountId());
+        Optional<FundReservation> reservation = reservations.lockById(command.transferId());
         if (reservation.isPresent() && reservation.get().getStatus() == FundReservation.Status.CONFIRMED) {
-            return replies.reply(c, channel, SagaReplyType.DEBITED, null);
+            return replies.reply(command, channel, SagaReplyType.DEBITED, null);
         }
         if (found.isEmpty()) {
-            return replies.reply(c, channel, SagaReplyType.DEBIT_FAILED, "ACCOUNT_NOT_FOUND");
+            return replies.reply(command, channel, SagaReplyType.DEBIT_FAILED, "ACCOUNT_NOT_FOUND");
         }
         if (reservation.isEmpty() || reservation.get().getStatus() != FundReservation.Status.RESERVED) {
             // Nothing to debit, but the beneficiary is already credited: no automatic fix exists, the orchestrator
             // moves the transfer to ACTION_REQUIRED (reconciliation) with this reason.
             String reason = reservation.isEmpty() ? "NO_RESERVATION" : "RESERVATION_" + reservation.get().getStatus().name();
-            log.warn("Transfer {}: ConfirmDebit without active reservation ({})", c.transferId(), reason);
-            return replies.reply(c, channel, SagaReplyType.DEBIT_FAILED, reason);
+            log.warn("Transfer {}: ConfirmDebit without active reservation ({})", command.transferId(), reason);
+            return replies.reply(command, channel, SagaReplyType.DEBIT_FAILED, reason);
         }
-        if (!ledger.hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
+        if (!ledger.hasBooking(command.transferId(), LedgerEntry.Direction.CREDIT)) {
             // a debit without the credit would destroy money: only after Credited (or manual reconciliation)
-            log.warn("Transfer {}: ConfirmDebit before the beneficiary was credited", c.transferId());
-            return replies.reply(c, channel, SagaReplyType.DEBIT_FAILED, "CREDIT_NOT_BOOKED");
+            log.warn("Transfer {}: ConfirmDebit before the beneficiary was credited", command.transferId());
+            return replies.reply(command, channel, SagaReplyType.DEBIT_FAILED, "CREDIT_NOT_BOOKED");
         }
-        Account a = found.get();
-        FundReservation r = reservation.get();
-        a.debitReserved(r.getAmount());
-        r.confirm();
-        booking.book(a, c.transferId(), LedgerEntry.Direction.DEBIT, r.getAmount(), c.destinationAccountId(), "TRANSFER");
-        return replies.reply(c, channel, SagaReplyType.DEBITED, null);
+        Account account = found.get();
+        FundReservation fundReservation = reservation.get();
+        account.debitReserved(fundReservation.getAmount());
+        fundReservation.confirm();
+        booking.book(account, command.transferId(), LedgerEntry.Direction.DEBIT, fundReservation.getAmount(),
+                command.destinationAccountId(), "TRANSFER");
+        return replies.reply(command, channel, SagaReplyType.DEBITED, null);
     }
 
     /** Compensation: releases the hold. Idempotent, and safe even when the reservation never happened. */
-    CommandResult release(AccountCommand c, Channel channel) {
-        Optional<Account> found = accounts.lockById(c.accountId());
-        Optional<FundReservation> reservation = reservations.lockById(c.transferId());
+    CommandResult release(AccountCommand command, Channel channel) {
+        Optional<Account> found = accounts.lockById(command.accountId());
+        Optional<FundReservation> reservation = reservations.lockById(command.transferId());
         if (reservation.isEmpty()) {
             // the reserve has not run (lost or late command): a tombstone stops it from succeeding later
-            reservations.save(FundReservation.tombstone(c.transferId(), c.accountId(),
-                    c.amount().value(), c.amount().currency()));
-            return replies.reply(c, channel, SagaReplyType.FUNDS_RELEASED, null);
+            reservations.save(FundReservation.tombstone(command.transferId(), command.accountId(),
+                    command.amount().value(), command.amount().currency()));
+            return replies.reply(command, channel, SagaReplyType.FUNDS_RELEASED, null);
         }
-        FundReservation r = reservation.get();
-        if (r.getStatus() == FundReservation.Status.RESERVED && ledger.hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
+        FundReservation fundReservation = reservation.get();
+        if (fundReservation.getStatus() == FundReservation.Status.RESERVED && ledger.hasBooking(command.transferId(),
+                LedgerEntry.Direction.CREDIT)) {
             // the beneficiary is credited: releasing would give the sender the money a second time
-            log.warn("Transfer {}: ReleaseFunds after the beneficiary was credited", c.transferId());
-            return replies.reply(c, channel, SagaReplyType.RELEASE_FAILED, "CREDIT_ALREADY_BOOKED");
+            log.warn("Transfer {}: ReleaseFunds after the beneficiary was credited", command.transferId());
+            return replies.reply(command, channel, SagaReplyType.RELEASE_FAILED, "CREDIT_ALREADY_BOOKED");
         }
-        switch (r.getStatus()) {
+        switch (fundReservation.getStatus()) {
             case RESERVED -> {
-                found.ifPresent(a -> {
-                    a.releaseReserve(r.getAmount());
-                    booking.evict(a.getId());
+                found.ifPresent(account -> {
+                    account.releaseReserve(fundReservation.getAmount());
+                    booking.evict(account.getId());
                 });
-                r.release();
+                fundReservation.release();
             }
             case RELEASED -> { }
             case CONFIRMED -> {
                 // already debited: an automatic release would double the money; only an operator can reconcile
-                log.warn("Transfer {}: ReleaseFunds after debit was confirmed", c.transferId());
-                return replies.reply(c, channel, SagaReplyType.RELEASE_FAILED, "DEBIT_ALREADY_CONFIRMED");
+                log.warn("Transfer {}: ReleaseFunds after debit was confirmed", command.transferId());
+                return replies.reply(command, channel, SagaReplyType.RELEASE_FAILED, "DEBIT_ALREADY_CONFIRMED");
             }
         }
-        return replies.reply(c, channel, SagaReplyType.FUNDS_RELEASED, null);
+        return replies.reply(command, channel, SagaReplyType.FUNDS_RELEASED, null);
     }
 }

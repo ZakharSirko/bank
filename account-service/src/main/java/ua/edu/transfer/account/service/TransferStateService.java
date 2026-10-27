@@ -28,11 +28,11 @@ public class TransferStateService {
 
     @Transactional(readOnly = true)
     public TransferStateResponse state(UUID transferId) {
-        FundReservation r = reservations.findById(transferId).orElse(null);
+        FundReservation fundReservation = reservations.findById(transferId).orElse(null);
         List<LedgerEntry> entries = ledger.findByTransferIdOrderById(transferId);
-        boolean credited = entries.stream().anyMatch(e -> e.getDirection() == LedgerEntry.Direction.CREDIT);
-        boolean debited = entries.stream().anyMatch(e -> e.getDirection() == LedgerEntry.Direction.DEBIT);
-        FundReservation.Status status = r == null ? null : r.getStatus();
+        boolean credited = entries.stream().anyMatch(entry -> entry.getDirection() == LedgerEntry.Direction.CREDIT);
+        boolean debited = entries.stream().anyMatch(entry -> entry.getDirection() == LedgerEntry.Direction.DEBIT);
+        FundReservation.Status status = fundReservation == null ? null : fundReservation.getStatus();
 
         String assessment;
         String suggestion;
@@ -55,11 +55,12 @@ public class TransferStateService {
             assessment = "INCONSISTENT";              // no automatic fix: manual correction
             suggestion = "NONE";
         }
-        TransferStateResponse.Reservation reservation = r == null ? null : new TransferStateResponse.Reservation(
-                r.getAccountId(), r.getAmount(), r.getCurrency(), r.getStatus().name());
+        TransferStateResponse.Reservation reservation = fundReservation == null ? null : new TransferStateResponse.Reservation(
+                fundReservation.getAccountId(), fundReservation.getAmount(), fundReservation.getCurrency(),
+                        fundReservation.getStatus().name());
         List<TransferStateResponse.Booking> bookings = entries.stream()
-                .map(e -> new TransferStateResponse.Booking(e.getAccountId(), e.getDirection().name(), e.getAmount(),
-                        e.getCurrency(), e.getBookedAt()))
+                .map(entry -> new TransferStateResponse.Booking(entry.getAccountId(), entry.getDirection().name(), entry.getAmount(),
+                        entry.getCurrency(), entry.getBookedAt()))
                 .toList();
         return new TransferStateResponse(transferId, reservation, bookings, assessment, suggestion);
     }

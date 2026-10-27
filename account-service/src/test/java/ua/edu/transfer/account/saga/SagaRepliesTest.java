@@ -35,10 +35,10 @@ class SagaRepliesTest {
     void orchestrationReply_goesToAccountReplies_keyedByTransfer_withADeterministicId() {
         UUID commandId = UUID.randomUUID();
         UUID transferId = UUID.randomUUID();
-        AccountCommand c = command(commandId, transferId);
+        AccountCommand command = command(commandId, transferId);
 
-        CommandResult first = replies.reply(c, Channel.ORCHESTRATION, SagaReplyType.CREDITED, null);
-        replies.reply(c, Channel.ORCHESTRATION, SagaReplyType.CREDITED, null);
+        CommandResult first = replies.reply(command, Channel.ORCHESTRATION, SagaReplyType.CREDITED, null);
+        replies.reply(command, Channel.ORCHESTRATION, SagaReplyType.CREDITED, null);
 
         UUID expectedId = UUID.nameUUIDFromBytes((commandId + ":reply").getBytes());
         // a redelivered command yields the same reply id twice, so the orchestrator deduplicates it
@@ -49,20 +49,20 @@ class SagaRepliesTest {
 
     @Test
     void choreographyResult_isAnEventOnTheChoreographyTopic() {
-        AccountCommand c = command(UUID.randomUUID(), UUID.randomUUID());
+        AccountCommand command = command(UUID.randomUUID(), UUID.randomUUID());
 
-        replies.reply(c, Channel.CHOREOGRAPHY, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_ACTIVE");
+        replies.reply(command, Channel.CHOREOGRAPHY, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_ACTIVE");
 
-        verify(outbox).enqueue(any(UUID.class), eq("Transfer"), eq(c.transferId().toString()), eq("CreditFailed"),
+        verify(outbox).enqueue(any(UUID.class), eq("Transfer"), eq(command.transferId().toString()), eq("CreditFailed"),
                 eq("transfer.choreography"), any(ChoreographyEvent.class), eq(Duration.ZERO));
     }
 
     @Test
     void onlyReserveRepliesCarryTheArtificialDelay() {
-        AccountCommand c = command(UUID.randomUUID(), UUID.randomUUID());
+        AccountCommand command = command(UUID.randomUUID(), UUID.randomUUID());
 
-        replies.reply(c, Channel.ORCHESTRATION, SagaReplyType.FUNDS_RESERVED, null);
-        replies.reply(c, Channel.ORCHESTRATION, SagaReplyType.RESERVE_FAILED, "INSUFFICIENT_FUNDS");
+        replies.reply(command, Channel.ORCHESTRATION, SagaReplyType.FUNDS_RESERVED, null);
+        replies.reply(command, Channel.ORCHESTRATION, SagaReplyType.RESERVE_FAILED, "INSUFFICIENT_FUNDS");
 
         verify(outbox).enqueue(any(), any(), any(), eq("FundsReserved"), any(), any(), eq(Duration.ofMillis(300)));
         verify(outbox).enqueue(any(), any(), any(), eq("ReserveFailed"), any(), any(), eq(Duration.ofMillis(300)));

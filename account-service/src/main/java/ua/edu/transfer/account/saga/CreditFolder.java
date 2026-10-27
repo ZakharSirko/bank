@@ -63,8 +63,8 @@ public class CreditFolder {
         }
         try {
             foldAll();
-        } catch (RuntimeException e) {
-            log.warn("Pending credits not folded, will retry: {}", e.toString());
+        } catch (RuntimeException exception) {
+            log.warn("Pending credits not folded, will retry: {}", exception.toString());
         }
     }
 
@@ -100,18 +100,18 @@ public class CreditFolder {
         Account account = accounts.findById(accountId).orElseThrow();
         List<Object[]> entries = jdbc.query(
                 "SELECT id, amount FROM ledger_entries WHERE account_id = ? AND applied_at IS NULL ORDER BY id",
-                (rs, i) -> new Object[]{rs.getLong(1), rs.getBigDecimal(2)}, accountId);
+                (rs, rowNum) -> new Object[]{rs.getLong(1), rs.getBigDecimal(2)}, accountId);
         if (entries.isEmpty()) {
             return 0;
         }
         BigDecimal balance = account.getBalance();
         BigDecimal sum = BigDecimal.ZERO;
         List<Object[]> updates = new ArrayList<>(entries.size());
-        for (Object[] e : entries) {
-            BigDecimal amount = (BigDecimal) e[1];
+        for (Object[] entry : entries) {
+            BigDecimal amount = (BigDecimal) entry[1];
             balance = balance.add(amount);
             sum = sum.add(amount);
-            updates.add(new Object[]{balance, now, e[0]});
+            updates.add(new Object[]{balance, now, entry[0]});
         }
         jdbc.batchUpdate("UPDATE ledger_entries SET balance_after = ?, applied_at = ? WHERE id = ? AND applied_at IS NULL",
                 updates);

@@ -57,7 +57,7 @@ public class AccountCommandListener {
     Collection<UUID> accountsOf(ConsumerRecord<String, String> record) {
         try {
             return locks.accountsOf(mapper.readValue(record.value(), AccountCommand.class));
-        } catch (JsonProcessingException | RuntimeException e) {
+        } catch (JsonProcessingException | RuntimeException exception) {
             return List.of();
         }
     }
@@ -68,7 +68,7 @@ public class AccountCommandListener {
         for (ConsumerRecord<String, String> record : records) {
             try {
                 commands.add(mapper.readValue(record.value(), AccountCommand.class));
-            } catch (JsonProcessingException | RuntimeException e) {
+            } catch (JsonProcessingException | RuntimeException exception) {
                 // poison record: the batch rolls back on it and is retried record by record
             }
         }

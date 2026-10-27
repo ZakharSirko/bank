@@ -116,8 +116,8 @@ class AccountOutboxIntegrationTest {
             consumer.subscribe(List.of(OutboxService.ACCOUNT_EVENTS_TOPIC));
             long deadline = System.currentTimeMillis() + 30_000;
             while (System.currentTimeMillis() < deadline) {
-                for (ConsumerRecord<String, String> r : consumer.poll(Duration.ofMillis(500))) {
-                    if (key.equals(r.key())) return r;
+                for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(500))) {
+                    if (key.equals(record.key())) return record;
                 }
             }
         }
@@ -135,7 +135,7 @@ class AccountOutboxIntegrationTest {
         assertEquals(id, JsonPath.read(record.value(), "$.id"));
 
         await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
-                assertTrue(outbox.findAll().stream().allMatch(e -> e.getPublishedAt() != null)));
+                assertTrue(outbox.findAll().stream().allMatch(event -> event.getPublishedAt() != null)));
     }
 
     @Test
@@ -153,7 +153,7 @@ class AccountOutboxIntegrationTest {
     @Test
     void rollback_leavesNeitherAccountNorOutboxRow() {
         TransactionTemplate tx = new TransactionTemplate(txManager);
-        assertThrows(IllegalStateException.class, () -> tx.executeWithoutResult(s -> {
+        assertThrows(IllegalStateException.class, () -> tx.executeWithoutResult(status -> {
             accountService.create(new CreateAccountRequest(UUID.randomUUID(), CurrencyCode.UAH, "x", null));
             throw new IllegalStateException("boom");
         }));
@@ -164,8 +164,8 @@ class AccountOutboxIntegrationTest {
 
     @Test
     void record_outsideTransaction_isRejected() {
-        Account a = Account.open(UUID.randomUUID(), "UA0", CurrencyCode.UAH, "x", null);
-        assertThrows(IllegalTransactionStateException.class, () -> outboxService.record("AccountOpened", a));
+        Account account = Account.open(UUID.randomUUID(), "UA0", CurrencyCode.UAH, "x", null);
+        assertThrows(IllegalTransactionStateException.class, () -> outboxService.record("AccountOpened", account));
     }
 
     /** Tables whose rows are updated right after insert keep free space on the page (V10__fillfactor.sql). */

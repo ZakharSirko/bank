@@ -97,16 +97,16 @@ class AccountConcurrencyIntegrationTest {
         CountDownLatch releaseDone = new CountDownLatch(1);
         CompletableFuture<CommandResult> credit = CompletableFuture.supplyAsync(() ->
                 new TransactionTemplate(transactionManager).execute(status -> {
-                    CommandResult r = handler.handle(command("CreditBeneficiary", transfer, beneficiary));
+                    CommandResult result = handler.handle(command("CreditBeneficiary", transfer, beneficiary));
                     creditDone.countDown();
                     await(releaseDone, 2);            // the credit transaction has not committed yet
-                    return r;
+                    return result;
                 }));
         await(creditDone, 10);
         CompletableFuture<CommandResult> release = CompletableFuture.supplyAsync(() -> {
-            CommandResult r = handler.handle(command("ReleaseFunds", transfer, source));
+            CommandResult result = handler.handle(command("ReleaseFunds", transfer, source));
             releaseDone.countDown();
-            return r;
+            return result;
         });
         CommandResult creditResult = credit.get(20, TimeUnit.SECONDS);
         CommandResult releaseResult = release.get(20, TimeUnit.SECONDS);
@@ -139,10 +139,10 @@ class AccountConcurrencyIntegrationTest {
         CountDownLatch releaseHoldsTheAccount = new CountDownLatch(1);
         CompletableFuture<CommandResult> release = CompletableFuture.supplyAsync(() ->
                 new TransactionTemplate(transactionManager).execute(status -> {
-                    CommandResult r = handler.handle(command("ReleaseFunds", released, source));
+                    CommandResult result = handler.handle(command("ReleaseFunds", released, source));
                     releaseHoldsTheAccount.countDown();
                     sleep(700);                                          // meanwhile the settlement reads the reservation and waits for the lock
-                    return r;
+                    return result;
                 }));
         await(releaseHoldsTheAccount, 10);
         CompletableFuture<CommandResult> settle = CompletableFuture.supplyAsync(() ->
@@ -188,7 +188,7 @@ class AccountConcurrencyIntegrationTest {
     private static void await(CountDownLatch latch, int seconds) {
         try {
             latch.await(seconds, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
+        } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
         }
     }
@@ -196,7 +196,7 @@ class AccountConcurrencyIntegrationTest {
     private static void sleep(long ms) {
         try {
             Thread.sleep(ms);
-        } catch (InterruptedException e) {
+        } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
         }
     }

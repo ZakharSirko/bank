@@ -80,7 +80,7 @@ public class AccountService {
             for (Object[] row : ledger.sumPendingByAccount(page.map(Account::getId).getContent())) {
                 pending.put((UUID) row[0], (BigDecimal) row[1]);
             }
-            page.forEach(a -> a.setPendingCredits(pending.getOrDefault(a.getId(), BigDecimal.ZERO)));
+            page.forEach(account -> account.setPendingCredits(pending.getOrDefault(account.getId(), BigDecimal.ZERO)));
         }
         return page;
     }

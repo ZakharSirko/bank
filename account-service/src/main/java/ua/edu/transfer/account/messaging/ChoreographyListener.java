@@ -59,9 +59,9 @@ public class ChoreographyListener {
     /** Accounts the event's step will lock (sub-batch budget); empty when the event is not ours or does not parse. */
     Collection<UUID> accountsOf(ConsumerRecord<String, String> record) {
         try {
-            ChoreographyEvent e = mapper.readValue(record.value(), ChoreographyEvent.class);
-            return complete(e) ? command(e).<Collection<UUID>>map(locks::accountsOf).orElse(List.of()) : List.of();
-        } catch (JsonProcessingException | RuntimeException e) {
+            ChoreographyEvent event = mapper.readValue(record.value(), ChoreographyEvent.class);
+            return complete(event) ? command(event).<Collection<UUID>>map(locks::accountsOf).orElse(List.of()) : List.of();
+        } catch (JsonProcessingException | RuntimeException exception) {
             return List.of();
         }
     }
@@ -73,11 +73,11 @@ public class ChoreographyListener {
         List<AccountCommand> commands = new ArrayList<>(records.size());
         for (ConsumerRecord<String, String> record : records) {
             try {
-                ChoreographyEvent e = mapper.readValue(record.value(), ChoreographyEvent.class);
-                if (complete(e)) {
-                    command(e).ifPresent(commands::add);
+                ChoreographyEvent event = mapper.readValue(record.value(), ChoreographyEvent.class);
+                if (complete(event)) {
+                    command(event).ifPresent(commands::add);
                 }
-            } catch (JsonProcessingException | RuntimeException e) {
+            } catch (JsonProcessingException | RuntimeException exception) {
                 // poison record: the batch rolls back on it and is retried record by record
             }
         }
@@ -85,20 +85,20 @@ public class ChoreographyListener {
     }
 
     void onEvent(ConsumerRecord<String, String> record) throws JsonProcessingException {
-        ChoreographyEvent e = mapper.readValue(record.value(), ChoreographyEvent.class);
-        if (commandType(e).isEmpty()) {
+        ChoreographyEvent event = mapper.readValue(record.value(), ChoreographyEvent.class);
+        if (commandType(event).isEmpty()) {
             return; // not our step
         }
-        if (!complete(e)) {
-            throw new IllegalArgumentException("Incomplete choreography event " + e.eventType()); // -> DLT
+        if (!complete(event)) {
+            throw new IllegalArgumentException("Incomplete choreography event " + event.eventType()); // -> DLT
         }
-        AccountCommand command = command(e).orElseThrow();
+        AccountCommand command = command(event).orElseThrow();
         var result = handler.handle(command, AccountCommandHandler.Channel.CHOREOGRAPHY);
-        log.debug("Choreography {} -> {} for transfer {}: {}", e.eventType(), command.commandType(), e.transferId(), result);
+        log.debug("Choreography {} -> {} for transfer {}: {}", event.eventType(), command.commandType(), event.transferId(), result);
     }
 
-    private static Optional<String> commandType(ChoreographyEvent e) {
-        return Optional.ofNullable(switch (String.valueOf(e.eventType())) {
+    private static Optional<String> commandType(ChoreographyEvent event) {
+        return Optional.ofNullable(switch (String.valueOf(event.eventType())) {
             case "FraudApproved", "ReviewApproved" -> "ReserveFunds";
             case "FundsReserved" -> "CreditBeneficiary";
             case "Credited" -> "ConfirmDebit";
@@ -107,17 +107,18 @@ public class ChoreographyListener {
         });
     }
 
-    private static boolean complete(ChoreographyEvent e) {
-        return e.eventId() != null && e.transferId() != null && e.amount() != null && e.sourceAccountId() != null;
+    private static boolean complete(ChoreographyEvent event) {
+        return event.eventId() != null && event.transferId() != null && event.amount() != null && event.sourceAccountId() != null;
     }
 
-    private static Optional<AccountCommand> command(ChoreographyEvent e) {
-        return commandType(e).map(commandType -> {
-            UUID accountId = commandType.equals("CreditBeneficiary") ? e.destinationAccountId() : e.sourceAccountId();
+    private static Optional<AccountCommand> command(ChoreographyEvent event) {
+        return commandType(event).map(commandType -> {
+            UUID accountId = commandType.equals("CreditBeneficiary") ? event.destinationAccountId() : event.sourceAccountId();
             return new AccountCommand(
-                    UUID.nameUUIDFromBytes((e.eventId() + ":" + commandType).getBytes(StandardCharsets.UTF_8)),
-                    commandType, e.transferId(), accountId, e.sourceAccountId(), e.destinationAccountId(),
-                    new AccountCommand.Amount(e.amount().value(), e.amount().currency()), 0, e.occurredAt(), e.initiatorId());
+                    UUID.nameUUIDFromBytes((event.eventId() + ":" + commandType).getBytes(StandardCharsets.UTF_8)),
+                    commandType, event.transferId(), accountId, event.sourceAccountId(), event.destinationAccountId(),
+                    new AccountCommand.Amount(event.amount().value(), event.amount().currency()), 0,
+                            event.occurredAt(), event.initiatorId());
         });
     }
 }

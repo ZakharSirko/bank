@@ -19,6 +19,6 @@ public enum SagaCommandType {
     }
 
     public static Optional<SagaCommandType> fromWire(String wireName) {
-        return Arrays.stream(values()).filter(t -> t.wireName.equals(wireName)).findFirst();
+        return Arrays.stream(values()).filter(type -> type.wireName.equals(wireName)).findFirst();
     }
 }

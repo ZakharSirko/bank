@@ -29,30 +29,30 @@ public class KafkaConfig {
 
     // transfer-service declares the same topics; creation is idempotent, whoever starts first creates them.
     @Bean
-    NewTopic accountCommandsTopic(TopicProperties t) {
-        return topic(t.accountCommands());
+    NewTopic accountCommandsTopic(TopicProperties topics) {
+        return topic(topics.accountCommands());
     }
 
     @Bean
-    NewTopic accountRepliesTopic(TopicProperties t) {
-        return topic(t.accountReplies());
+    NewTopic accountRepliesTopic(TopicProperties topics) {
+        return topic(topics.accountReplies());
     }
 
     /** v2 (choreography): saga events of a transfer (also declared by transfer-service, idempotently). */
     @Bean
-    NewTopic choreographyTopic(TopicProperties t) {
-        return topic(t.choreography());
+    NewTopic choreographyTopic(TopicProperties topics) {
+        return topic(topics.choreography());
     }
 
     @Bean
-    NewTopic transactionEventsTopic(TopicProperties t) {
-        return topic(t.transactionEvents());
+    NewTopic transactionEventsTopic(TopicProperties topics) {
+        return topic(topics.transactionEvents());
     }
 
     /** A DLT needs at least as many partitions as its source: by default a record goes to the same partition. */
     @Bean
-    NewTopic accountCommandsDlt(TopicProperties t) {
-        return topic(t.accountCommands() + ".DLT");
+    NewTopic accountCommandsDlt(TopicProperties topics) {
+        return topic(topics.accountCommands() + ".DLT");
     }
 
     /**

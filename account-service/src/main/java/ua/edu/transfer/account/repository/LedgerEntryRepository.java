@@ -25,7 +25,7 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long> 
 
     /** Whether the transfer already has a booking in this direction: the idempotency check of every money step. */
     default boolean hasBooking(UUID transferId, LedgerEntry.Direction direction) {
-        return findByTransferIdOrderById(transferId).stream().anyMatch(e -> e.getDirection() == direction);
+        return findByTransferIdOrderById(transferId).stream().anyMatch(entry -> entry.getDirection() == direction);
     }
 
     /** Pending (not yet folded) credits of an account; partial index idx_ledger_unapplied. */

@@ -126,7 +126,7 @@ class AccountSagaCommandIntegrationTest {
         // transaction.events: the IngestTransactionRequest format of transaction-service
         List<ConsumerRecord<String, String>> bookings = awaitRecords(topics.transactionEvents(), transfer, 2);
         ConsumerRecord<String, String> debit = bookings.stream()
-                .filter(r -> "DEBIT".equals(JsonPath.read(r.value(), "$.direction"))).findFirst().orElseThrow();
+                .filter(record -> "DEBIT".equals(JsonPath.read(record.value(), "$.direction"))).findFirst().orElseThrow();
         assertEquals(source.getId().toString(), debit.key(), "transaction.events key = accountId");
         assertEquals(source.getId().toString(), JsonPath.read(debit.value(), "$.accountId"));
         assertEquals(0, new BigDecimal("300").compareTo(
@@ -447,15 +447,15 @@ class AccountSagaCommandIntegrationTest {
     private Account account(CurrencyCode currency, String balance, String dailyLimit) {
         String iban = "UA" + ThreadLocalRandom.current().ints(27, 0, 10)
                 .collect(StringBuilder::new, StringBuilder::append, StringBuilder::append);
-        Account a = accounts.save(Account.open(UUID.randomUUID(), iban, currency, "acc",
+        Account account = accounts.save(Account.open(UUID.randomUUID(), iban, currency, "acc",
                 dailyLimit == null ? null : new BigDecimal(dailyLimit)));
         // no deposit in this test: set the balance directly
-        jdbc.update("UPDATE accounts SET balance = ? WHERE id = ?", new BigDecimal(balance), a.getId());
-        return a;
+        jdbc.update("UPDATE accounts SET balance = ? WHERE id = ?", new BigDecimal(balance), account.getId());
+        return account;
     }
 
-    private CommandResult reserve(Account a, String amount, String currency) {
-        return handler.handle(cmd(UUID.randomUUID(), "ReserveFunds", a.getId(), amount, currency));
+    private CommandResult reserve(Account account, String amount, String currency) {
+        return handler.handle(cmd(UUID.randomUUID(), "ReserveFunds", account.getId(), amount, currency));
     }
 
     private static AccountCommand cmd(UUID transfer, String type, UUID accountId, String amount, String currency) {
@@ -489,14 +489,14 @@ class AccountSagaCommandIntegrationTest {
     }
 
     private void assertBalance(UUID id, String balance, String reserved) {
-        Account a = accounts.findById(id).orElseThrow();
-        assertEquals(0, new BigDecimal(balance).compareTo(a.getBalance()), "balance");
-        assertEquals(0, new BigDecimal(reserved).compareTo(a.getReserved()), "reserved");
+        Account account = accounts.findById(id).orElseThrow();
+        assertEquals(0, new BigDecimal(balance).compareTo(account.getBalance()), "balance");
+        assertEquals(0, new BigDecimal(reserved).compareTo(account.getReserved()), "reserved");
     }
 
     private List<String> replyTypesInOutbox() {
         return outbox.findAll(org.springframework.data.domain.Sort.by("id")).stream()
-                .filter(e -> e.getTopic().equals(topics.accountReplies()))
+                .filter(event -> event.getTopic().equals(topics.accountReplies()))
                 .map(OutboxEvent::getEventType).toList();
     }
 
@@ -517,21 +517,21 @@ class AccountSagaCommandIntegrationTest {
             consumer.subscribe(List.of(topic));
             long deadline = System.currentTimeMillis() + WAIT.toMillis();
             while (found.size() < count && System.currentTimeMillis() < deadline) {
-                for (ConsumerRecord<String, String> r : consumer.poll(Duration.ofMillis(500))) {
-                    if (transfer.toString().equals(JsonPath.read(r.value(), "$.transferId"))) {
-                        found.add(r);
+                for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(500))) {
+                    if (transfer.toString().equals(JsonPath.read(record.value(), "$.transferId"))) {
+                        found.add(record);
                     }
                 }
             }
             // keep reading a little to notice extra (duplicated) records
-            for (ConsumerRecord<String, String> r : consumer.poll(Duration.ofMillis(1_000))) {
-                if (transfer.toString().equals(JsonPath.read(r.value(), "$.transferId"))) {
-                    found.add(r);
+            for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(1_000))) {
+                if (transfer.toString().equals(JsonPath.read(record.value(), "$.transferId"))) {
+                    found.add(record);
                 }
             }
         }
         assertTrue(found.size() >= count, () -> "expected " + count + " records in " + topic + ", got " + found.size());
-        found.sort(java.util.Comparator.comparing(r -> r.timestamp()));
+        found.sort(java.util.Comparator.comparing(record -> record.timestamp()));
         return found;
     }
 }

@@ -26,10 +26,10 @@ import static org.mockito.Mockito.when;
  */
 class BatchProcessingTest {
 
-    private static final UUID A = UUID.randomUUID();
-    private static final UUID B = UUID.randomUUID();
-    private static final UUID C = UUID.randomUUID();
-    private static final UUID D = UUID.randomUUID();
+    private static final UUID ACCOUNT_A = UUID.randomUUID();
+    private static final UUID ACCOUNT_B = UUID.randomUUID();
+    private static final UUID ACCOUNT_C = UUID.randomUUID();
+    private static final UUID ACCOUNT_D = UUID.randomUUID();
 
     private final PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
     private final List<Long> handled = new ArrayList<>();
@@ -42,18 +42,19 @@ class BatchProcessingTest {
 
     /** offset -> accounts of the record: 0:A 1:A,B 2:C 3:A 4:D 5:B,D */
     private static final Map<Long, List<UUID>> ACCOUNTS = Map.of(
-            0L, List.of(A), 1L, List.of(A, B), 2L, List.of(C), 3L, List.of(A), 4L, List.of(D), 5L, List.of(B, D));
+            0L, List.of(ACCOUNT_A), 1L, List.of(ACCOUNT_A, ACCOUNT_B), 2L, List.of(ACCOUNT_C), 3L, List.of(ACCOUNT_A),
+                    4L, List.of(ACCOUNT_D), 5L, List.of(ACCOUNT_B, ACCOUNT_D));
 
     private static List<ConsumerRecord<String, String>> records() {
         List<ConsumerRecord<String, String>> list = new ArrayList<>();
-        for (long i = 0; i < ACCOUNTS.size(); i++) {
-            list.add(new ConsumerRecord<>("t", 0, i, "k" + i, "v" + i));
+        for (long index = 0; index < ACCOUNTS.size(); index++) {
+            list.add(new ConsumerRecord<>("t", 0, index, "k" + index, "v" + index));
         }
         return list;
     }
 
-    private static Collection<UUID> accounts(ConsumerRecord<String, String> r) {
-        return ACCOUNTS.get(r.offset());
+    private static Collection<UUID> accounts(ConsumerRecord<String, String> record) {
+        return ACCOUNTS.get(record.offset());
     }
 
     private BatchProcessing.BatchLock lockRecorder() {
@@ -62,7 +63,8 @@ class BatchProcessingTest {
 
     @Test
     void withoutBudget_wholeBatchIsOneTransaction() {
-        new BatchProcessing(txManager, 0).process(records(), BatchProcessingTest::accounts, lockRecorder(), r -> handled.add(r.offset()));
+        new BatchProcessing(txManager, 0).process(records(), BatchProcessingTest::accounts, lockRecorder(),
+                record -> handled.add(record.offset()));
 
         assertThat(handled).containsExactly(0L, 1L, 2L, 3L, 4L, 5L);
         assertThat(locked).containsExactly(List.of(0L, 1L, 2L, 3L, 4L, 5L));
@@ -72,7 +74,8 @@ class BatchProcessingTest {
     @Test
     void budget_splitsIntoSubBatchesInRecordOrder() {
         // budget 3: {A,B,C} for 0-3 (record 4 would add D), then {D,B} for 4-5
-        new BatchProcessing(txManager, 3).process(records(), BatchProcessingTest::accounts, lockRecorder(), r -> handled.add(r.offset()));
+        new BatchProcessing(txManager, 3).process(records(), BatchProcessingTest::accounts, lockRecorder(),
+                record -> handled.add(record.offset()));
 
         assertThat(handled).containsExactly(0L, 1L, 2L, 3L, 4L, 5L);
         assertThat(locked).containsExactly(List.of(0L, 1L, 2L, 3L), List.of(4L, 5L));
@@ -81,7 +84,8 @@ class BatchProcessingTest {
 
     @Test
     void recordWithMoreAccountsThanTheBudget_goesAlone() {
-        new BatchProcessing(txManager, 1).process(records(), BatchProcessingTest::accounts, lockRecorder(), r -> handled.add(r.offset()));
+        new BatchProcessing(txManager, 1).process(records(), BatchProcessingTest::accounts, lockRecorder(),
+                record -> handled.add(record.offset()));
 
         assertThat(handled).containsExactly(0L, 1L, 2L, 3L, 4L, 5L);
         // 0:{A}; 1:{A,B} is over budget but alone; then each record alone (a one-record sub-batch, no up-front locking)
@@ -90,15 +94,15 @@ class BatchProcessingTest {
 
     @Test
     void failureInTheSecondSubBatch_reportsItsIndexInTheWholeBatch_andKeepsTheFirstCommitted() {
-        BatchListenerFailedException e = catchThrowableOfType(() -> new BatchProcessing(txManager, 3).process(records(),
-                BatchProcessingTest::accounts, lockRecorder(), r -> {
-                    if (r.offset() == 5) {
+        BatchListenerFailedException failure = catchThrowableOfType(() -> new BatchProcessing(txManager, 3).process(records(),
+                BatchProcessingTest::accounts, lockRecorder(), record -> {
+                    if (record.offset() == 5) {
                         throw new IllegalArgumentException("poison");
                     }
-                    handled.add(r.offset());
+                    handled.add(record.offset());
                 }), BatchListenerFailedException.class);
 
-        assertThat(e.getIndex()).isEqualTo(5);
+        assertThat(failure.getIndex()).isEqualTo(5);
         // the first sub-batch (0-3) committed in one transaction; the second rolled back and went record by record: 4 committed, 5 failed
         assertThat(handled).containsExactly(0L, 1L, 2L, 3L, 4L, 4L);
         assertThat(locked).containsExactly(List.of(0L, 1L, 2L, 3L), List.of(4L, 5L));

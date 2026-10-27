@@ -64,10 +64,10 @@ public class LedgerEntry {
 
     /** Deferred credit: the balance does not change, CreditFolder folds the booking later. */
     public static LedgerEntry pendingCredit(Account account, UUID transferId, BigDecimal amount, Instant bookedAt) {
-        LedgerEntry e = new LedgerEntry(account, transferId, Direction.CREDIT, amount, bookedAt);
-        e.balanceAfter = null;
-        e.appliedAt = null;
-        return e;
+        LedgerEntry entry = new LedgerEntry(account, transferId, Direction.CREDIT, amount, bookedAt);
+        entry.balanceAfter = null;
+        entry.appliedAt = null;
+        return entry;
     }
 
     public Long getId() { return id; }

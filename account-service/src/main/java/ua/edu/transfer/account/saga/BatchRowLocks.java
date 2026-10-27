@@ -33,17 +33,17 @@ public class BatchRowLocks {
     }
 
     /** Accounts whose rows the command will lock. */
-    public Set<UUID> accountsOf(AccountCommand c) {
+    public Set<UUID> accountsOf(AccountCommand command) {
         Set<UUID> ids = new HashSet<>();
-        SagaCommandType type = SagaCommandType.fromWire(c.commandType()).orElse(null);
+        SagaCommandType type = SagaCommandType.fromWire(command.commandType()).orElse(null);
         boolean deferred = creditMode == CreditMode.DEFERRED;
         if (type == SagaCommandType.SETTLE_TRANSFER) {
-            ids.add(c.sourceAccountId() != null ? c.sourceAccountId() : c.accountId());
+            ids.add(command.sourceAccountId() != null ? command.sourceAccountId() : command.accountId());
             if (!deferred) {
-                ids.add(c.destinationAccountId());
+                ids.add(command.destinationAccountId());
             }
         } else if (!(deferred && type == SagaCommandType.CREDIT_BENEFICIARY)) {
-            ids.add(c.accountId());
+            ids.add(command.accountId());
         }
         ids.remove(null);
         return ids;
@@ -53,9 +53,9 @@ public class BatchRowLocks {
     public void lockFor(Collection<AccountCommand> commands) {
         Set<UUID> accountIds = new HashSet<>();
         Set<UUID> transferIds = new HashSet<>();
-        for (AccountCommand c : commands) {
-            accountIds.addAll(accountsOf(c));
-            transferIds.add(c.transferId());
+        for (AccountCommand command : commands) {
+            accountIds.addAll(accountsOf(command));
+            transferIds.add(command.transferId());
         }
         transferIds.remove(null);
         // the lock order comes from the query's ORDER BY; the sets only remove duplicates

@@ -85,19 +85,19 @@ public class Account {
 
     public static Account open(UUID ownerId, String iban, CurrencyCode currency,
                                String name, BigDecimal dailyLimit) {
-        Account a = new Account();
-        a.id = UUID.randomUUID();
-        a.ownerId = ownerId;
-        a.iban = iban;
-        a.currency = currency;
-        a.name = name;
-        a.dailyLimit = dailyLimit;
-        a.balance = BigDecimal.ZERO.setScale(4);
-        a.reserved = BigDecimal.ZERO.setScale(4);
-        a.status = AccountStatus.ACTIVE;
-        a.createdAt = Instant.now();
-        a.updatedAt = a.createdAt;
-        return a;
+        Account account = new Account();
+        account.id = UUID.randomUUID();
+        account.ownerId = ownerId;
+        account.iban = iban;
+        account.currency = currency;
+        account.name = name;
+        account.dailyLimit = dailyLimit;
+        account.balance = BigDecimal.ZERO.setScale(4);
+        account.reserved = BigDecimal.ZERO.setScale(4);
+        account.status = AccountStatus.ACTIVE;
+        account.createdAt = Instant.now();
+        account.updatedAt = account.createdAt;
+        return account;
     }
 
     public void updateDetails(String name, BigDecimal dailyLimit) {

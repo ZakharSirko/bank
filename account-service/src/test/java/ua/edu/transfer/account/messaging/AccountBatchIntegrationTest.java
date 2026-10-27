@@ -136,10 +136,10 @@ class AccountBatchIntegrationTest {
                 new ConsumerRecord<>("account.commands", 0, offset++, source.toString(), "{not json"),
                 record(command("ReserveFunds", t2, source, beneficiary)));
 
-        BatchListenerFailedException e = catchThrowableOfType(() -> listener.onCommands(records),
+        BatchListenerFailedException failure = catchThrowableOfType(() -> listener.onCommands(records),
                 BatchListenerFailedException.class);
 
-        assertThat(e.getIndex()).isEqualTo(1);
+        assertThat(failure.getIndex()).isEqualTo(1);
         assertThat(jdbc.queryForList("SELECT transfer_id FROM fund_reservations", UUID.class)).containsExactly(t1);
         assertThat(reserved(source)).isEqualByComparingTo("100.00");
         assertThat(replies()).containsExactly("FundsReserved");
@@ -195,28 +195,28 @@ class AccountBatchIntegrationTest {
 
         AtomicInteger handled = new AtomicInteger();
         CountDownLatch bothHoldTheirFirstRows = new CountDownLatch(2);
-        BatchProcessing.RecordHandler h = r -> {
-            listener.onCommand(r);
+        BatchProcessing.RecordHandler recordHandler = record -> {
+            listener.onCommand(record);
             handled.incrementAndGet();
-            if (r.offset() == 0) {
+            if (record.offset() == 0) {
                 bothHoldTheirFirstRows.countDown();
                 bothHoldTheirFirstRows.await(1500, TimeUnit.MILLISECONDS);
             }
         };
-        CompletableFuture<Void> a = CompletableFuture.runAsync(() -> batch.process(credits, lock, h));
-        CompletableFuture<Void> b = CompletableFuture.runAsync(() -> batch.process(releases, lock, h));
-        a.get(30, TimeUnit.SECONDS);
-        b.get(30, TimeUnit.SECONDS);
+        CompletableFuture<Void> creditsRun = CompletableFuture.runAsync(() -> batch.process(credits, lock, recordHandler));
+        CompletableFuture<Void> releasesRun = CompletableFuture.runAsync(() -> batch.process(releases, lock, recordHandler));
+        creditsRun.get(30, TimeUnit.SECONDS);
+        releasesRun.get(30, TimeUnit.SECONDS);
         return handled.get();
     }
 
     /** No transfer got both a credit and a release; no money appeared or disappeared. */
     private void assertConsistent() {
-        for (UUID t : jdbc.queryForList("SELECT transfer_id FROM fund_reservations", UUID.class)) {
+        for (UUID transferId : jdbc.queryForList("SELECT transfer_id FROM fund_reservations", UUID.class)) {
             boolean credited = jdbc.queryForObject("SELECT count(*) FROM ledger_entries WHERE transfer_id = ? AND direction = 'CREDIT'",
-                    Integer.class, t) > 0;
-            String status = jdbc.queryForObject("SELECT status FROM fund_reservations WHERE transfer_id = ?", String.class, t);
-            assertThat(credited && "RELEASED".equals(status)).as("transfer %s: credited=%s, reservation=%s", t, credited, status)
+                    Integer.class, transferId) > 0;
+            String status = jdbc.queryForObject("SELECT status FROM fund_reservations WHERE transfer_id = ?", String.class, transferId);
+            assertThat(credited && "RELEASED".equals(status)).as("transfer %s: credited=%s, reservation=%s", transferId, credited, status)
                     .isFalse();
         }
         BigDecimal reservedSum = jdbc.queryForObject(
@@ -242,12 +242,13 @@ class AccountBatchIntegrationTest {
                 new AccountCommand.Amount(new BigDecimal("100.00"), CurrencyCode.UAH), 0, Instant.now(), CLIENT1);
     }
 
-    private ConsumerRecord<String, String> record(AccountCommand c) throws Exception {
-        return record(c, offset++);
+    private ConsumerRecord<String, String> record(AccountCommand command) throws Exception {
+        return record(command, offset++);
     }
 
-    private ConsumerRecord<String, String> record(AccountCommand c, long recordOffset) throws Exception {
-        return new ConsumerRecord<>("account.commands", 0, recordOffset, c.accountId().toString(), mapper.writeValueAsString(c));
+    private ConsumerRecord<String, String> record(AccountCommand command, long recordOffset) throws Exception {
+        return new ConsumerRecord<>("account.commands", 0, recordOffset, command.accountId().toString(),
+                mapper.writeValueAsString(command));
     }
 
     private UUID account(UUID owner) throws Exception {

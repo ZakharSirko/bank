@@ -49,31 +49,32 @@ class CreditSteps {
     }
 
     /** Credits the beneficiary. Idempotent per transfer: a repeated credit (e.g. after manual completion) does not double it. */
-    CommandResult credit(AccountCommand c, Channel channel) {
+    CommandResult credit(AccountCommand command, Channel channel) {
         if (creditMode == CreditMode.DEFERRED) {
-            return creditDeferred(c, channel);
+            return creditDeferred(command, channel);
         }
-        Optional<Account> found = accounts.lockById(c.accountId());
-        if (ledger.hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
-            return replies.reply(c, channel, SagaReplyType.CREDITED, null);
+        Optional<Account> found = accounts.lockById(command.accountId());
+        if (ledger.hasBooking(command.transferId(), LedgerEntry.Direction.CREDIT)) {
+            return replies.reply(command, channel, SagaReplyType.CREDITED, null);
         }
         if (found.isEmpty()) {
-            return replies.reply(c, channel, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_FOUND");
+            return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_FOUND");
         }
-        Account a = found.get();
-        if (a.getStatus() != AccountStatus.ACTIVE) {
-            return replies.reply(c, channel, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_ACTIVE");
+        Account account = found.get();
+        if (account.getStatus() != AccountStatus.ACTIVE) {
+            return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_ACTIVE");
         }
-        if (a.getCurrency() != c.amount().currency()) {
-            return replies.reply(c, channel, SagaReplyType.CREDIT_FAILED, "CURRENCY_MISMATCH");
+        if (account.getCurrency() != command.amount().currency()) {
+            return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "CURRENCY_MISMATCH");
         }
-        Optional<FundReservation> reservation = reservations.lockById(c.transferId());
+        Optional<FundReservation> reservation = reservations.lockById(command.transferId());
         if (reservation.isEmpty() || reservation.get().getStatus() == FundReservation.Status.RELEASED) {
-            return replies.reply(c, channel, SagaReplyType.CREDIT_FAILED, "NO_ACTIVE_RESERVATION");
+            return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "NO_ACTIVE_RESERVATION");
         }
-        a.credit(c.amount().value());
-        booking.book(a, c.transferId(), LedgerEntry.Direction.CREDIT, c.amount().value(), c.sourceAccountId(), "TRANSFER");
-        return replies.reply(c, channel, SagaReplyType.CREDITED, null);
+        account.credit(command.amount().value());
+        booking.book(account, command.transferId(), LedgerEntry.Direction.CREDIT, command.amount().value(),
+                command.sourceAccountId(), "TRANSFER");
+        return replies.reply(command, channel, SagaReplyType.CREDITED, null);
     }
 
     /**
@@ -81,28 +82,28 @@ class CreditSteps {
      * release of the same transfer mutually exclusive. The shared advisory lock keeps the account from being closed or
      * blocked until the credit commits.
      */
-    private CommandResult creditDeferred(AccountCommand c, Channel channel) {
-        Optional<FundReservation> reservation = reservations.lockById(c.transferId());
-        if (ledger.hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
-            return replies.reply(c, channel, SagaReplyType.CREDITED, null);
+    private CommandResult creditDeferred(AccountCommand command, Channel channel) {
+        Optional<FundReservation> reservation = reservations.lockById(command.transferId());
+        if (ledger.hasBooking(command.transferId(), LedgerEntry.Direction.CREDIT)) {
+            return replies.reply(command, channel, SagaReplyType.CREDITED, null);
         }
-        statusGuard.sharedForCredit(c.accountId());
-        Optional<Account> found = accounts.findById(c.accountId());
+        statusGuard.sharedForCredit(command.accountId());
+        Optional<Account> found = accounts.findById(command.accountId());
         if (found.isEmpty()) {
-            return replies.reply(c, channel, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_FOUND");
+            return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_FOUND");
         }
-        Account a = found.get();
-        if (a.getStatus() != AccountStatus.ACTIVE) {
-            return replies.reply(c, channel, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_ACTIVE");
+        Account account = found.get();
+        if (account.getStatus() != AccountStatus.ACTIVE) {
+            return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_ACTIVE");
         }
-        if (a.getCurrency() != c.amount().currency()) {
-            return replies.reply(c, channel, SagaReplyType.CREDIT_FAILED, "CURRENCY_MISMATCH");
+        if (account.getCurrency() != command.amount().currency()) {
+            return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "CURRENCY_MISMATCH");
         }
         if (reservation.isEmpty() || reservation.get().getStatus() == FundReservation.Status.RELEASED) {
-            return replies.reply(c, channel, SagaReplyType.CREDIT_FAILED, "NO_ACTIVE_RESERVATION");
+            return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "NO_ACTIVE_RESERVATION");
         }
-        booking.bookPendingCredit(a, c.transferId(), c.amount().value(), c.sourceAccountId(), "TRANSFER");
-        return replies.reply(c, channel, SagaReplyType.CREDITED, null);
+        booking.bookPendingCredit(account, command.transferId(), command.amount().value(), command.sourceAccountId(), "TRANSFER");
+        return replies.reply(command, channel, SagaReplyType.CREDITED, null);
     }
 
     /**
@@ -110,14 +111,14 @@ class CreditSteps {
      * there is no "credited but not yet debited" state and one command/reply pair replaces two. Accounts are locked in
      * id order (no deadlocks between settlements). Idempotent per transfer.
      */
-    CommandResult settle(AccountCommand c, Channel channel) {
-        UUID sourceId = c.sourceAccountId() != null ? c.sourceAccountId() : c.accountId();
-        UUID destinationId = c.destinationAccountId();
+    CommandResult settle(AccountCommand command, Channel channel) {
+        UUID sourceId = command.sourceAccountId() != null ? command.sourceAccountId() : command.accountId();
+        UUID destinationId = command.destinationAccountId();
         if (destinationId == null) {
-            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_FOUND");
+            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_FOUND");
         }
         if (creditMode == CreditMode.DEFERRED) {
-            return settleDeferred(c, channel, sourceId, destinationId);
+            return settleDeferred(command, channel, sourceId, destinationId);
         }
         boolean sourceFirst = sourceId.compareTo(destinationId) < 0;
         Optional<Account> firstLocked = accounts.lockById(sourceFirst ? sourceId : destinationId);
@@ -126,69 +127,69 @@ class CreditSteps {
         Optional<Account> destination = sourceFirst ? secondLocked : firstLocked;
         // the reservation only after the account locks: read earlier, it could be stale by now
         // (a concurrent release of the same transfer held the source account)
-        Optional<FundReservation> reservation = reservations.lockById(c.transferId());
+        Optional<FundReservation> reservation = reservations.lockById(command.transferId());
         if (reservation.isPresent() && reservation.get().getStatus() == FundReservation.Status.CONFIRMED
-                && ledger.hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
-            return replies.reply(c, channel, SagaReplyType.SETTLED, null);
+                && ledger.hasBooking(command.transferId(), LedgerEntry.Direction.CREDIT)) {
+            return replies.reply(command, channel, SagaReplyType.SETTLED, null);
         }
         if (reservation.isEmpty() || reservation.get().getStatus() != FundReservation.Status.RESERVED) {
-            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "NO_ACTIVE_RESERVATION");
+            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "NO_ACTIVE_RESERVATION");
         }
         if (destination.isEmpty()) {
-            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_FOUND");
+            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_FOUND");
         }
         Account to = destination.get();
         if (to.getStatus() != AccountStatus.ACTIVE) {
-            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_ACTIVE");
+            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_ACTIVE");
         }
-        FundReservation r = reservation.get();
-        if (to.getCurrency() != r.getCurrency()) {
-            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "CURRENCY_MISMATCH");
+        FundReservation fundReservation = reservation.get();
+        if (to.getCurrency() != fundReservation.getCurrency()) {
+            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "CURRENCY_MISMATCH");
         }
         if (source.isEmpty()) {
-            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "ACCOUNT_NOT_FOUND");
+            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "ACCOUNT_NOT_FOUND");
         }
         Account from = source.get();
-        to.credit(r.getAmount());
-        booking.book(to, c.transferId(), LedgerEntry.Direction.CREDIT, r.getAmount(), from.getId(), "TRANSFER");
-        from.debitReserved(r.getAmount());
-        r.confirm();
-        booking.book(from, c.transferId(), LedgerEntry.Direction.DEBIT, r.getAmount(), to.getId(), "TRANSFER");
-        return replies.reply(c, channel, SagaReplyType.SETTLED, null);
+        to.credit(fundReservation.getAmount());
+        booking.book(to, command.transferId(), LedgerEntry.Direction.CREDIT, fundReservation.getAmount(), from.getId(), "TRANSFER");
+        from.debitReserved(fundReservation.getAmount());
+        fundReservation.confirm();
+        booking.book(from, command.transferId(), LedgerEntry.Direction.DEBIT, fundReservation.getAmount(), to.getId(), "TRANSFER");
+        return replies.reply(command, channel, SagaReplyType.SETTLED, null);
     }
 
     /** DEFERRED settlement: the beneficiary is not locked, its credit is a pending booking. Locks: source account, reservation. */
-    private CommandResult settleDeferred(AccountCommand c, Channel channel, UUID sourceId, UUID destinationId) {
+    private CommandResult settleDeferred(AccountCommand command, Channel channel, UUID sourceId, UUID destinationId) {
         Optional<Account> source = accounts.lockById(sourceId);
-        Optional<FundReservation> reservation = reservations.lockById(c.transferId());
+        Optional<FundReservation> reservation = reservations.lockById(command.transferId());
         if (reservation.isPresent() && reservation.get().getStatus() == FundReservation.Status.CONFIRMED
-                && ledger.hasBooking(c.transferId(), LedgerEntry.Direction.CREDIT)) {
-            return replies.reply(c, channel, SagaReplyType.SETTLED, null);
+                && ledger.hasBooking(command.transferId(), LedgerEntry.Direction.CREDIT)) {
+            return replies.reply(command, channel, SagaReplyType.SETTLED, null);
         }
         if (reservation.isEmpty() || reservation.get().getStatus() != FundReservation.Status.RESERVED) {
-            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "NO_ACTIVE_RESERVATION");
+            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "NO_ACTIVE_RESERVATION");
         }
         statusGuard.sharedForCredit(destinationId);
         Optional<Account> destination = accounts.findById(destinationId);
         if (destination.isEmpty()) {
-            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_FOUND");
+            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_FOUND");
         }
         Account to = destination.get();
         if (to.getStatus() != AccountStatus.ACTIVE) {
-            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_ACTIVE");
+            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_ACTIVE");
         }
-        FundReservation r = reservation.get();
-        if (to.getCurrency() != r.getCurrency()) {
-            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "CURRENCY_MISMATCH");
+        FundReservation fundReservation = reservation.get();
+        if (to.getCurrency() != fundReservation.getCurrency()) {
+            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "CURRENCY_MISMATCH");
         }
         if (source.isEmpty()) {
-            return replies.reply(c, channel, SagaReplyType.SETTLE_FAILED, "ACCOUNT_NOT_FOUND");
+            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "ACCOUNT_NOT_FOUND");
         }
         Account from = source.get();
-        booking.bookPendingCredit(to, c.transferId(), r.getAmount(), from.getId(), "TRANSFER");
-        from.debitReserved(r.getAmount());
-        r.confirm();
-        booking.book(from, c.transferId(), LedgerEntry.Direction.DEBIT, r.getAmount(), to.getId(), "TRANSFER");
-        return replies.reply(c, channel, SagaReplyType.SETTLED, null);
+        booking.bookPendingCredit(to, command.transferId(), fundReservation.getAmount(), from.getId(), "TRANSFER");
+        from.debitReserved(fundReservation.getAmount());
+        fundReservation.confirm();
+        booking.book(from, command.transferId(), LedgerEntry.Direction.DEBIT, fundReservation.getAmount(), to.getId(), "TRANSFER");
+        return replies.reply(command, channel, SagaReplyType.SETTLED, null);
     }
 }
