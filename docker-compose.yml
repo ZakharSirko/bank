@@ -142,6 +142,13 @@ services:
     environment:
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      # substituted into infra/keycloak/realm-bank.json on import (${VAR:default} placeholders there)
+      BANK_CLI_CLIENT_SECRET: ${BANK_CLI_CLIENT_SECRET:-bank-cli-dev-secret}
+      GATEWAY_CLIENT_SECRET: ${GATEWAY_CLIENT_SECRET:-bank-gateway-dev-secret}
+      BANK_CLIENT1_PASSWORD: ${BANK_CLIENT1_PASSWORD:-client1}
+      BANK_CLIENT2_PASSWORD: ${BANK_CLIENT2_PASSWORD:-client2}
+      BANK_OPERATOR_PASSWORD: ${BANK_OPERATOR_PASSWORD:-operator}
+      BANK_ADMIN_PASSWORD: ${BANK_ADMIN_PASSWORD:-admin}
       KC_HEALTH_ENABLED: "true"
       # iss in tokens is always the public address, wherever the request came from; internal calls
       # (http://keycloak:8080 from the gateway and service containers) work too

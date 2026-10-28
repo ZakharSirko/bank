@@ -41,7 +41,7 @@
       "credentials": [
         {
           "type": "password",
-          "value": "client1",
+          "value": "${BANK_CLIENT1_PASSWORD:client1}",
           "temporary": false
         }
       ],
@@ -60,7 +60,7 @@
       "credentials": [
         {
           "type": "password",
-          "value": "client2",
+          "value": "${BANK_CLIENT2_PASSWORD:client2}",
           "temporary": false
         }
       ],
@@ -79,7 +79,7 @@
       "credentials": [
         {
           "type": "password",
-          "value": "operator",
+          "value": "${BANK_OPERATOR_PASSWORD:operator}",
           "temporary": false
         }
       ],
@@ -98,7 +98,7 @@
       "credentials": [
         {
           "type": "password",
-          "value": "admin",
+          "value": "${BANK_ADMIN_PASSWORD:admin}",
           "temporary": false
         }
       ],
@@ -152,7 +152,7 @@
       "description": "Confidential client with Resource Owner Password grant. Never enable in production.",
       "enabled": true,
       "publicClient": false,
-      "secret": "bank-cli-dev-secret",
+      "secret": "${BANK_CLI_CLIENT_SECRET:bank-cli-dev-secret}",
       "clientAuthenticatorType": "client-secret",
       "standardFlowEnabled": false,
       "implicitFlowEnabled": false,
@@ -179,7 +179,7 @@
       "description": "Confidential client of the API Gateway: Authorization Code + PKCE, tokens stay on the server (session), browser gets an HttpOnly cookie",
       "enabled": true,
       "publicClient": false,
-      "secret": "bank-gateway-dev-secret",
+      "secret": "${GATEWAY_CLIENT_SECRET:bank-gateway-dev-secret}",
       "clientAuthenticatorType": "client-secret",
       "standardFlowEnabled": true,
       "implicitFlowEnabled": false,
