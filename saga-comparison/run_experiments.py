@@ -26,6 +26,8 @@ import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
+import devenv
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.join(ROOT, "saga-comparison")
 # PILOT=1: a short run to check the pipeline (another folder, shorter phases, the first two policies)
@@ -151,15 +153,15 @@ def http(method, path, token=None, body=None, headers=None, base=GW):
 
 
 def token(user):
-    form = urllib.parse.urlencode({"grant_type": "password", "client_id": "bank-cli", "client_secret": "bank-cli-dev-secret",
-                                   "username": user, "password": user}).encode()
+    form = urllib.parse.urlencode({"grant_type": "password", "client_id": "bank-cli", "client_secret": devenv.CLI_CLIENT_SECRET,
+                                   "username": user, "password": devenv.password(user)}).encode()
     return json.load(urllib.request.urlopen(KC, form))["access_token"]
 
 
 def kc_admin_token():
-    """Keycloak admin token (dev credentials from docker-compose; master realm, lives ~60 s)."""
+    """Keycloak admin token (KEYCLOAK_ADMIN / KEYCLOAK_ADMIN_PASSWORD of the stack; master realm, lives ~60 s)."""
     form = urllib.parse.urlencode({"grant_type": "password", "client_id": "admin-cli",
-                                   "username": "admin", "password": "admin"}).encode()
+                                   "username": devenv.KEYCLOAK_ADMIN, "password": devenv.KEYCLOAK_ADMIN_PASSWORD}).encode()
     return json.load(urllib.request.urlopen(KC_MASTER, form))["access_token"]
 
 
@@ -256,7 +258,9 @@ def run_k6(version, rate, duration, name, funds_fail=0.0, mode="uniform"):
            "-v", f"{os.path.join(HERE, 'k6')}:/scripts", "-v", f"{WORK}:/data", "-v", f"{os.path.join(RES, 'k6')}:/out",
            "grafana/k6:0.54.0", "run", "-q", "-e", f"VERSION={version}", "-e", f"RATE={rate}", "-e", f"DURATION={duration}",
            "-e", f"NAME={name}", "-e", f"FUNDS_FAIL={funds_fail}", "-e", f"MODE={mode}",
-           "-e", f"NEW_SHARE={MIXED_NEW_SHARE}", "-e", f"NEW_AMOUNT={MIXED_NEW_AMOUNT}", "/scripts/saga.js"]
+           "-e", f"NEW_SHARE={MIXED_NEW_SHARE}", "-e", f"NEW_AMOUNT={MIXED_NEW_AMOUNT}",
+           "-e", f"CLI_CLIENT_SECRET={devenv.CLI_CLIENT_SECRET}", "-e", f"CLIENT1_PASSWORD={devenv.password('client1')}",
+           "/scripts/saga.js"]
     return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
 
 

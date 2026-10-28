@@ -24,6 +24,9 @@ const FUNDS_FAIL = Number(__ENV.FUNDS_FAIL || 0);
 const MODE = __ENV.MODE || 'uniform';
 const NEW_PER_10 = Math.round(Number(__ENV.NEW_SHARE || 0) * 10);
 const NEW_AMOUNT = Number(__ENV.NEW_AMOUNT || 15000);
+// bank-cli secret and client1 password of the stack (run_experiments.py passes the values of .env)
+const CLI_CLIENT_SECRET = __ENV.CLI_CLIENT_SECRET || 'bank-cli-dev-secret';
+const CLIENT1_PASSWORD = __ENV.CLIENT1_PASSWORD || 'client1';
 
 const raw = () => JSON.parse(open('/data/accounts.json'));
 const META = new SharedArray('meta', () => {
@@ -64,8 +67,8 @@ export function setup() {
   if (META.realistic) {
     return { token: null };           // the owner token of each sender is in accounts.json
   }
-  const res = http.post(KC, { grant_type: 'password', client_id: 'bank-cli', client_secret: 'bank-cli-dev-secret',
-    username: 'client1', password: 'client1' });
+  const res = http.post(KC, { grant_type: 'password', client_id: 'bank-cli', client_secret: CLI_CLIENT_SECRET,
+    username: 'client1', password: CLIENT1_PASSWORD });
   return { token: res.json('access_token') };
 }
 

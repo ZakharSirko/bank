@@ -20,6 +20,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+import devenv
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GW = os.environ.get("GW", "http://localhost:8088")
 KC = os.environ.get("KC_BASE", "http://localhost:8180") + "/realms/bank/protocol/openid-connect/token"
@@ -33,8 +35,8 @@ TERMINAL = {"COMPLETED", "REJECTED", "FAILED", "ACTION_REQUIRED", "MANUAL_REVIEW
 
 
 def token(user):
-    form = urllib.parse.urlencode({"grant_type": "password", "client_id": "bank-cli", "client_secret": "bank-cli-dev-secret",
-                                   "username": user, "password": user}).encode()
+    form = urllib.parse.urlencode({"grant_type": "password", "client_id": "bank-cli", "client_secret": devenv.CLI_CLIENT_SECRET,
+                                   "username": user, "password": devenv.password(user)}).encode()
     return json.load(urllib.request.urlopen(urllib.request.Request(KC, data=form)))["access_token"]
 
 
