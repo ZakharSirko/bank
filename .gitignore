@@ -8,6 +8,8 @@ out/
 *.jfr
 *.hprof
 .env
+.env.*
+!.env.example
 __pycache__/
 saga-comparison/work/
 
