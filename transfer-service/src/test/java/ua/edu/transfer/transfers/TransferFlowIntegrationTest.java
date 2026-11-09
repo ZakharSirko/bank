@@ -459,6 +459,42 @@ class TransferFlowIntegrationTest {
         assertEquals(1, (int) JsonPath.<Integer>read(payloads.get(1), "$.attempt"));
     }
 
+    /** Two instances run the timeout scanner at the same time: SKIP LOCKED gives every due transfer to exactly one of them. */
+    @Test
+    void timeout_scannersOfTwoInstances_retryEachDueTransferOnce() throws Exception {
+        List<UUID> ids = new ArrayList<>();
+        for (int index = 0; index < 20; index++) {
+            UUID id = newTransfer();
+            makeDue(id);
+            ids.add(id);
+        }
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService instances = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<Integer>> handled = new ArrayList<>();
+            for (int instance = 0; instance < 2; instance++) {
+                handled.add(instances.submit(() -> {
+                    start.await();
+                    return saga.retryDueTransfers();
+                }));
+            }
+            start.countDown();
+            int total = 0;
+            for (Future<Integer> future : handled) {
+                total += future.get(30, TimeUnit.SECONDS);
+            }
+            assertEquals(ids.size(), total, "every due transfer is handled once in total");
+        } finally {
+            instances.shutdownNow();
+        }
+        for (UUID id : ids) {
+            assertEquals(1, transfers.findById(id).orElseThrow().getAttempts(), "no transfer retried by both instances");
+        }
+        assertEquals(2 * ids.size(), jdbc.queryForObject(
+                "SELECT count(*) FROM outbox_events WHERE event_type = 'CheckFraud'", Integer.class),
+                "the first command plus exactly one retry per transfer");
+    }
+
     @Test
     void timeout_notDueYet_isNotTouched() {
         newTransfer();

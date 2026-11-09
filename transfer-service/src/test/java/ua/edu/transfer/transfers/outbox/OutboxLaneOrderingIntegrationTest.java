@@ -113,6 +113,63 @@ class OutboxLaneOrderingIntegrationTest {
         assertThat(threads).as("lanes used in parallel").hasSizeGreaterThan(1);
     }
 
+    /**
+     * Two instances of the service publish the same outbox (one publisher each, 4 lanes each): a lane is taken by one
+     * instance at a time under its advisory lock, so every event is sent exactly once, each key in write order, and the
+     * work is shared between the instances.
+     */
+    @Test
+    void twoInstances_shareTheLanes_eachEventIsSentOnce_inWriteOrder() throws Exception {
+        int keys = 24;
+        int perKey = 25;
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            for (int seq = 0; seq < perKey; seq++) {
+                for (int keyIndex = 0; keyIndex < keys; keyIndex++) {
+                    repository.save(new OutboxEvent(UUID.randomUUID(), "key-" + keyIndex, "Test", "t", String.valueOf(seq),
+                            Instant.now()));
+                }
+            }
+        });
+
+        Map<String, List<Integer>> sent = new ConcurrentHashMap<>();
+        Map<String, Integer> sentByInstance = new ConcurrentHashMap<>();
+        List<OutboxPublisher> publishers = new ArrayList<>();
+        for (String instance : List.of("instance-1", "instance-2")) {
+            @SuppressWarnings("unchecked")
+            KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);
+            when(kafka.send(any(ProducerRecord.class))).thenAnswer(inv -> {
+                ProducerRecord<String, String> record = inv.getArgument(0);
+                sent.computeIfAbsent(record.key(),
+                        newKey -> Collections.synchronizedList(new ArrayList<>())).add(Integer.valueOf(record.value()));
+                sentByInstance.merge(instance, 1, Integer::sum);
+                return CompletableFuture.<SendResult<String, String>>supplyAsync(() -> null,
+                        CompletableFuture.delayedExecutor(ThreadLocalRandom.current().nextInt(3), TimeUnit.MILLISECONDS));
+            });
+            publishers.add(new OutboxPublisher(repository, kafka, tracing, transactionManager, 20, 1,
+                    Duration.ofSeconds(5), 4));
+        }
+        try {
+            Instant deadline = Instant.now().plusSeconds(30);
+            while (unpublished() > 0 && Instant.now().isBefore(deadline)) {
+                publishers.forEach(OutboxPublisher::wakeUp);
+                Thread.sleep(20);
+            }
+        } finally {
+            for (OutboxPublisher publisher : publishers) {
+                publisher.stop();
+            }
+        }
+
+        assertThat(unpublished()).isZero();
+        List<Integer> expected = new ArrayList<>();
+        for (int seq = 0; seq < perKey; seq++) {
+            expected.add(seq);
+        }
+        assertThat(sent).hasSize(keys);
+        sent.forEach((key, seqs) -> assertThat(seqs).as("each event once, in write order: " + key).containsExactlyElementsOf(expected));
+        assertThat(sentByInstance).as("both instances published").containsOnlyKeys("instance-1", "instance-2");
+    }
+
     private long unpublished() {
         Long count = jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE published_at IS NULL", Long.class);
         return count == null ? 0 : count;

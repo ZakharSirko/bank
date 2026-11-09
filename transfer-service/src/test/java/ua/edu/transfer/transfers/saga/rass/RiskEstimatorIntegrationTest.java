@@ -6,7 +6,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import ua.edu.transfer.transfers.config.RassProperties;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -44,6 +47,10 @@ class RiskEstimatorIntegrationTest {
     RiskEstimator risk;
     @Autowired
     JdbcTemplate jdbc;
+    @Autowired
+    PlatformTransactionManager transactionManager;
+    @Autowired
+    RassProperties props;
 
     @BeforeEach
     void clean() {
@@ -132,6 +139,57 @@ class RiskEstimatorIntegrationTest {
         risk.flush();
         assertThat(risk.posterior("ge50k|known")).containsExactly(new double[]{1 + GAMMA * 4, 9 + GAMMA * (5 - 9) + 1}, within(1e-9));
         assertThat(row("ge50k|known").get("observations")).isEqualTo(41L);
+    }
+
+    /**
+     * Two instances of transfer-service share the bucket rows (thesis 2.3): writing concurrently, they count every
+     * observation exactly once, and after its next write each instance's model includes the other's observations.
+     */
+    @Test
+    void twoInstances_writingConcurrently_countEveryObservationOnce_andSeeEachOther() throws Exception {
+        RiskEstimator other = new RiskEstimator(jdbc, transactionManager, props, new SimpleMeterRegistry());
+        String bucket = "lt1k|known";
+        int perInstance = 2000;
+        CountDownLatch start = new CountDownLatch(1);
+        List<CompletableFuture<Void>> instances = new ArrayList<>();
+        for (RiskEstimator instance : List.of(risk, other)) {
+            instances.add(CompletableFuture.runAsync(() -> {
+                try {
+                    start.await();
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                }
+                for (int index = 1; index <= perInstance; index++) {
+                    instance.observe(bucket, true);
+                    if (index % 50 == 0) {
+                        instance.flush();
+                    }
+                }
+                instance.flush();
+            }));
+        }
+        start.countDown();
+        for (CompletableFuture<Void> instance : instances) {
+            instance.get(60, TimeUnit.SECONDS);
+        }
+
+        long expected = 2L * perInstance;
+        double alpha = 1 + (1 - Math.pow(GAMMA, expected)) / (1 - GAMMA);           // all x = 1: order does not matter
+        Map<String, Object> row = row(bucket);
+        assertThat(row.get("observations")).isEqualTo(expected);
+        assertThat((Double) row.get("alpha")).isCloseTo(alpha, within(1e-9));
+        assertThat((Double) row.get("beta")).isCloseTo(9.0, within(1e-9));
+
+        // each instance re-reads the shared row after its own next write
+        double after = 1 + GAMMA * (alpha - 1) + 1;
+        risk.observe(bucket, true);
+        risk.flush();
+        assertThat(risk.posterior(bucket)[0]).isCloseTo(after, within(1e-9));
+        double afterBoth = 1 + GAMMA * (after - 1) + 1;
+        other.observe(bucket, true);
+        other.flush();
+        assertThat(other.posterior(bucket)[0]).isCloseTo(afterBoth, within(1e-9));
+        assertThat(row(bucket).get("observations")).isEqualTo(expected + 2);
     }
 
     @Test
