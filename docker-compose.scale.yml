@@ -4,9 +4,10 @@
 #   ACCOUNT_SERVICE_CPUS=1 ...         CPU limit per replica (also TRANSFER_SERVICE_CPUS, FRAUD_SERVICE_CPUS)
 #
 # What has to grow with N:
-#   - Kafka: a consumer only works with partitions, so KAFKA_PARTITIONS >= N x KAFKA_LISTENER_CONCURRENCY (default 8)
-#     keeps every replica busy; extra consumers sit idle. Default here 24 (N = 3 with concurrency 8). All services must use
-#     the same value: the topics are created by whichever starts first and only ever grow.
+#   - Kafka: a consumer only works with partitions. KAFKA_PARTITIONS should be a multiple of N x KAFKA_LISTENER_CONCURRENCY
+#     (default 8): then every consumer gets the same number of partitions and the replicas the same share of the work
+#     (24 partitions over 16 consumers gave one replica 16 and the other 8). Default here 48: even for N = 1, 2, 3 and 6.
+#     All services must use the same value: the topics are created by whichever starts first and only ever grow.
 #   - PostgreSQL: each replica opens DB_POOL_SIZE connections to its service's database, so
 #     N x DB_POOL_SIZE + ~10 (migrations, psql, monitoring) <= PG_MAX_CONNECTIONS. With the defaults 40 and 200: N <= 4.
 #   - Outbox: OUTBOX_LANES is global, not per replica - a lane is published under a PostgreSQL advisory lock by one
@@ -24,7 +25,7 @@ x-replicas: &replicas
 
 x-scaled-env: &scaled-env
   KAFKA_GROUP_INSTANCE_ID: $${HOSTNAME}
-  KAFKA_PARTITIONS: ${KAFKA_PARTITIONS:-24}
+  KAFKA_PARTITIONS: ${KAFKA_PARTITIONS:-48}
   OUTBOX_LANES: ${OUTBOX_LANES:-4}
   DB_POOL_SIZE: ${DB_POOL_SIZE:-40}
 
@@ -47,7 +48,7 @@ services:
   # one replica (history read model, not on the saga path), but the same partition count as the topics it shares
   transaction-service:
     environment:
-      KAFKA_PARTITIONS: ${KAFKA_PARTITIONS:-24}
+      KAFKA_PARTITIONS: ${KAFKA_PARTITIONS:-48}
 
   api-gateway:
     environment:
