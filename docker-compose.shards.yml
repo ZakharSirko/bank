@@ -2,7 +2,8 @@
 #   docker compose -f docker-compose.yml -f docker-compose.shards.yml --profile apps up -d --build
 #   (with docker-compose.scale.yml as well for several replicas)
 # account-db is shard 0, account-db-2 shard 1; an account lives in shard (msb ^ lsb of its id) mod 2. Every replica of
-# account-service connects to both shards (DB_POOL_SIZE connections to each). Transfers between accounts of different
+# account-service connects to both shards (DB_POOL_SIZE connections to each): with N replicas each shard needs
+# N x DB_POOL_SIZE + ~10 <= PG_MAX_CONNECTIONS. Transfers between accounts of different
 # shards: v1/v2 credit in two steps (claim on the sender's reservation, then the booking in the other shard), v3 settles
 # asynchronously (the credit is a message to the other shard); see account-service sharding/ and saga/.
 
@@ -32,6 +33,9 @@ services:
     environment:
       SHARDING_ENABLED: "true"
       SHARD_URLS: jdbc:postgresql://account-db:5432/account_db,jdbc:postgresql://account-db-2:5432/account_db
+      # readiness without the databases: one shard being down must not take every replica out of rotation (requests for
+      # the other shards still work); the shards' health stays visible under /actuator/health
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState
     depends_on:
       account-db-2:
         condition: service_healthy
