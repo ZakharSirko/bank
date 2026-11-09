@@ -9,6 +9,7 @@
 services:
   account-db-2:
     image: postgres:16-alpine
+    cpus: ${ACCOUNT_DB_CPUS:-0}
     command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "max_connections=${PG_MAX_CONNECTIONS:-200}", "-c", "commit_delay=${PG_COMMIT_DELAY:-0}", "-c", "commit_siblings=${PG_COMMIT_SIBLINGS:-5}",
               "-c", "shared_buffers=${PG_SHARED_BUFFERS:-128MB}", "-c", "wal_buffers=${PG_WAL_BUFFERS:--1}",
               "-c", "wal_compression=${PG_WAL_COMPRESSION:-off}", "-c", "max_wal_size=${PG_MAX_WAL_SIZE:-1GB}",
