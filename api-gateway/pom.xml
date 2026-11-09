@@ -49,6 +49,12 @@
       <groupId>org.springframework.cloud</groupId>
       <artifactId>spring-cloud-starter-circuitbreaker-reactor-resilience4j</artifactId>
     </dependency>
+    <!-- lb://<id> service URIs: round-robin over the static instance list (several replicas of a service, docker-compose.scale.yml);
+         plain http:// URIs (the default) bypass it -->
+    <dependency>
+      <groupId>org.springframework.cloud</groupId>
+      <artifactId>spring-cloud-starter-loadbalancer</artifactId>
+    </dependency>
     <!-- Bearer tokens of API clients -->
     <dependency>
       <groupId>org.springframework.boot</groupId>
