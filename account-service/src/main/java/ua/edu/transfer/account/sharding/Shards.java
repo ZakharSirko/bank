@@ -1,17 +1,28 @@
 package ua.edu.transfer.account.sharding;
 
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import ua.edu.transfer.common.sharding.AccountShards;
 
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
+import java.sql.SQLException;
+import java.sql.SQLTransientConnectionException;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
@@ -21,6 +32,10 @@ import java.util.stream.IntStream;
  * everything keyed by it: its reservations, bookings and deposits, and the outbox and processed_messages rows of the
  * steps that ran on it. A step that touches one account's shard runs there in one local transaction.
  * <p>
+ * Each shard has a fail-fast breaker: after connection failures (half of the calls within 10 s, at least 5) calls to
+ * that shard are refused with {@link ShardUnavailableException} for 5 s instead of each waiting for a connection, then
+ * a few calls probe it. The other shards are not affected.
+ * <p>
  * Off by default (app.sharding.enabled=false): one database, K = 1, no shard context is ever set and every code path
  * behaves as without sharding.
  */
@@ -29,6 +44,8 @@ public class Shards {
 
     private final boolean enabled;
     private final List<String> urls;
+    /** Fail-fast per shard: opens on connection failures, so calls to a database that is down are refused at once. */
+    private final List<CircuitBreaker> breakers;
 
     @Autowired
     public Shards(@Value("${app.sharding.enabled:false}") boolean enabled, @Value("${app.sharding.urls:}") String urls) {
@@ -41,6 +58,38 @@ public class Shards {
         }
         this.enabled = enabled;
         this.urls = enabled ? List.copyOf(urls) : List.of();
+        CircuitBreakerConfig config = CircuitBreakerConfig.custom()
+                .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.TIME_BASED)
+                .slidingWindowSize(10)                       // seconds
+                .minimumNumberOfCalls(5)
+                .failureRateThreshold(50)
+                .waitDurationInOpenState(Duration.ofSeconds(5))
+                .permittedNumberOfCallsInHalfOpenState(2)
+                .recordException(Shards::isConnectionFailure) // business errors count as successful calls
+                .build();
+        this.breakers = IntStream.range(0, this.urls.size())
+                .mapToObj(shard -> CircuitBreaker.of("account-shard-" + shard, config)).toList();
+    }
+
+    /** The database could not be reached (as opposed to a query or business error). */
+    static boolean isConnectionFailure(Throwable throwable) {
+        for (Throwable cause = throwable; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+            if (cause instanceof CannotGetJdbcConnectionException || cause instanceof CannotCreateTransactionException
+                    || cause instanceof SQLTransientConnectionException || cause instanceof ConnectException
+                    || cause instanceof SocketTimeoutException) {
+                return true;
+            }
+            if (cause instanceof SQLException sql && sql.getSQLState() != null
+                    && (sql.getSQLState().startsWith("08") || sql.getSQLState().startsWith("57P"))) {
+                return true; // connection exception, server shutting down
+            }
+        }
+        return false;
+    }
+
+    /** The shard's fail-fast breaker (metrics, tests). */
+    public CircuitBreaker breaker(int shard) {
+        return breakers.get(shard);
     }
 
     /** One database, no sharding (the default; unit tests). */
@@ -65,7 +114,7 @@ public class Shards {
         if (!enabled) {
             return 0;
         }
-        return (int) Math.floorMod(accountId.getMostSignificantBits() ^ accountId.getLeastSignificantBits(), (long) count());
+        return AccountShards.of(accountId, count());
     }
 
     /** The shard of any other key (an IBAN in the registry). */
@@ -104,9 +153,26 @@ public class Shards {
         }
         Integer previous = ShardContext.set(shard);
         try {
-            return work.get();
+            // a nested call in the same shard is part of the outer one: the breaker sees each call once
+            return Objects.equals(previous, shard) ? work.get() : guarded(shard, work);
         } finally {
             ShardContext.set(previous);
+        }
+    }
+
+    private <T> T guarded(int shard, Supplier<T> work) {
+        CircuitBreaker breaker = breakers.get(shard);
+        if (!breaker.tryAcquirePermission()) {
+            throw new ShardUnavailableException(shard);
+        }
+        long start = System.nanoTime();
+        try {
+            T result = work.get();
+            breaker.onSuccess(System.nanoTime() - start, TimeUnit.NANOSECONDS);
+            return result;
+        } catch (RuntimeException | Error failure) {
+            breaker.onError(System.nanoTime() - start, TimeUnit.NANOSECONDS, failure);
+            throw failure;
         }
     }
 
@@ -123,7 +189,7 @@ public class Shards {
         }
         Integer previous = ShardContext.set(shard);
         try {
-            return requiresNew.execute(work);
+            return guarded(shard, () -> requiresNew.execute(work));
         } finally {
             ShardContext.set(previous);
         }

@@ -13,6 +13,11 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.kafka.listener.BatchListenerFailedException;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -40,6 +45,10 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static ua.edu.transfer.account.TestJwt.CLIENT1;
 import static ua.edu.transfer.account.TestJwt.CLIENT2;
 import static ua.edu.transfer.account.TestJwt.OPERATOR;
+import static ua.edu.transfer.account.TestJwt.operator;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * Shard 1's database is unreachable (its container paused): work on shard 0 goes on. Short connect and socket timeouts
@@ -81,8 +90,10 @@ class ShardOutageIntegrationTest {
     @Autowired AccountDirectoryListener directory;
     @Autowired CreditFolder folder;
     @Autowired MeterRegistry meters;
+    @Autowired WebApplicationContext context;
 
     JdbcTemplate db0;
+    MockMvc mvc;
     long offset;
     UUID a0;
     UUID c0;
@@ -91,6 +102,7 @@ class ShardOutageIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
         db0 = new JdbcTemplate(new DriverManagerDataSource(shard0.getJdbcUrl(), shard0.getUsername(), shard0.getPassword()));
         a0 = accountIn(0, CLIENT1);
         c0 = accountIn(0, CLIENT2);
@@ -140,9 +152,27 @@ class ShardOutageIntegrationTest {
         assertThat(db0.queryForObject("SELECT count(*) FROM account_directory WHERE id IN (?, ?)", Long.class, a0, c0))
                 .isEqualTo(2);
 
+        // HTTP (deposits always reach the database): once the breaker of shard 1 is open its accounts get 503 at once;
+        // shard 0's accounts are served
+        int status = 0;
+        long lastMillis = 0;
+        for (int attempt = 0; attempt < 10 && status != 503; attempt++) {
+            long start = System.nanoTime();
+            status = mvc.perform(deposit(a1, "outage-" + attempt)).andReturn().getResponse().getStatus();
+            lastMillis = (System.nanoTime() - start) / 1_000_000;
+        }
+        assertThat(status).isEqualTo(503);
+        assertThat(lastMillis).as("refused without waiting for a connection").isLessThan(1_000);
+        mvc.perform(deposit(a0, "outage-ok")).andExpect(status().isCreated());
+
         // per-shard outbox gauges: the paused shard reports no data instead of a misleading zero
         assertThat(meters.get("bank.outbox.pending").tag("shard", "0").gauge().value()).isNotNaN();
         assertThat(meters.get("bank.outbox.pending").tag("shard", "1").gauge().value()).isNaN();
+    }
+
+    private MockHttpServletRequestBuilder deposit(UUID account, String key) {
+        return post("/api/v1/accounts/{id}/deposits", account).with(operator()).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"amount\": 10.00, \"currency\": \"UAH\"}");
     }
 
     private void pauseShard1() {

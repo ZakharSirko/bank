@@ -137,6 +137,24 @@ class GatewayResilienceTest {
                 .expectBody().jsonPath("$.circuitBreakers.transfer-service.state").isEqualTo("OPEN");
     }
 
+    /** Sharded account-db: a 503 of account-service means one shard is down; the other shards' accounts must stay reachable. */
+    @Test
+    void account503_shardUnavailable_passesThrough_andDoesNotOpenTheAccountBreaker() {
+        ACCOUNT.respond(request -> new StubService.Reply(503,
+                "{\"title\":\"Shard unavailable\",\"status\":503,\"shard\":1}", 0));
+
+        for (int attempt = 0; attempt < 6; attempt++) {
+            client.post().uri("/api/v1/accounts").header(HttpHeaders.AUTHORIZATION, USER)
+                    .contentType(MediaType.APPLICATION_JSON).bodyValue("{}").exchange()
+                    .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
+                    .expectBody().jsonPath("$.title").isEqualTo("Shard unavailable");
+        }
+        assertThat(ACCOUNT.requests()).as("every request reached account-service").hasSize(6);
+        client.get().uri("/actuator/circuitbreakers").header(HttpHeaders.AUTHORIZATION, ADMIN).exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.circuitBreakers.account-service.state").isEqualTo("CLOSED");
+    }
+
     @Test
     void clientErrors_passThrough_unchanged() {
         ACCOUNT.respond(request -> new StubService.Reply(404, "{\"title\":\"Account not found\"}", 0));

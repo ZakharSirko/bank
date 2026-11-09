@@ -99,10 +99,15 @@ public class RoutesConfig {
                                          RedisRateLimiter limiter, KeyResolver keyResolver) {
         return filters
                 // a failure, timeout or 502/503/504 of the service -> fallback with a ProblemDetail instead of a hanging client;
-                // a 4xx/500 of the service is a real answer: it passes through unchanged and does not open the breaker
-                .circuitBreaker(cb -> cb.setName(service)
-                        .setFallbackUri("forward:/fallback/" + service)
-                        .addStatusCode("502").addStatusCode("503").addStatusCode("504"))
+                // a 4xx/500 of the service is a real answer: it passes through unchanged and does not open the breaker.
+                // account-service answers 503 only for an account whose database shard is down: a real answer for that
+                // account, so it passes through and does not open the breaker for the accounts of the other shards
+                .circuitBreaker(cb -> {
+                    cb.setName(service).setFallbackUri("forward:/fallback/" + service).addStatusCode("502").addStatusCode("504");
+                    if (!ACCOUNT.equals(service)) {
+                        cb.addStatusCode("503");
+                    }
+                })
                 // retry GET only: POST/PUT/PATCH/DELETE may already have run on the service
                 .retry(retry -> retry.setRetries(2)
                         .setMethods(HttpMethod.GET)

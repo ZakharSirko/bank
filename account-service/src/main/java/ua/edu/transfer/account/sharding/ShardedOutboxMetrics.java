@@ -43,7 +43,7 @@ public class ShardedOutboxMetrics implements MeterBinder {
         try {
             Number value = shards.call(shard, () -> jdbc.queryForObject(sql, Number.class));
             return value == null ? 0 : value.doubleValue();
-        } catch (DataAccessException exception) {
+        } catch (DataAccessException | ShardUnavailableException exception) {
             return Double.NaN; // the shard's database is unavailable: "no data" rather than a misleading zero
         }
     }
