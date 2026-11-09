@@ -1,6 +1,8 @@
 package ua.edu.transfer.account.sharding;
 
 import jakarta.annotation.PreDestroy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -26,6 +28,8 @@ import java.util.List;
  * A commit wakes only the publisher of its own shard: the shard context is still set when the after-commit listener runs.
  */
 public class ShardedOutboxPublishers {
+
+    private static final Logger log = LoggerFactory.getLogger(ShardedOutboxPublishers.class);
 
     private final Shards shards;
     private final List<OutboxPublisher> publishers = new ArrayList<>();
@@ -68,13 +72,25 @@ public class ShardedOutboxPublishers {
     public void purgePublished() {
         for (int shard = 0; shard < publishers.size(); shard++) {
             OutboxPublisher publisher = publishers.get(shard);
-            transactions.get(shard).executeWithoutResult(status -> publisher.purgePublished());
+            TransactionTemplate transaction = transactions.get(shard);
+            eachShard(shard, "published outbox purge",
+                    () -> transaction.executeWithoutResult(status -> publisher.purgePublished()));
         }
     }
 
     @Scheduled(fixedDelayString = "${app.processed-messages.cleanup.interval:PT1H}", initialDelayString = "PT1M")
     public void purgeProcessedMessages() {
-        shards.forEach(shard -> shards.run(shard, processedCleanup::purge));
+        shards.forEach(shard -> eachShard(shard, "processed_messages cleanup",
+                () -> shards.run(shard, processedCleanup::purge)));
+    }
+
+    /** One shard's part of a periodic task: a shard that is down is skipped this time, the others still run. */
+    private static void eachShard(int shard, String task, Runnable work) {
+        try {
+            work.run();
+        } catch (RuntimeException exception) {
+            log.warn("Shard {}: {} failed, will retry next time: {}", shard, task, exception.toString());
+        }
     }
 
     @PreDestroy

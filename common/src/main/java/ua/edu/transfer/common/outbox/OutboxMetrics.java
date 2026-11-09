@@ -3,6 +3,7 @@ package ua.edu.transfer.common.outbox;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.binder.MeterBinder;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -13,6 +14,8 @@ import org.springframework.stereotype.Component;
  * the queries cheap.
  */
 @Component
+// a sharded service (app.sharding.enabled) registers the same gauges per shard database itself
+@ConditionalOnExpression("!${app.sharding.enabled:false}")
 public class OutboxMetrics implements MeterBinder {
 
     private final JdbcTemplate jdbc;

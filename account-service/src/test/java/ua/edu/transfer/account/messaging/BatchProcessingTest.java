@@ -145,11 +145,12 @@ class BatchProcessingTest {
     }
 
     /**
-     * A failure in the first group: records with a lower index that belong to a later group are processed before the
-     * failure is reported, so every record before the reported index is done when the error handler commits it.
+     * A failure in one shard's group stops only that group: the other shard's records are still processed (a shard
+     * whose database is down does not hold back the others), and the reported index is the first record not processed,
+     * so every record before it is done when the error handler commits it.
      */
     @Test
-    void shards_failure_reportsTheFirstRecordNotProcessed() {
+    void shards_failureInOneShard_stopsOnlyThatShard_andReportsTheFirstRecordNotProcessed() {
         // shards by offset: 0:1 1:0 2:1 3:0 4:0 5:1 -> groups shard 1 [0, 2, 5], shard 0 [1, 3, 4]
         Map<Long, Integer> shardOf = Map.of(0L, 1, 1L, 0, 2L, 1, 3L, 0, 4L, 0, 5L, 1);
         BatchListenerFailedException failure = catchThrowableOfType(() -> new BatchProcessing(txManager, 0, twoShards)
@@ -162,8 +163,9 @@ class BatchProcessingTest {
                         }), BatchListenerFailedException.class);
 
         assertThat(failure.getIndex()).isEqualTo(2);
-        // the shard-1 batch rolled back after 0; one by one: 0 committed, 2 failed; then 1 (before 2, other shard) committed
-        assertThat(handled).containsExactly(0L, 0L, 1L);
+        // the shard-1 batch rolled back after 0; one by one: 0 committed, 2 failed, 5 left for the retry;
+        // the shard-0 group [1, 3, 4] is processed all the same
+        assertThat(handled).containsExactly(0L, 0L, 1L, 3L, 4L);
     }
 
     @Test

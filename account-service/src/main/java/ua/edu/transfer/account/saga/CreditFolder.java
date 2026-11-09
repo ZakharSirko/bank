@@ -65,10 +65,13 @@ public class CreditFolder {
         if (mode != CreditMode.DEFERRED) {
             return;
         }
-        try {
-            foldAll();
-        } catch (RuntimeException exception) {
-            log.warn("Pending credits not folded, will retry: {}", exception.toString());
+        // shard by shard: one shard's database being down does not stop folding in the others
+        for (int shard = 0; shard < shards.count(); shard++) {
+            try {
+                shards.call(shard, this::foldShard);
+            } catch (RuntimeException exception) {
+                log.warn("Pending credits of shard {} not folded, will retry: {}", shard, exception.toString());
+            }
         }
     }
 

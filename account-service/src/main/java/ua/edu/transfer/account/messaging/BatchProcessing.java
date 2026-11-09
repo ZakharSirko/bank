@@ -44,9 +44,9 @@ import java.util.UUID;
  * If any record fails, the (sub-)batch transaction rolls back completely and its records are processed one by one, each
  * in its own transaction. Successful ones commit; the first failing one throws {@link BatchListenerFailedException} with
  * its index in the whole received batch, so the error handler commits offsets before it and retries (or dead-letters)
- * only that record. With groups the records before that index that are not done yet (other shards) are processed first,
- * so the index is exactly the first record not processed; records after it that are done come again and are skipped
- * as duplicates.
+ * only that record. With groups a failure stops only its own group (shard): the other shards' records are still
+ * processed, so a shard whose database is down does not hold back the others; the index reported is the first record
+ * not processed, and records after it that are done come again and are skipped as duplicates.
  */
 @Component
 public class BatchProcessing {
@@ -129,9 +129,13 @@ public class BatchProcessing {
                 continue;
             }
             for (List<Integer> part : split(group.getValue(), records, accounts)) {
+                if (run.failed(shard)) {
+                    break; // the rest of a failing shard waits for the retry; the other shards go on
+                }
                 processPart(run, shard, part, lock);
             }
         }
+        run.throwFirstFailure();
     }
 
     /** Record indices by shard, groups in the order of their first record, records in their order. */
@@ -190,7 +194,11 @@ public class BatchProcessing {
                         groupFailure.toString());
             }
         }
-        indices.forEach(run::processAlone);
+        for (int index : indices) {
+            if (!run.processAlone(index)) {
+                return;
+            }
+        }
     }
 
     private void processPart(Run run, int shard, List<Integer> part, BatchLock lock) {
@@ -208,7 +216,11 @@ public class BatchProcessing {
                         batchFailure.toString());
             }
         }
-        part.forEach(run::processAlone);
+        for (int index : part) {
+            if (!run.processAlone(index)) {
+                return;
+            }
+        }
     }
 
     /** One received batch: its records, which are done, and the per-record steps. */
@@ -217,6 +229,10 @@ public class BatchProcessing {
         final RecordHandler handler;
         final int[] shard;
         final boolean[] done;
+        /** Groups (shards, or MULTI_SHARD) with a failed record: their later records are left for the retry. */
+        final Set<Integer> failedGroups = new HashSet<>();
+        int firstFailure = -1;
+        RuntimeException firstCause;
 
         Run(List<ConsumerRecord<String, String>> records, RecordHandler handler, RecordShard shardOf) {
             this.records = records;
@@ -228,22 +244,36 @@ public class BatchProcessing {
             }
         }
 
-        /** The record in its own transaction (or none, for a multi-shard step). */
-        void processAlone(int index) {
+        /** The record in its own transaction (or none, for a multi-shard step). @return false if it failed or was skipped */
+        boolean processAlone(int index) {
+            if (failed(shard[index])) {
+                return false;
+            }
             try {
                 runOne(index);
+                return true;
             } catch (RuntimeException exception) {
-                // records before it (other shards' groups) must be done before the error handler commits their offsets
-                for (int earlier = 0; earlier < index; earlier++) {
-                    if (!done[earlier]) {
-                        try {
-                            runOne(earlier);
-                        } catch (RuntimeException earlierFailure) {
-                            throw failure(earlier, earlierFailure);
-                        }
-                    }
+                failedGroups.add(shard[index]);
+                if (firstFailure < 0 || index < firstFailure) {
+                    firstFailure = index;
+                    firstCause = exception;
                 }
-                throw failure(index, exception);
+                return false;
+            }
+        }
+
+        boolean failed(int group) {
+            return failedGroups.contains(group);
+        }
+
+        /**
+         * After every group had its turn: the first failed record is reported. Every record before it is done (its own
+         * group up to it, the other groups wholly or up to their own later failure); done records after it come again
+         * and are skipped as duplicates.
+         */
+        void throwFirstFailure() {
+            if (firstFailure >= 0) {
+                throw failure(firstFailure, firstCause);
             }
         }
 

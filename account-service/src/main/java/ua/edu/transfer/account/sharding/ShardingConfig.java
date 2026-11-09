@@ -36,8 +36,9 @@ import java.util.List;
  *       (spring.datasource.hikari.* applies to each);</li>
  *   <li>Flyway migrates every shard (same schema everywhere);</li>
  *   <li>methods with a {@link ShardKey} parameter run on that account's shard;</li>
- *   <li>outbox publishing and cleanups run per shard ({@link ShardedOutboxPublishers}); the common single-database
- *       OutboxPublisher and ProcessedMessageCleanup are off.</li>
+ *   <li>outbox publishing, cleanups and outbox metrics run per shard ({@link ShardedOutboxPublishers},
+ *       {@link ShardedOutboxMetrics}); the common single-database OutboxPublisher, ProcessedMessageCleanup and
+ *       OutboxMetrics are off.</li>
  * </ul>
  */
 @Configuration(proxyBeanMethods = false)
@@ -71,6 +72,11 @@ public class ShardingConfig {
         DefaultPointcutAdvisor advisor = new DefaultPointcutAdvisor(ShardKeyInterceptor.POINTCUT, new ShardKeyInterceptor(shards));
         advisor.setOrder(Ordered.HIGHEST_PRECEDENCE);
         return advisor;
+    }
+
+    @Bean
+    ShardedOutboxMetrics shardedOutboxMetrics(Shards shards, JdbcTemplate jdbc) {
+        return new ShardedOutboxMetrics(shards, jdbc);
     }
 
     @Bean

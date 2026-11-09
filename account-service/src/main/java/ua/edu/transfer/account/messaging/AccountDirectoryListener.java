@@ -60,6 +60,19 @@ public class AccountDirectoryListener {
         if (events.isEmpty()) {
             return;
         }
-        shards.forEach(shard -> shards.run(shard, () -> tx.executeWithoutResult(status -> events.forEach(directory::apply))));
+        // every shard gets the batch even when one of them fails; the batch is then retried (the upsert is idempotent),
+        // so a shard that is down does not keep the directory of the others behind
+        RuntimeException firstFailure = null;
+        for (int shard = 0; shard < shards.count(); shard++) {
+            try {
+                shards.run(shard, () -> tx.executeWithoutResult(status -> events.forEach(directory::apply)));
+            } catch (RuntimeException exception) {
+                log.warn("Account directory of shard {} not updated, will retry: {}", shard, exception.toString());
+                firstFailure = firstFailure == null ? exception : firstFailure;
+            }
+        }
+        if (firstFailure != null) {
+            throw firstFailure;
+        }
     }
 }
