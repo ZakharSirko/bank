@@ -1,5 +1,7 @@
 package ua.edu.transfer.account.service;
 
+import ua.edu.transfer.account.sharding.ShardKey;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -27,6 +29,7 @@ import java.util.UUID;
  * Deposits (OPERATOR/ADMIN). One transaction: balance, deposit row, CREDIT booking and the history event (category
  * DEPOSIT) in the outbox; the account is evicted from the cache after the commit. Idempotent like transfers: the same
  * Idempotency-Key of the same operator with the same body returns the existing deposit, with another body 409.
+ * With sharding the key is unique per shard of the account (a retry targets the same account, hence the same shard).
  */
 @Service
 public class DepositService {
@@ -47,7 +50,7 @@ public class DepositService {
     }
 
     @Transactional
-    public Result deposit(UUID accountId, UUID operatorId, String idempotencyKey, DepositRequest request) {
+    public Result deposit(@ShardKey UUID accountId, UUID operatorId, String idempotencyKey, DepositRequest request) {
         if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > 100) {
             throw new InvalidRequestException("Idempotency-Key header is required (1..100 characters)");
         }

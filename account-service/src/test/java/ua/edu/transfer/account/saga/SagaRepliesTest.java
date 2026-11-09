@@ -22,7 +22,8 @@ class SagaRepliesTest {
 
     private final OutboxService outbox = mock(OutboxService.class);
     private final SagaReplies replies = new SagaReplies(outbox,
-            new TopicProperties("account.commands", "account.replies", "transaction.events", "transfer.choreography"),
+            new TopicProperties("account.commands", "account.replies", "transaction.events", "transfer.choreography",
+                    "account.credits"),
             Duration.ofMillis(300));
 
     private static AccountCommand command(UUID commandId, UUID transferId) {

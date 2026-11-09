@@ -1,5 +1,7 @@
 package ua.edu.transfer.account.saga;
 
+import ua.edu.transfer.account.sharding.Shards;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -43,17 +45,19 @@ public class CreditFolder {
     private final TransactionTemplate tx;
     private final CreditMode mode;
     private final int batch;
+    private final Shards shards;
 
     public CreditFolder(JdbcTemplate jdbc, AccountRepository accounts, LedgerBooking booking,
                         PlatformTransactionManager transactionManager,
                         @Value("${app.credits.mode:DIRECT}") CreditMode mode,
-                        @Value("${app.credits.fold-batch:500}") int batch) {
+                        @Value("${app.credits.fold-batch:500}") int batch, Shards shards) {
         this.jdbc = jdbc;
         this.accounts = accounts;
         this.booking = booking;
         this.tx = new TransactionTemplate(transactionManager);
         this.mode = mode;
         this.batch = batch;
+        this.shards = shards;
     }
 
     @Scheduled(fixedDelayString = "${app.credits.fold-interval-ms:100}")
@@ -68,8 +72,19 @@ public class CreditFolder {
         }
     }
 
-    /** Folds everything that can be taken now (also "fold everything" for tests). @return number of applied bookings */
+    /**
+     * Folds everything that can be taken now, in every shard (also "fold everything" for tests).
+     * @return number of applied bookings
+     */
     public int foldAll() {
+        int total = 0;
+        for (int shard = 0; shard < shards.count(); shard++) {
+            total += shards.call(shard, this::foldShard);
+        }
+        return total;
+    }
+
+    private int foldShard() {
         int total = 0;
         for (int pass = 0; pass < MAX_PASSES; pass++) {
             Integer folded = tx.execute(status -> foldOnce());

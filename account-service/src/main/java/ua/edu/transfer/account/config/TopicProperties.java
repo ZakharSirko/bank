@@ -8,6 +8,8 @@ public record TopicProperties(
         String accountCommands,
         String accountReplies,
         String transactionEvents,
-        String choreography
+        String choreography,
+        // v3 asynchronous credits between shards (app.saga.settle-mode): credits and their returns
+        String accountCredits
 ) {
 }

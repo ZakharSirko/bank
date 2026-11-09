@@ -12,6 +12,8 @@ import ua.edu.transfer.account.saga.AccountCommand;
 import ua.edu.transfer.account.saga.AccountCommandHandler;
 import ua.edu.transfer.account.saga.BatchRowLocks;
 import ua.edu.transfer.account.saga.ChoreographyEvent;
+import ua.edu.transfer.account.saga.CommandRouting;
+import ua.edu.transfer.account.saga.CrossShardCredit;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -41,19 +43,33 @@ public class ChoreographyListener {
     private final ObjectMapper mapper;
     private final BatchProcessing batch;
     private final BatchRowLocks locks;
+    private final CommandRouting routing;
+    private final CrossShardCredit crossShardCredit;
 
     public ChoreographyListener(AccountCommandHandler handler, ObjectMapper mapper, BatchProcessing batch,
-                                BatchRowLocks locks) {
+                                BatchRowLocks locks, CommandRouting routing, CrossShardCredit crossShardCredit) {
         this.handler = handler;
         this.mapper = mapper;
         this.batch = batch;
         this.locks = locks;
+        this.routing = routing;
+        this.crossShardCredit = crossShardCredit;
     }
 
     @KafkaListener(topics = "${app.kafka.topics.choreography}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
             autoStartup = "${app.kafka.saga-listener.enabled:true}")
     public void onEvents(List<ConsumerRecord<String, String>> records) {
-        batch.process(records, this::accountsOf, this::lockRows, this::onEvent);
+        batch.process(records, this::shardOf, this::accountsOf, this::lockRows, this::onEvent);
+    }
+
+    /** The shard of the event's step (sharding); shard 0 when it is not ours or does not parse. */
+    int shardOf(ConsumerRecord<String, String> record) {
+        try {
+            ChoreographyEvent event = mapper.readValue(record.value(), ChoreographyEvent.class);
+            return complete(event) ? command(event).map(routing::shardOf).orElse(0) : 0;
+        } catch (JsonProcessingException | RuntimeException exception) {
+            return 0;
+        }
     }
 
     /** Accounts the event's step will lock (sub-batch budget); empty when the event is not ours or does not parse. */
@@ -93,7 +109,9 @@ public class ChoreographyListener {
             throw new IllegalArgumentException("Incomplete choreography event " + event.eventType()); // -> DLT
         }
         AccountCommand command = command(event).orElseThrow();
-        var result = handler.handle(command, AccountCommandHandler.Channel.CHOREOGRAPHY);
+        var result = routing.crossShard(command)
+                ? crossShardCredit.credit(command, AccountCommandHandler.Channel.CHOREOGRAPHY)
+                : handler.handle(command, AccountCommandHandler.Channel.CHOREOGRAPHY);
         log.debug("Choreography {} -> {} for transfer {}: {}", event.eventType(), command.commandType(), event.transferId(), result);
     }
 

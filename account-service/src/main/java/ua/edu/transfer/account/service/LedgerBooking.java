@@ -31,14 +31,16 @@ public class LedgerBooking {
     private final OutboxService outbox;
     private final TopicProperties topics;
     private final CacheManager cacheManager;
+    private final AccountDirectory directory;
 
     public LedgerBooking(AccountRepository accounts, LedgerEntryRepository ledger, OutboxService outbox,
-                         TopicProperties topics, CacheManager cacheManager) {
+                         TopicProperties topics, CacheManager cacheManager, AccountDirectory directory) {
         this.accounts = accounts;
         this.ledger = ledger;
         this.outbox = outbox;
         this.topics = topics;
         this.cacheManager = cacheManager;
+        this.directory = directory;
     }
 
     /**
@@ -68,10 +70,14 @@ public class LedgerBooking {
         BigDecimal amount = entry.getAmount();
         evict(account.getId());
 
+        // a counterparty in another shard: from the account directory
         TransactionBookedEvent.Counterparty counterparty = counterpartyAccountId == null ? null
                 : accounts.findById(counterpartyAccountId)
                         .map(counterpartyAccount -> new TransactionBookedEvent.Counterparty(
                                 counterpartyAccount.getName(), counterpartyAccount.getIban(), null))
+                        .or(() -> directory.find(counterpartyAccountId)
+                                .map(directoryEntry -> new TransactionBookedEvent.Counterparty(directoryEntry.name(),
+                                        directoryEntry.iban(), null)))
                         .orElse(null);
         UUID eventId = UUID.nameUUIDFromBytes(("booking:" + reference + ":" + account.getId() + ":" + direction)
                 .getBytes(StandardCharsets.UTF_8));

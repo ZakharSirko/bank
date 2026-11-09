@@ -9,11 +9,14 @@ import org.springframework.kafka.listener.BatchListenerFailedException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import ua.edu.transfer.account.sharding.Shards;
 
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -31,28 +34,45 @@ import java.util.UUID;
  * so batches of other partitions wait less on shared (hot) accounts, at the cost of more commits. Record order is kept:
  * sub-batches run one after another on the same thread.
  * <p>
+ * <b>Shards</b> (with sharding, {@link RecordShard}): a transaction belongs to one shard's database, so the records are
+ * first grouped by shard (keeping their order within a group; records whose order matters - steps on one account or one
+ * transfer - are in the same shard), and each group is split by the budget as above. A record whose step spans shards
+ * ({@link #MULTI_SHARD}) runs alone and outside any transaction: its step orchestrates its own per-shard transactions.
+ * Without sharding every record is in shard 0 and nothing changes.
+ * <p>
  * If any record fails, the (sub-)batch transaction rolls back completely and its records are processed one by one, each
  * in its own transaction. Successful ones commit; the first failing one throws {@link BatchListenerFailedException} with
  * its index in the whole received batch, so the error handler commits offsets before it and retries (or dead-letters)
- * only that record.
+ * only that record. With groups the records before that index that are not done yet (other shards) are processed first,
+ * so the index is exactly the first record not processed; records after it that are done come again and are skipped
+ * as duplicates.
  */
 @Component
 public class BatchProcessing {
 
     private static final Logger log = LoggerFactory.getLogger(BatchProcessing.class);
 
+    /** The record's step spans shards: processed alone, outside a batch transaction. */
+    public static final int MULTI_SHARD = -1;
+
     private final TransactionTemplate tx;
     private final int maxDistinctAccounts;
+    private final Shards shards;
 
     public BatchProcessing(PlatformTransactionManager transactionManager) {
         this(transactionManager, 0);
     }
 
+    public BatchProcessing(PlatformTransactionManager transactionManager, int maxDistinctAccounts) {
+        this(transactionManager, maxDistinctAccounts, Shards.single());
+    }
+
     @Autowired
     public BatchProcessing(PlatformTransactionManager transactionManager,
-                           @Value("${app.saga.batch.max-distinct-accounts:0}") int maxDistinctAccounts) {
+                           @Value("${app.saga.batch.max-distinct-accounts:0}") int maxDistinctAccounts, Shards shards) {
         this.tx = new TransactionTemplate(transactionManager);
         this.maxDistinctAccounts = maxDistinctAccounts;
+        this.shards = shards;
     }
 
     @FunctionalInterface
@@ -72,31 +92,66 @@ public class BatchProcessing {
         Collection<UUID> of(ConsumerRecord<String, String> record);
     }
 
+    /** The shard whose database the record's step uses, or {@link #MULTI_SHARD}. */
+    @FunctionalInterface
+    public interface RecordShard {
+        int of(ConsumerRecord<String, String> record);
+    }
+
     public void process(List<ConsumerRecord<String, String>> records, BatchLock lock, RecordHandler handler) {
         process(records, record -> List.of(), lock, handler);
     }
 
     public void process(List<ConsumerRecord<String, String>> records, RecordAccounts accounts, BatchLock lock,
                         RecordHandler handler) {
-        int offset = 0;
-        for (List<ConsumerRecord<String, String>> part : split(records, accounts)) {
-            processPart(part, offset, lock, handler);
-            offset += part.size();
+        process(records, record -> 0, accounts, lock, handler);
+    }
+
+    public void process(List<ConsumerRecord<String, String>> records, RecordShard shardOf, RecordAccounts accounts,
+                        BatchLock lock, RecordHandler handler) {
+        Run run = new Run(records, handler, shardOf);
+        for (Map.Entry<Integer, List<Integer>> group : groups(records, run.shard).entrySet()) {
+            int shard = group.getKey();
+            if (shard == MULTI_SHARD) {
+                group.getValue().forEach(run::processAlone);
+                continue;
+            }
+            for (List<Integer> part : split(group.getValue(), records, accounts)) {
+                processPart(run, shard, part, lock);
+            }
         }
+    }
+
+    /** Record indices by shard, groups in the order of their first record, records in their order. */
+    private static Map<Integer, List<Integer>> groups(List<ConsumerRecord<String, String>> records, int[] shard) {
+        Map<Integer, List<Integer>> groups = new LinkedHashMap<>();
+        for (int index = 0; index < records.size(); index++) {
+            groups.computeIfAbsent(shard[index], key -> new ArrayList<>()).add(index);
+        }
+        return groups;
     }
 
     /**
      * Sub-batches in record order: a new one starts when the next record would push the account count over the budget.
      */
     List<List<ConsumerRecord<String, String>>> split(List<ConsumerRecord<String, String>> records, RecordAccounts accounts) {
-        if (maxDistinctAccounts <= 0 || records.size() <= 1) {
-            return List.of(records);
+        List<Integer> all = new ArrayList<>();
+        for (int index = 0; index < records.size(); index++) {
+            all.add(index);
         }
-        List<List<ConsumerRecord<String, String>>> parts = new ArrayList<>();
-        List<ConsumerRecord<String, String>> current = new ArrayList<>();
+        return split(all, records, accounts).stream().map(part -> part.stream().map(records::get).toList()).toList();
+    }
+
+    private List<List<Integer>> split(List<Integer> indices, List<ConsumerRecord<String, String>> records,
+                                      RecordAccounts accounts) {
+        if (maxDistinctAccounts <= 0 || indices.size() <= 1) {
+            return List.of(indices);
+        }
+        List<List<Integer>> parts = new ArrayList<>();
+        List<Integer> current = new ArrayList<>();
         Set<UUID> seen = new HashSet<>();
-        for (ConsumerRecord<String, String> record : records) {
-            Collection<UUID> own = accounts.of(record);
+        for (int index : indices) {
+            Collection<UUID> own = accounts.of(records.get(index));
             Set<UUID> union = new HashSet<>(seen);
             union.addAll(own);
             if (!current.isEmpty() && union.size() > maxDistinctAccounts) {
@@ -104,39 +159,85 @@ public class BatchProcessing {
                 current = new ArrayList<>();
                 union = new HashSet<>(own);
             }
-            current.add(record);
+            current.add(index);
             seen = union;
         }
         parts.add(current);
         return parts;
     }
 
-    private void processPart(List<ConsumerRecord<String, String>> records, int offset, BatchLock lock,
-                             RecordHandler handler) {
-        if (records.size() > 1) {
+    private void processPart(Run run, int shard, List<Integer> part, BatchLock lock) {
+        if (part.size() > 1) {
+            List<ConsumerRecord<String, String>> partRecords = part.stream().map(run.records::get).toList();
             try {
-                tx.executeWithoutResult(status -> {
-                    lock.lock(records);
-                    records.forEach(record -> run(handler, record));
-                });
+                shards.run(shard, () -> tx.executeWithoutResult(status -> {
+                    lock.lock(partRecords);
+                    partRecords.forEach(record -> handle(run.handler, record));
+                }));
+                part.forEach(index -> run.done[index] = true);
                 return;
             } catch (RuntimeException batchFailure) {
-                log.debug("Batch of {} records rolled back ({}), processing them one by one", records.size(),
+                log.debug("Batch of {} records rolled back ({}), processing them one by one", part.size(),
                         batchFailure.toString());
             }
         }
-        for (int index = 0; index < records.size(); index++) {
-            ConsumerRecord<String, String> record = records.get(index);
-            try {
-                tx.executeWithoutResult(status -> run(handler, record));
-            } catch (RuntimeException exception) {
-                throw new BatchListenerFailedException("Record " + record.topic() + "-" + record.partition() + "@"
-                        + record.offset() + " failed", unwrap(exception), offset + index);
+        part.forEach(run::processAlone);
+    }
+
+    /** One received batch: its records, which are done, and the per-record steps. */
+    private final class Run {
+        final List<ConsumerRecord<String, String>> records;
+        final RecordHandler handler;
+        final int[] shard;
+        final boolean[] done;
+
+        Run(List<ConsumerRecord<String, String>> records, RecordHandler handler, RecordShard shardOf) {
+            this.records = records;
+            this.handler = handler;
+            this.shard = new int[records.size()];
+            this.done = new boolean[records.size()];
+            for (int index = 0; index < records.size(); index++) {
+                shard[index] = shards.enabled() ? shardOf.of(records.get(index)) : 0;
             }
+        }
+
+        /** The record in its own transaction (or none, for a multi-shard step). */
+        void processAlone(int index) {
+            try {
+                runOne(index);
+            } catch (RuntimeException exception) {
+                // records before it (other shards' groups) must be done before the error handler commits their offsets
+                for (int earlier = 0; earlier < index; earlier++) {
+                    if (!done[earlier]) {
+                        try {
+                            runOne(earlier);
+                        } catch (RuntimeException earlierFailure) {
+                            throw failure(earlier, earlierFailure);
+                        }
+                    }
+                }
+                throw failure(index, exception);
+            }
+        }
+
+        private void runOne(int index) {
+            ConsumerRecord<String, String> record = records.get(index);
+            if (shard[index] == MULTI_SHARD) {
+                handle(handler, record);
+            } else {
+                shards.run(shard[index], () -> tx.executeWithoutResult(status -> handle(handler, record)));
+            }
+            done[index] = true;
+        }
+
+        private BatchListenerFailedException failure(int index, RuntimeException exception) {
+            ConsumerRecord<String, String> record = records.get(index);
+            return new BatchListenerFailedException("Record " + record.topic() + "-" + record.partition() + "@"
+                    + record.offset() + " failed", unwrap(exception), index);
         }
     }
 
-    private static void run(RecordHandler handler, ConsumerRecord<String, String> record) {
+    private static void handle(RecordHandler handler, ConsumerRecord<String, String> record) {
         try {
             handler.handle(record);
         } catch (RuntimeException exception) {

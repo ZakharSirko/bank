@@ -85,8 +85,14 @@ public class Account {
 
     public static Account open(UUID ownerId, String iban, CurrencyCode currency,
                                String name, BigDecimal dailyLimit) {
+        return open(UUID.randomUUID(), ownerId, iban, currency, name, dailyLimit);
+    }
+
+    /** With an id chosen beforehand: with sharding the id picks the database the account is created in. */
+    public static Account open(UUID id, UUID ownerId, String iban, CurrencyCode currency,
+                               String name, BigDecimal dailyLimit) {
         Account account = new Account();
-        account.id = UUID.randomUUID();
+        account.id = id;
         account.ownerId = ownerId;
         account.iban = iban;
         account.currency = currency;

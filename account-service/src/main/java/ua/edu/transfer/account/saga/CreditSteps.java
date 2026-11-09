@@ -14,6 +14,8 @@ import ua.edu.transfer.account.repository.LedgerEntryRepository;
 import ua.edu.transfer.account.saga.AccountCommandHandler.Channel;
 import ua.edu.transfer.account.service.AccountStatusGuard;
 import ua.edu.transfer.account.service.LedgerBooking;
+import ua.edu.transfer.account.sharding.Shards;
+import ua.edu.transfer.common.messaging.ProcessedMessageStore;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -35,10 +37,16 @@ class CreditSteps {
     private final AccountStatusGuard statusGuard;
     private final SagaReplies replies;
     private final CreditMode creditMode;
+    private final SettleMode settleMode;
+    private final AsyncCredits asyncCredits;
+    private final ProcessedMessageStore processed;
+    private final Shards shards;
 
     CreditSteps(AccountRepository accounts, FundReservationRepository reservations, LedgerEntryRepository ledger,
                 LedgerBooking booking, AccountStatusGuard statusGuard, SagaReplies replies,
-                @Value("${app.credits.mode:DIRECT}") CreditMode creditMode) {
+                @Value("${app.credits.mode:DIRECT}") CreditMode creditMode,
+                @Value("${app.saga.settle-mode:ATOMIC}") SettleMode settleMode, AsyncCredits asyncCredits,
+                ProcessedMessageStore processed, Shards shards) {
         this.accounts = accounts;
         this.reservations = reservations;
         this.ledger = ledger;
@@ -46,6 +54,10 @@ class CreditSteps {
         this.statusGuard = statusGuard;
         this.replies = replies;
         this.creditMode = creditMode;
+        this.settleMode = settleMode;
+        this.asyncCredits = asyncCredits;
+        this.processed = processed;
+        this.shards = shards;
     }
 
     /** Credits the beneficiary. Idempotent per transfer: a repeated credit (e.g. after manual completion) does not double it. */
@@ -116,6 +128,9 @@ class CreditSteps {
         UUID destinationId = command.destinationAccountId();
         if (destinationId == null) {
             return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_FOUND");
+        }
+        if (settleMode == SettleMode.ASYNC_CREDIT || !shards.sameShard(sourceId, destinationId)) {
+            return asyncCredits.settle(command, channel, sourceId, destinationId);
         }
         if (creditMode == CreditMode.DEFERRED) {
             return settleDeferred(command, channel, sourceId, destinationId);
@@ -191,5 +206,84 @@ class CreditSteps {
         fundReservation.confirm();
         booking.book(from, command.transferId(), LedgerEntry.Direction.DEBIT, fundReservation.getAmount(), to.getId(), "TRANSFER");
         return replies.reply(command, channel, SagaReplyType.SETTLED, null);
+    }
+
+    // ---- v1/v2 credit with the beneficiary in another shard (CrossShardCredit runs these steps in order) ----
+
+    /** What the beneficiary's shard did: a result (committed), or a refusal (rolled back, answered by the sender's shard). */
+    record DestinationOutcome(CommandResult result, String refusal) {
+    }
+
+    /**
+     * Step 1, sender's shard: claims the credit on the reservation, committed before anything is booked in the other
+     * shard, so the reservation cannot be released while the credit may exist. null: claimed, go on.
+     */
+    CommandResult claimCredit(AccountCommand command, Channel channel) {
+        if (processed.isProcessed(AccountCommandHandler.CONSUMER, command.commandId())) {
+            return CommandResult.of(CommandResult.Status.DUPLICATE); // refused earlier: the reply is out
+        }
+        Optional<FundReservation> reservation = reservations.lockById(command.transferId());
+        if (reservation.isEmpty() || reservation.get().getStatus() == FundReservation.Status.RELEASED) {
+            if (!processed.markProcessed(AccountCommandHandler.CONSUMER, command.commandId())) {
+                return CommandResult.of(CommandResult.Status.DUPLICATE);
+            }
+            return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "NO_ACTIVE_RESERVATION");
+        }
+        reservation.get().claimCredit();
+        return null;
+    }
+
+    /** Step 2, sender's shard: the claimed reservation, locked for the rest of the command (empty: answered already). */
+    Optional<FundReservation> lockClaimed(AccountCommand command) {
+        if (processed.isProcessed(AccountCommandHandler.CONSUMER, command.commandId())) {
+            return Optional.empty();
+        }
+        return reservations.lockById(command.transferId());
+    }
+
+    /**
+     * Step 3, beneficiary's shard (its own transaction while the sender's shard holds the reservation): the checks and
+     * booking of a local credit, and the reply. A refusal is only returned: the caller rolls this transaction back and
+     * the sender's shard answers it, clearing the claim in the same commit.
+     */
+    DestinationOutcome creditClaimed(AccountCommand command, Channel channel) {
+        if (!processed.markProcessed(AccountCommandHandler.CONSUMER, command.commandId())) {
+            return new DestinationOutcome(CommandResult.of(CommandResult.Status.DUPLICATE), null);
+        }
+        if (ledger.hasBooking(command.transferId(), LedgerEntry.Direction.CREDIT)) {
+            return new DestinationOutcome(replies.reply(command, channel, SagaReplyType.CREDITED, null), null);
+        }
+        Optional<Account> found;
+        if (creditMode == CreditMode.DEFERRED) {
+            statusGuard.sharedForCredit(command.accountId());
+            found = accounts.findById(command.accountId());
+        } else {
+            found = accounts.lockById(command.accountId());
+        }
+        String refusal = found.isEmpty() ? "BENEFICIARY_NOT_FOUND"
+                : found.get().getStatus() != AccountStatus.ACTIVE ? "BENEFICIARY_NOT_ACTIVE"
+                : found.get().getCurrency() != command.amount().currency() ? "CURRENCY_MISMATCH" : null;
+        if (refusal != null) {
+            return new DestinationOutcome(null, refusal);
+        }
+        Account account = found.get();
+        if (creditMode == CreditMode.DEFERRED) {
+            booking.bookPendingCredit(account, command.transferId(), command.amount().value(), command.sourceAccountId(),
+                    "TRANSFER");
+        } else {
+            account.credit(command.amount().value());
+            booking.book(account, command.transferId(), LedgerEntry.Direction.CREDIT, command.amount().value(),
+                    command.sourceAccountId(), "TRANSFER");
+        }
+        return new DestinationOutcome(replies.reply(command, channel, SagaReplyType.CREDITED, null), null);
+    }
+
+    /** Step 4, sender's shard, only after a refusal: the claim is cleared and the refusal answered in one commit. */
+    CommandResult refuseClaimed(AccountCommand command, Channel channel, FundReservation reservation, String reason) {
+        reservation.unclaimCredit();
+        if (!processed.markProcessed(AccountCommandHandler.CONSUMER, command.commandId())) {
+            return CommandResult.of(CommandResult.Status.DUPLICATE);
+        }
+        return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, reason);
     }
 }

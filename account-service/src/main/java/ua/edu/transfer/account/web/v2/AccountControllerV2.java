@@ -14,6 +14,7 @@ import ua.edu.transfer.account.dto.AccountResponseV2;
 import ua.edu.transfer.common.web.PageResponse;
 import ua.edu.transfer.account.mapper.AccountMapper;
 import ua.edu.transfer.account.security.AccountAccess;
+import ua.edu.transfer.account.service.AccountSearch;
 import ua.edu.transfer.account.service.AccountService;
 
 import java.util.UUID;
@@ -25,10 +26,12 @@ import java.util.UUID;
 public class AccountControllerV2 {
 
     private final AccountService service;
+    private final AccountSearch search;
     private final AccountAccess access;
 
-    public AccountControllerV2(AccountService service, AccountAccess access) {
+    public AccountControllerV2(AccountService service, AccountSearch search, AccountAccess access) {
         this.service = service;
+        this.search = search;
         this.access = access;
     }
 
@@ -46,7 +49,7 @@ public class AccountControllerV2 {
             @ParameterObject @PageableDefault(size = 20, sort = "createdAt",
                     direction = Sort.Direction.DESC) Pageable pageable,
             Authentication authentication) {
-        return PageResponse.from(service.search(access.restrict(filter, authentication), pageable)
+        return PageResponse.from(search.search(access.restrict(filter, authentication), pageable)
                 .map(AccountMapper::toV2));
     }
 }

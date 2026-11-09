@@ -4,7 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -22,7 +22,8 @@ import java.time.Instant;
  * topic retention. Deletes in chunks so no long transaction holds locks on a big table; processed_at is indexed.
  */
 @Component
-@ConditionalOnProperty(name = "app.processed-messages.cleanup.enabled", havingValue = "true", matchIfMissing = true)
+// a sharded service (app.sharding.enabled) cleans every shard database itself
+@ConditionalOnExpression("${app.processed-messages.cleanup.enabled:true} and !${app.sharding.enabled:false}")
 public class ProcessedMessageCleanup {
 
     private static final Logger log = LoggerFactory.getLogger(ProcessedMessageCleanup.class);

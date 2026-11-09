@@ -15,6 +15,8 @@ import ua.edu.transfer.account.saga.AccountCommand;
 import ua.edu.transfer.account.saga.AccountCommandHandler;
 import ua.edu.transfer.account.saga.BatchRowLocks;
 import ua.edu.transfer.account.saga.CommandResult;
+import ua.edu.transfer.account.saga.CommandRouting;
+import ua.edu.transfer.account.saga.CrossShardCredit;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -37,20 +39,34 @@ public class AccountCommandListener {
     private final Validator validator;
     private final BatchProcessing batch;
     private final BatchRowLocks locks;
+    private final CommandRouting routing;
+    private final CrossShardCredit crossShardCredit;
 
     public AccountCommandListener(AccountCommandHandler handler, ObjectMapper mapper, Validator validator,
-                                  BatchProcessing batch, BatchRowLocks locks) {
+                                  BatchProcessing batch, BatchRowLocks locks, CommandRouting routing,
+                                  CrossShardCredit crossShardCredit) {
         this.handler = handler;
         this.mapper = mapper;
         this.validator = validator;
         this.batch = batch;
         this.locks = locks;
+        this.routing = routing;
+        this.crossShardCredit = crossShardCredit;
     }
 
     @KafkaListener(topics = "${app.kafka.topics.account-commands}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
             autoStartup = "${app.kafka.saga-listener.enabled:true}")
     public void onCommands(List<ConsumerRecord<String, String>> records) {
-        batch.process(records, this::accountsOf, this::lockRows, this::onCommand);
+        batch.process(records, this::shardOf, this::accountsOf, this::lockRows, this::onCommand);
+    }
+
+    /** The shard the command runs in (sharding); shard 0 for a record that does not parse (it is rejected there). */
+    int shardOf(ConsumerRecord<String, String> record) {
+        try {
+            return routing.shardOf(mapper.readValue(record.value(), AccountCommand.class));
+        } catch (JsonProcessingException | RuntimeException exception) {
+            return 0;
+        }
     }
 
     /** Accounts the record will lock (sub-batch budget); empty for a record that does not parse. */
@@ -83,7 +99,9 @@ public class AccountCommandListener {
             throw new ConstraintViolationException(violations); // poison message -> straight to the DLT
         }
 
-        CommandResult result = handler.handle(command);
+        CommandResult result = routing.crossShard(command)
+                ? crossShardCredit.credit(command, AccountCommandHandler.Channel.ORCHESTRATION)
+                : handler.handle(command);
         log.debug("{} {} (partition={}, offset={}) -> {}", command.commandType(), command.commandId(),
                 record.partition(), record.offset(), result);
     }

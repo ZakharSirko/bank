@@ -27,4 +27,12 @@ public class ProcessedMessageStore {
                 ON CONFLICT (consumer, message_id) DO NOTHING
                 """, consumer, messageId) == 1;
     }
+
+    /** Whether the message was already processed (a read; the guarantee is still {@link #markProcessed}). */
+    public boolean isProcessed(String consumer, UUID messageId) {
+        Boolean found = jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM processed_messages WHERE consumer = ? AND message_id = ?)",
+                Boolean.class, consumer, messageId);
+        return Boolean.TRUE.equals(found);
+    }
 }

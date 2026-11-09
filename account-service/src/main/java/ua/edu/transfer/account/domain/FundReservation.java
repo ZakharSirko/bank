@@ -44,6 +44,13 @@ public class FundReservation {
     @Version
     private Long version;
 
+    /**
+     * A credit of this transfer on another shard was started (v1/v2 with sharding): set before the credit is booked
+     * there, cleared only when that credit was refused. A claimed reservation cannot be released; the debit is allowed.
+     */
+    @Column(name = "credit_claimed_at")
+    private Instant creditClaimedAt;
+
     protected FundReservation() {
     }
 
@@ -71,6 +78,24 @@ public class FundReservation {
 
     public void release() {
         moveTo(Status.RELEASED);
+    }
+
+    public void claimCredit() {
+        if (creditClaimedAt == null) {
+            creditClaimedAt = Instant.now();
+            updatedAt = creditClaimedAt;
+        }
+    }
+
+    public void unclaimCredit() {
+        if (creditClaimedAt != null) {
+            creditClaimedAt = null;
+            updatedAt = Instant.now();
+        }
+    }
+
+    public boolean isCreditClaimed() {
+        return creditClaimedAt != null;
     }
 
     private void moveTo(Status target) {

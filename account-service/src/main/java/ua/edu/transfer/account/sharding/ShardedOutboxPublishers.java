@@ -1,0 +1,86 @@
+package ua.edu.transfer.account.sharding;
+
+import jakarta.annotation.PreDestroy;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.transaction.support.TransactionTemplate;
+import ua.edu.transfer.common.messaging.ProcessedMessageCleanup;
+import ua.edu.transfer.common.outbox.OutboxEnqueued;
+import ua.edu.transfer.common.outbox.OutboxPublisher;
+import ua.edu.transfer.common.outbox.OutboxStore;
+import ua.edu.transfer.common.outbox.OutboxTracing;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Sharding on: one outbox publisher per shard (each shard has its own outbox table, lanes and lane advisory locks), and
+ * the per-shard maintenance that the common single-database beans would otherwise do (they are off with sharding):
+ * purge of published outbox rows and of old processed_messages.
+ * <p>
+ * A commit wakes only the publisher of its own shard: the shard context is still set when the after-commit listener runs.
+ */
+public class ShardedOutboxPublishers {
+
+    private final Shards shards;
+    private final List<OutboxPublisher> publishers = new ArrayList<>();
+    private final List<TransactionTemplate> transactions = new ArrayList<>();
+    private final ProcessedMessageCleanup processedCleanup;
+
+    public ShardedOutboxPublishers(Shards shards, OutboxStore store, KafkaTemplate<String, String> kafka, OutboxTracing tracing,
+                                   PlatformTransactionManager transactionManager, JdbcTemplate jdbc, Settings settings) {
+        this.shards = shards;
+        for (int shard = 0; shard < shards.count(); shard++) {
+            PlatformTransactionManager bound = new ShardBoundTransactionManager(transactionManager, shard);
+            publishers.add(new OutboxPublisher(store, kafka, tracing, bound, settings.batchSize(), settings.maxBatchesPerRun(),
+                    settings.ackTimeout(), settings.lanes(), settings.retention()));
+            transactions.add(new TransactionTemplate(bound));
+        }
+        this.processedCleanup = new ProcessedMessageCleanup(jdbc, settings.processedRetention(), settings.processedBatch(),
+                Clock.systemUTC());
+    }
+
+    public record Settings(int batchSize, int maxBatchesPerRun, Duration ackTimeout, int lanes, Duration retention,
+                           Duration processedRetention, int processedBatch) {
+    }
+
+    @TransactionalEventListener
+    public void onEnqueued(OutboxEnqueued event) {
+        Integer shard = ShardContext.current();
+        if (shard != null) {
+            publishers.get(shard).onEnqueued(event);
+        } else {
+            publishers.forEach(publisher -> publisher.onEnqueued(event));
+        }
+    }
+
+    @Scheduled(fixedDelayString = "${outbox.publisher.poll-interval-ms:500}")
+    public void poll() {
+        publishers.forEach(OutboxPublisher::wakeUp);
+    }
+
+    @Scheduled(cron = "${outbox.publisher.purge-cron:0 0 * * * *}")
+    public void purgePublished() {
+        for (int shard = 0; shard < publishers.size(); shard++) {
+            OutboxPublisher publisher = publishers.get(shard);
+            transactions.get(shard).executeWithoutResult(status -> publisher.purgePublished());
+        }
+    }
+
+    @Scheduled(fixedDelayString = "${app.processed-messages.cleanup.interval:PT1H}", initialDelayString = "PT1M")
+    public void purgeProcessedMessages() {
+        shards.forEach(shard -> shards.run(shard, processedCleanup::purge));
+    }
+
+    @PreDestroy
+    public void stop() throws InterruptedException {
+        for (OutboxPublisher publisher : publishers) {
+            publisher.stop();
+        }
+    }
+}

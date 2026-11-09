@@ -19,6 +19,8 @@ import ua.edu.transfer.account.domain.Account;
 import ua.edu.transfer.account.dto.*;
 import ua.edu.transfer.account.mapper.AccountMapper;
 import ua.edu.transfer.account.security.AccountAccess;
+import ua.edu.transfer.account.service.AccountOpening;
+import ua.edu.transfer.account.service.AccountSearch;
 import ua.edu.transfer.account.service.AccountService;
 
 import java.net.URI;
@@ -34,10 +36,14 @@ import java.util.UUID;
 public class AccountControllerV1 {
 
     private final AccountService service;
+    private final AccountOpening opening;
+    private final AccountSearch search;
     private final AccountAccess access;
 
-    public AccountControllerV1(AccountService service, AccountAccess access) {
+    public AccountControllerV1(AccountService service, AccountOpening opening, AccountSearch search, AccountAccess access) {
         this.service = service;
+        this.opening = opening;
+        this.search = search;
         this.access = access;
     }
 
@@ -48,7 +54,7 @@ public class AccountControllerV1 {
     @ApiResponse(responseCode = "403", description = "A client may open accounts only for themselves (ownerId = token subject)")
     @PreAuthorize("@accountAccess.canOpenFor(#request.ownerId(), authentication)")
     public ResponseEntity<AccountResponse> create(@Valid @RequestBody CreateAccountRequest request) {
-        Account account = service.create(request);
+        Account account = opening.open(request);
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{id}").buildAndExpand(account.getId()).toUri();
         return ResponseEntity.created(location).body(AccountMapper.toV1(account));
@@ -73,7 +79,7 @@ public class AccountControllerV1 {
                     direction = Sort.Direction.DESC) Pageable pageable,
             Authentication authentication) {
         AccountFilter visible = access.restrict(filter, authentication); // a client sees only its own
-        return PageResponse.from(service.search(visible, pageable).map(AccountMapper::toV1));
+        return PageResponse.from(search.search(visible, pageable).map(AccountMapper::toV1));
     }
 
     @PutMapping("/{id}")

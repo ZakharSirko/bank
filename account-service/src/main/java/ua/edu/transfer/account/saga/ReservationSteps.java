@@ -112,7 +112,8 @@ class ReservationSteps {
             log.warn("Transfer {}: ConfirmDebit without active reservation ({})", command.transferId(), reason);
             return replies.reply(command, channel, SagaReplyType.DEBIT_FAILED, reason);
         }
-        if (!ledger.hasBooking(command.transferId(), LedgerEntry.Direction.CREDIT)) {
+        if (!reservation.get().isCreditClaimed()
+                && !ledger.hasBooking(command.transferId(), LedgerEntry.Direction.CREDIT)) {
             // a debit without the credit would destroy money: only after Credited (or manual reconciliation)
             log.warn("Transfer {}: ConfirmDebit before the beneficiary was credited", command.transferId());
             return replies.reply(command, channel, SagaReplyType.DEBIT_FAILED, "CREDIT_NOT_BOOKED");
@@ -137,8 +138,9 @@ class ReservationSteps {
             return replies.reply(command, channel, SagaReplyType.FUNDS_RELEASED, null);
         }
         FundReservation fundReservation = reservation.get();
-        if (fundReservation.getStatus() == FundReservation.Status.RESERVED && ledger.hasBooking(command.transferId(),
-                LedgerEntry.Direction.CREDIT)) {
+        // a claimed credit (beneficiary in another shard) counts as booked: it may already be there
+        if (fundReservation.getStatus() == FundReservation.Status.RESERVED && (fundReservation.isCreditClaimed()
+                || ledger.hasBooking(command.transferId(), LedgerEntry.Direction.CREDIT))) {
             // the beneficiary is credited: releasing would give the sender the money a second time
             log.warn("Transfer {}: ReleaseFunds after the beneficiary was credited", command.transferId());
             return replies.reply(command, channel, SagaReplyType.RELEASE_FAILED, "CREDIT_ALREADY_BOOKED");

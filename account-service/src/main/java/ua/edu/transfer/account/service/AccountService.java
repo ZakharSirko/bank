@@ -15,6 +15,7 @@ import ua.edu.transfer.account.outbox.OutboxService;
 import ua.edu.transfer.account.repository.AccountRepository;
 import ua.edu.transfer.account.repository.AccountSpecifications;
 import ua.edu.transfer.account.repository.LedgerEntryRepository;
+import ua.edu.transfer.account.sharding.ShardKey;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.CachePut;
 import org.springframework.cache.annotation.Cacheable;
@@ -46,9 +47,9 @@ public class AccountService {
 
     @CachePut(cacheNames = "accounts", key = "#result.id")
     @Transactional
-    public Account create(CreateAccountRequest req) {
-        Account account = Account.open(
-                req.ownerId(), IbanGenerator.next(),
+    public Account create(@ShardKey UUID id, String iban, CreateAccountRequest req) {
+        Account account = Account.open(id,
+                req.ownerId(), iban,
                 req.currency(), req.name(), req.dailyLimit());
         Account saved = repository.save(account);
         outbox.record("AccountOpened", saved);
@@ -56,7 +57,7 @@ public class AccountService {
     }
 
     @Cacheable(cacheNames = "accounts", key = "#p0")
-    public Account get(UUID id) {
+    public Account get(@ShardKey UUID id) {
         Account account = repository.findById(id)
                 .orElseThrow(() -> new AccountNotFoundException(id));
         account.setPendingCredits(ledger.sumPending(id));
@@ -87,7 +88,7 @@ public class AccountService {
 
     @CachePut(cacheNames = "accounts", key = "#p0")
     @Transactional
-    public Account update(UUID id, UpdateAccountRequest req) {
+    public Account update(@ShardKey UUID id, UpdateAccountRequest req) {
         Account account = get(id);
         account.updateDetails(req.name(), req.dailyLimit());
         outbox.record("AccountUpdated", account);             // +
@@ -96,7 +97,7 @@ public class AccountService {
 
     @CachePut(cacheNames = "accounts", key = "#p0")
     @Transactional
-    public Account changeStatus(UUID id, AccountStatus status) {
+    public Account changeStatus(@ShardKey UUID id, AccountStatus status) {
         Account account = lockForStatusChange(id);
         applyStatus(account, status);
         return account;
@@ -104,7 +105,10 @@ public class AccountService {
 
     @CacheEvict(cacheNames = "accounts", key = "#p0")
     @Transactional
-    public void close(UUID id) {lockForStatusChange(id).changeStatus(AccountStatus.CLOSED);}
+    public void close(@ShardKey UUID id) {
+        // published like any other status change (the account directory of the other shards learns about it)
+        applyStatus(lockForStatusChange(id), AccountStatus.CLOSED);
+    }
 
     /**
      * Status change: the account row, then the exclusive advisory lock, which waits for deferred credits in flight (they

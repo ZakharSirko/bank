@@ -14,6 +14,7 @@ import ua.edu.transfer.account.dto.DepositResponse;
 import ua.edu.transfer.account.dto.TransferStateResponse;
 import ua.edu.transfer.common.security.CurrentUser;
 import ua.edu.transfer.account.service.DepositService;
+import ua.edu.transfer.account.service.MoneyInvariant;
 import ua.edu.transfer.account.service.TransferStateService;
 
 import java.util.UUID;
@@ -27,10 +28,13 @@ public class AccountOperationsController {
 
     private final DepositService deposits;
     private final TransferStateService transferState;
+    private final MoneyInvariant moneyInvariant;
 
-    public AccountOperationsController(DepositService deposits, TransferStateService transferState) {
+    public AccountOperationsController(DepositService deposits, TransferStateService transferState,
+                                       MoneyInvariant moneyInvariant) {
         this.deposits = deposits;
         this.transferState = transferState;
+        this.moneyInvariant = moneyInvariant;
     }
 
     @PostMapping("/{id}/deposits")
@@ -53,5 +57,11 @@ public class AccountOperationsController {
     @Operation(summary = "Money movements of a transfer on the account side (reconciliation of ACTION_REQUIRED)")
     public TransferStateResponse transferState(@PathVariable UUID transferId) {
         return transferState.state(transferId);
+    }
+
+    @GetMapping("/money-invariant")
+    @Operation(summary = "Money invariant over all shards, with money in transit between them (exact when nothing is in flight)")
+    public MoneyInvariant.Result moneyInvariant() {
+        return moneyInvariant.check();
     }
 }

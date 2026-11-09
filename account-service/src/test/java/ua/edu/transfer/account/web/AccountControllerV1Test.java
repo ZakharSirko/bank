@@ -19,6 +19,8 @@ import ua.edu.transfer.account.domain.Account;
 import ua.edu.transfer.account.domain.CurrencyCode;
 import ua.edu.transfer.account.exception.AccountNotFoundException;
 import ua.edu.transfer.common.web.error.ConflictException;
+import ua.edu.transfer.account.service.AccountOpening;
+import ua.edu.transfer.account.service.AccountSearch;
 import ua.edu.transfer.account.service.AccountService;
 import ua.edu.transfer.account.web.v1.AccountControllerV1;
 
@@ -47,6 +49,8 @@ class AccountControllerV1Test {
                 .defaultRequest(get("/").with(TestJwt.operator())).build();
     }
     @MockBean AccountService service;
+    @MockBean AccountOpening opening;
+    @MockBean AccountSearch search;
 
     private static Account sample() {
         return Account.open(UUID.randomUUID(), "UA000000000000000000000000000",
@@ -56,7 +60,7 @@ class AccountControllerV1Test {
     @Test
     void create_returns201_withLocationHeader() throws Exception {
         Account account = sample();
-        when(service.create(any())).thenReturn(account);
+        when(opening.open(any())).thenReturn(account);
 
         mvc.perform(post("/api/v1/accounts")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -120,7 +124,7 @@ class AccountControllerV1Test {
 
     @Test
     void list_returnsPageEnvelope() throws Exception {
-        when(service.search(any(), any()))
+        when(search.search(any(), any()))
                 .thenReturn(new PageImpl<>(List.of(sample()), PageRequest.of(0, 20), 1));
 
         mvc.perform(get("/api/v1/accounts"))

@@ -154,7 +154,8 @@ class AccountOutboxIntegrationTest {
     void rollback_leavesNeitherAccountNorOutboxRow() {
         TransactionTemplate tx = new TransactionTemplate(txManager);
         assertThrows(IllegalStateException.class, () -> tx.executeWithoutResult(status -> {
-            accountService.create(new CreateAccountRequest(UUID.randomUUID(), CurrencyCode.UAH, "x", null));
+            accountService.create(UUID.randomUUID(), "UA000000000000000000000000001",
+                    new CreateAccountRequest(UUID.randomUUID(), CurrencyCode.UAH, "x", null));
             throw new IllegalStateException("boom");
         }));
 
