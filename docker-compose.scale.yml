@@ -59,3 +59,7 @@ services:
       GATEWAY_LB_HOSTS_TRANSFER: transfer-service:8080
       GATEWAY_LB_HOSTS_FRAUD: fraud-service:8080
       JAVA_TOOL_OPTIONS: -Dsun.net.inetaddr.ttl=2 -Dsun.net.inetaddr.negative.ttl=1
+      # breaker over the last 10 s instead of the last 20 calls: the failures of one stopped replica stay a small share
+      CB_WINDOW_TYPE: TIME_BASED
+      CB_WINDOW_SIZE: "10"
+      CB_MIN_CALLS: "20"
