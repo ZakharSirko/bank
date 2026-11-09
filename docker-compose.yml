@@ -28,7 +28,7 @@ services:
   account-db:
     image: postgres:16-alpine
     # commit_delay/commit_siblings: commit grouping (off by default, PG_COMMIT_DELAY in microseconds; synchronous_commit is never changed)
-    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "max_connections=200", "-c", "commit_delay=${PG_COMMIT_DELAY:-0}", "-c", "commit_siblings=${PG_COMMIT_SIBLINGS:-5}",
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "max_connections=${PG_MAX_CONNECTIONS:-200}", "-c", "commit_delay=${PG_COMMIT_DELAY:-0}", "-c", "commit_siblings=${PG_COMMIT_SIBLINGS:-5}",
               "-c", "shared_buffers=${PG_SHARED_BUFFERS:-128MB}", "-c", "wal_buffers=${PG_WAL_BUFFERS:--1}",
               "-c", "wal_compression=${PG_WAL_COMPRESSION:-off}", "-c", "max_wal_size=${PG_MAX_WAL_SIZE:-1GB}",
               "-c", "checkpoint_timeout=${PG_CHECKPOINT_TIMEOUT:-5min}"]
@@ -48,7 +48,7 @@ services:
 
   transfer-db:
     image: postgres:16-alpine
-    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "max_connections=200", "-c", "commit_delay=${PG_COMMIT_DELAY:-0}", "-c", "commit_siblings=${PG_COMMIT_SIBLINGS:-5}",
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "max_connections=${PG_MAX_CONNECTIONS:-200}", "-c", "commit_delay=${PG_COMMIT_DELAY:-0}", "-c", "commit_siblings=${PG_COMMIT_SIBLINGS:-5}",
               "-c", "shared_buffers=${PG_SHARED_BUFFERS:-128MB}", "-c", "wal_buffers=${PG_WAL_BUFFERS:--1}",
               "-c", "wal_compression=${PG_WAL_COMPRESSION:-off}", "-c", "max_wal_size=${PG_MAX_WAL_SIZE:-1GB}",
               "-c", "checkpoint_timeout=${PG_CHECKPOINT_TIMEOUT:-5min}"]
@@ -68,7 +68,7 @@ services:
 
   fraud-db:
     image: postgres:16-alpine
-    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "max_connections=200", "-c", "commit_delay=${PG_COMMIT_DELAY:-0}", "-c", "commit_siblings=${PG_COMMIT_SIBLINGS:-5}",
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "max_connections=${PG_MAX_CONNECTIONS:-200}", "-c", "commit_delay=${PG_COMMIT_DELAY:-0}", "-c", "commit_siblings=${PG_COMMIT_SIBLINGS:-5}",
               "-c", "shared_buffers=${PG_SHARED_BUFFERS:-128MB}", "-c", "wal_buffers=${PG_WAL_BUFFERS:--1}",
               "-c", "wal_compression=${PG_WAL_COMPRESSION:-off}", "-c", "max_wal_size=${PG_MAX_WAL_SIZE:-1GB}",
               "-c", "checkpoint_timeout=${PG_CHECKPOINT_TIMEOUT:-5min}"]
@@ -170,6 +170,8 @@ services:
   # so every request passes the gateway's token check, CORS, rate limiting and circuit breaker.
   account-service:
     profiles: ["apps"]
+    # CPU limit per container (0 = none; scale-out experiments cap each replica, docker-compose.scale.yml)
+    cpus: ${ACCOUNT_SERVICE_CPUS:-0}
     # image name: local builds get bank/<service>:local; CD deploys pull ghcr.io/<owner>/<service>:<tag>
     # (IMAGE_REGISTRY=ghcr.io/<owner> IMAGE_TAG=sha-<commit>, see CI-CD.md)
     image: ${IMAGE_REGISTRY:-bank}/account-service:${IMAGE_TAG:-local}
@@ -219,6 +221,7 @@ services:
 
   transfer-service:
     profiles: ["apps"]
+    cpus: ${TRANSFER_SERVICE_CPUS:-0}
     image: ${IMAGE_REGISTRY:-bank}/transfer-service:${IMAGE_TAG:-local}
     build: ./transfer-service
     environment:
@@ -268,6 +271,7 @@ services:
 
   transaction-service:
     profiles: ["apps"]
+    cpus: ${TRANSACTION_SERVICE_CPUS:-0}
     image: ${IMAGE_REGISTRY:-bank}/transaction-service:${IMAGE_TAG:-local}
     build: ./transaction-service
     environment:
@@ -304,6 +308,7 @@ services:
 
   fraud-service:
     profiles: ["apps"]
+    cpus: ${FRAUD_SERVICE_CPUS:-0}
     image: ${IMAGE_REGISTRY:-bank}/fraud-service:${IMAGE_TAG:-local}
     build: ./fraud-service
     environment:

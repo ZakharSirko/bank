@@ -1,0 +1,60 @@
+# Several replicas of the saga services, any number N (scale-out experiments):
+#   docker compose -f docker-compose.yml -f docker-compose.scale.yml --profile apps up -d --build
+#   SCALE_REPLICAS=3 ...               N replicas of account-, transfer- and fraud-service (default 2)
+#   ACCOUNT_SERVICE_CPUS=1 ...         CPU limit per replica (also TRANSFER_SERVICE_CPUS, FRAUD_SERVICE_CPUS)
+#
+# What has to grow with N:
+#   - Kafka: a consumer only works with partitions, so KAFKA_PARTITIONS >= N x KAFKA_LISTENER_CONCURRENCY (default 8)
+#     keeps every replica busy; extra consumers sit idle. Default here 24 (N = 3 with concurrency 8). All services must use
+#     the same value: the topics are created by whichever starts first and only ever grow.
+#   - PostgreSQL: each replica opens DB_POOL_SIZE connections to its service's database, so
+#     N x DB_POOL_SIZE + ~10 (migrations, psql, monitoring) <= PG_MAX_CONNECTIONS. With the defaults 40 and 200: N <= 4.
+#   - Outbox: OUTBOX_LANES is global, not per replica - a lane is published under a PostgreSQL advisory lock by one
+#     replica at a time. It must be equal on all replicas (the lane of a message is hash(key) mod lanes; different
+#     values would let two replicas publish one key's messages concurrently and break their order).
+#   - Kafka static membership: each replica needs its own group.instance.id; "$${HOSTNAME}" is passed to Spring
+#     literally and resolved inside the container to the container's host name (unique, kept over a restart).
+#
+# The gateway balances lb:// routes over every address Docker's DNS returns for the service name (one per replica);
+# the short DNS cache TTL lets a stopped replica drop out within a few seconds.
+
+x-replicas: &replicas
+  deploy:
+    replicas: ${SCALE_REPLICAS:-2}
+
+x-scaled-env: &scaled-env
+  KAFKA_GROUP_INSTANCE_ID: $${HOSTNAME}
+  KAFKA_PARTITIONS: ${KAFKA_PARTITIONS:-24}
+  OUTBOX_LANES: ${OUTBOX_LANES:-4}
+  DB_POOL_SIZE: ${DB_POOL_SIZE:-40}
+
+services:
+  account-service:
+    <<: *replicas
+    environment:
+      <<: *scaled-env
+
+  transfer-service:
+    <<: *replicas
+    environment:
+      <<: *scaled-env
+
+  fraud-service:
+    <<: *replicas
+    environment:
+      <<: *scaled-env
+
+  # one replica (history read model, not on the saga path), but the same partition count as the topics it shares
+  transaction-service:
+    environment:
+      KAFKA_PARTITIONS: ${KAFKA_PARTITIONS:-24}
+
+  api-gateway:
+    environment:
+      ACCOUNT_SERVICE_URI: lb://account
+      TRANSFER_SERVICE_URI: lb://transfer
+      FRAUD_SERVICE_URI: lb://fraud
+      GATEWAY_LB_HOSTS_ACCOUNT: account-service:8080
+      GATEWAY_LB_HOSTS_TRANSFER: transfer-service:8080
+      GATEWAY_LB_HOSTS_FRAUD: fraud-service:8080
+      JAVA_TOOL_OPTIONS: -Dsun.net.inetaddr.ttl=2 -Dsun.net.inetaddr.negative.ttl=1

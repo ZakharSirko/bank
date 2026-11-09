@@ -38,6 +38,8 @@ DRIFT_PHASE_S = int(os.environ.get("DRIFT_PHASE_S", 20 if PILOT else 60))      #
 LOAD_S = int(os.environ.get("LOAD_S", 15 if PILOT else 60))
 WORK = os.path.join(HERE, "work")
 PROJECT = "bank-exp"
+# COMPOSE_FILES=docker-compose.yml,docker-compose.scale.yml: the stack with N replicas of the saga services (SCALE_REPLICAS)
+COMPOSE_FILES = [name for name in os.environ.get("COMPOSE_FILES", "docker-compose.yml").split(",") if name]
 GW = "http://localhost:8088"
 KC = "http://localhost:18180/realms/bank/protocol/openid-connect/token"
 KC_MASTER = "http://localhost:18180/realms/master/protocol/openid-connect/token"
@@ -51,6 +53,7 @@ POLICIES = [  # name, endpoint, transfer-service variables
     ("v3-adaptive", "v3", {"SAGA_V3_MODE": "ADAPTIVE", "SAGA_V3_EXPLORATION": "EPSILON"}),
     ("v3-adaptive-thompson", "v3", {"SAGA_V3_MODE": "ADAPTIVE", "SAGA_V3_EXPLORATION": "THOMPSON"}),
     ("v3-adaptive-epsilon", "v3", {"SAGA_V3_MODE": "ADAPTIVE", "SAGA_V3_EXPLORATION": "EPSILON"}),
+    ("v3-adaptive-greedy", "v3", {"SAGA_V3_MODE": "ADAPTIVE", "SAGA_V3_EXPLORATION": "EPSILON", "SAGA_V3_EPSILON": "0"}),
     ("v3-speculative", "v3", {"SAGA_V3_MODE": "ALWAYS_SPECULATIVE"}),
     ("v3-conservative", "v3", {"SAGA_V3_MODE": "ALWAYS_CONSERVATIVE"}),
 ]
@@ -112,7 +115,8 @@ def env(policy_env):
 
 
 def dc(environment, *args, check=False):
-    result = subprocess.run(["docker", "compose", "-p", PROJECT, *args], cwd=ROOT, capture_output=True, text=True,
+    files = [option for name in COMPOSE_FILES for option in ("-f", name)]
+    result = subprocess.run(["docker", "compose", "-p", PROJECT, *files, *args], cwd=ROOT, capture_output=True, text=True,
                        encoding="utf-8", env=environment)
     if check and result.returncode != 0:
         raise RuntimeError(f"docker compose {' '.join(args)}: {result.stderr[-2000:]}")
@@ -231,7 +235,9 @@ class StatsSampler(threading.Thread):
                         mb = float(used[:-3]) * (1024 if used.endswith("GiB") else 1) if used.endswith(("MiB", "GiB")) else 0.0
                     except ValueError:
                         continue
-                    self.samples.append((phase, name[len(PROJECT) + 1:].rsplit("-", 1)[0], cpu_v, mb))
+                    # <service>-1 keeps the plain service name (as with one replica); further replicas stay <service>-<n>
+                    service, replica = name[len(PROJECT) + 1:].rsplit("-", 1)
+                    self.samples.append((phase, service if replica == "1" else f"{service}-{replica}", cpu_v, mb))
             time.sleep(1)
 
     def summary(self, phase):
