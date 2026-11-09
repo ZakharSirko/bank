@@ -44,7 +44,7 @@ public class TransferCommandService {
             return replay(existing.get(), request, version);
         }
         // a repeat of an accepted transfer (above) is always answered; a new one only while the system keeps up
-        if (backlog.saturated()) {
+        if (backlog.saturated(request.sourceAccountId())) {
             throw new SagaOverloadedException("Too many transfers in progress (" + backlog.inFlight() + "), retry later");
         }
         try {

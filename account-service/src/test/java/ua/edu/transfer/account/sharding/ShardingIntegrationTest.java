@@ -35,6 +35,7 @@ import ua.edu.transfer.account.service.AccountService;
 import ua.edu.transfer.account.service.DepositService;
 import ua.edu.transfer.account.service.MoneyInvariant;
 import ua.edu.transfer.account.service.TransferStateService;
+import ua.edu.transfer.common.sharding.AccountShards;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -340,6 +341,19 @@ class ShardingIntegrationTest {
         assertThat(transfers).allSatisfy(transfer -> assertThat(lastReply(transfer)).isEqualTo("FundsReserved"));
         assertThat(count(0, "SELECT count(*) FROM fund_reservations")).isEqualTo(3);
         assertThat(count(1, "SELECT count(*) FROM fund_reservations")).isEqualTo(3);
+    }
+
+    /** transfer-service counts sagas per sender shard in SQL: the SQL form must give the same shard as the Java one. */
+    @Test
+    void sqlShardFunction_matchesTheJavaOne() {
+        for (int shardCount : new int[]{2, 3, 5}) {
+            for (int sample = 0; sample < 300; sample++) {
+                UUID id = UUID.randomUUID();
+                Integer inSql = db.get(0).queryForObject("SELECT " + AccountShards.sql("?::uuid", shardCount),
+                        Integer.class, id.toString(), id.toString());
+                assertThat(inSql).as(id + " mod " + shardCount).isEqualTo(AccountShards.of(id, shardCount));
+            }
+        }
     }
 
     // ---- helpers ----

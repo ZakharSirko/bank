@@ -40,7 +40,7 @@ class TransferAdmissionTest {
     @Test
     void saturated_newTransferIsRefusedBeforeAnythingIsWritten() {
         when(transfers.findByInitiatorIdAndIdempotencyKey(initiator, "k1")).thenReturn(Optional.empty());
-        when(backlog.saturated()).thenReturn(true);
+        when(backlog.saturated(request.sourceAccountId())).thenReturn(true);
         when(backlog.inFlight()).thenReturn(500L);
 
         assertThatThrownBy(() -> service.create(SagaVersion.PARALLEL, initiator, "k1", request))
@@ -54,7 +54,7 @@ class TransferAdmissionTest {
                 request.sourceAccountId(), request.destinationAccountId(), new BigDecimal("10.0000"), CurrencyCode.UAH,
                 null, Instant.now(), Instant.now());
         when(transfers.findByInitiatorIdAndIdempotencyKey(initiator, "k1")).thenReturn(Optional.of(existing));
-        when(backlog.saturated()).thenReturn(true);
+        when(backlog.saturated(request.sourceAccountId())).thenReturn(true);
 
         CreateResult result = service.create(SagaVersion.PARALLEL, initiator, "k1", request);
 

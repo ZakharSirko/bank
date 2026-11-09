@@ -4,16 +4,22 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import ua.edu.transfer.common.sharding.AccountShards;
 import ua.edu.transfer.transfers.config.SagaProperties;
 import ua.edu.transfer.transfers.domain.TransferStatus;
 
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.stream.Collectors;
 
 /**
@@ -25,6 +31,9 @@ import java.util.stream.Collectors;
  *   <li><b>queue-aware step timeout</b>: with many sagas in flight a reply is most likely queued, not lost, so the step
  *       timeout stretches (up to x3 at max-in-flight). Otherwise command retries would only add load to an overloaded system.</li>
  * </ul>
+ * With a sharded account-db (transfer.saga.account-shards = K > 1) admission is per shard of the sender's account:
+ * each shard may have max-in-flight / K sagas in flight. Transfers stuck on a shard whose database is down then fill
+ * only that shard's share, and transfers from the other shards are still accepted. K = 1 (default): one global limit.
  */
 @Component
 public class SagaBacklog {
@@ -35,24 +44,56 @@ public class SagaBacklog {
 
     private final JdbcTemplate jdbc;
     private final SagaProperties props;
+    private final int accountShards;
     private final AtomicLong inFlight = new AtomicLong();
+    private final AtomicLongArray inFlightByShard;
     private final String query;
 
     public SagaBacklog(JdbcTemplate jdbc, SagaProperties props, MeterRegistry registry) {
+        this(jdbc, props, registry, 1);
+    }
+
+    @Autowired
+    public SagaBacklog(JdbcTemplate jdbc, SagaProperties props, MeterRegistry registry,
+                       @Value("${transfer.saga.account-shards:1}") int accountShards) {
         this.jdbc = jdbc;
         this.props = props;
-        this.query = "SELECT count(*) FROM transfers WHERE status IN (" + Arrays.stream(TransferStatus.values())
+        this.accountShards = Math.max(1, accountShards);
+        this.inFlightByShard = new AtomicLongArray(this.accountShards);
+        String waiting = "status IN (" + Arrays.stream(TransferStatus.values())
                 .filter(TransferStatus::isWaitingForParticipant).map(status -> "'" + status.name() + "'")
                 .collect(Collectors.joining(",")) + ")";
+        this.query = this.accountShards == 1
+                ? "SELECT count(*) FROM transfers WHERE " + waiting
+                : "SELECT " + AccountShards.sql("source_account_id", this.accountShards) + " AS shard, count(*) "
+                        + "FROM transfers WHERE " + waiting + " GROUP BY 1";
         Gauge.builder("bank.saga.in.flight", inFlight, AtomicLong::get)
                 .description("Sagas waiting for participants").register(registry);
+        for (int shard = 0; shard < this.accountShards && this.accountShards > 1; shard++) {
+            int index = shard;
+            Gauge.builder("bank.saga.in.flight.shard", inFlightByShard, counts -> counts.get(index))
+                    .description("Sagas waiting for participants, by the sender's account shard")
+                    .tag("shard", String.valueOf(shard)).register(registry);
+        }
     }
 
     @Scheduled(fixedDelayString = "${transfer.saga.backlog-refresh-ms:500}")
     public void refresh() {
         try {
-            Long count = jdbc.queryForObject(query, Long.class);
-            inFlight.set(count == null ? 0 : count);
+            if (accountShards == 1) {
+                Long count = jdbc.queryForObject(query, Long.class);
+                inFlight.set(count == null ? 0 : count);
+                return;
+            }
+            long[] counts = new long[accountShards];
+            List<long[]> rows = jdbc.query(query, (rs, rowNum) -> new long[]{rs.getLong(1), rs.getLong(2)});
+            for (long[] row : rows) {
+                counts[(int) row[0]] = row[1];
+            }
+            for (int shard = 0; shard < accountShards; shard++) {
+                inFlightByShard.set(shard, counts[shard]);
+            }
+            inFlight.set(Arrays.stream(counts).sum());
         } catch (DataAccessException exception) {
             log.debug("Saga backlog not refreshed: {}", exception.toString()); // keep the last known value
         }
@@ -62,9 +103,21 @@ public class SagaBacklog {
         return inFlight.get();
     }
 
-    /** Whether to accept a new transfer. max-in-flight = 0 disables the limit. */
+    /** Whether to refuse new transfers (global limit). max-in-flight = 0 disables the limit. */
     public boolean saturated() {
         return props.maxInFlight() > 0 && inFlight.get() >= props.maxInFlight();
+    }
+
+    /** Whether to refuse a new transfer from this account: the share of its shard is used up (or the global limit). */
+    public boolean saturated(UUID sourceAccountId) {
+        if (accountShards == 1 || sourceAccountId == null) {
+            return saturated();
+        }
+        if (props.maxInFlight() <= 0) {
+            return false;
+        }
+        long share = Math.max(1, (props.maxInFlight() + accountShards - 1) / accountShards);
+        return inFlightByShard.get(AccountShards.of(sourceAccountId, accountShards)) >= share;
     }
 
     /** Step timeout: the base one, stretched in proportion to the load (sagas in flight / max-in-flight). */

@@ -36,9 +36,16 @@ services:
       # readiness without the databases: one shard being down must not take every replica out of rotation (requests for
       # the other shards still work); the shards' health stays visible under /actuator/health
       MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState
+      # a shard that is down: wait at most 3 s for a connection (instead of 30 s) until its fail-fast breaker opens
+      SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT: "3000"
     depends_on:
       account-db-2:
         condition: service_healthy
+
+  # admission of new transfers per shard of the sender's account (a dead shard does not block the others)
+  transfer-service:
+    environment:
+      ACCOUNT_SHARDS: "2"
 
 volumes:
   account-db-2-data:
