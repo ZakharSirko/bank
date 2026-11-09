@@ -17,6 +17,7 @@ import ua.edu.transfer.account.service.LedgerBooking;
 import ua.edu.transfer.account.sharding.Shards;
 import ua.edu.transfer.common.messaging.ProcessedMessageStore;
 
+import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -243,15 +244,18 @@ class CreditSteps {
 
     /**
      * Step 3, beneficiary's shard (its own transaction while the sender's shard holds the reservation): the checks and
-     * booking of a local credit, and the reply. A refusal is only returned: the caller rolls this transaction back and
-     * the sender's shard answers it, clearing the claim in the same commit.
+     * booking of a local credit, and the reply. Nothing is written before the checks pass: a refusal is only returned
+     * and answered by the sender's shard, which clears the claim in the same commit (so several credits can share this
+     * transaction).
      */
     DestinationOutcome creditClaimed(AccountCommand command, Channel channel) {
-        if (!processed.markProcessed(AccountCommandHandler.CONSUMER, command.commandId())) {
+        if (processed.isProcessed(AccountCommandHandler.CONSUMER, command.commandId())) {
             return new DestinationOutcome(CommandResult.of(CommandResult.Status.DUPLICATE), null);
         }
         if (ledger.hasBooking(command.transferId(), LedgerEntry.Direction.CREDIT)) {
-            return new DestinationOutcome(replies.reply(command, channel, SagaReplyType.CREDITED, null), null);
+            return processed.markProcessed(AccountCommandHandler.CONSUMER, command.commandId())
+                    ? new DestinationOutcome(replies.reply(command, channel, SagaReplyType.CREDITED, null), null)
+                    : new DestinationOutcome(CommandResult.of(CommandResult.Status.DUPLICATE), null);
         }
         Optional<Account> found;
         if (creditMode == CreditMode.DEFERRED) {
@@ -266,6 +270,9 @@ class CreditSteps {
         if (refusal != null) {
             return new DestinationOutcome(null, refusal);
         }
+        if (!processed.markProcessed(AccountCommandHandler.CONSUMER, command.commandId())) {
+            return new DestinationOutcome(CommandResult.of(CommandResult.Status.DUPLICATE), null); // a concurrent copy won
+        }
         Account account = found.get();
         if (creditMode == CreditMode.DEFERRED) {
             booking.bookPendingCredit(account, command.transferId(), command.amount().value(), command.sourceAccountId(),
@@ -276,6 +283,13 @@ class CreditSteps {
                     command.sourceAccountId(), "TRANSFER");
         }
         return new DestinationOutcome(replies.reply(command, channel, SagaReplyType.CREDITED, null), null);
+    }
+
+    /** Beneficiaries of several credits in one transaction: DIRECT locks their rows up front in id order (no deadlocks). */
+    void lockBeneficiaries(Collection<UUID> accountIds) {
+        if (creditMode == CreditMode.DIRECT && !accountIds.isEmpty()) {
+            accounts.lockAllInIdOrder(accountIds);
+        }
     }
 
     /** Step 4, sender's shard, only after a refusal: the claim is cleared and the refusal answered in one commit. */

@@ -8,6 +8,12 @@ import ua.edu.transfer.account.domain.FundReservation;
 import ua.edu.transfer.account.saga.AccountCommandHandler.Channel;
 import ua.edu.transfer.account.sharding.Shards;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -17,13 +23,18 @@ import java.util.Optional;
  *   <li>sender's shard: the reservation (active) gets a credit claim; commit. From now on it cannot be released, and
  *       ConfirmDebit is allowed, as after a credit booked in the same database;</li>
  *   <li>sender's shard: the reservation is locked again (a redelivery of the command waits here) and, while it is held,</li>
- *   <li>beneficiary's shard, own transaction: the usual checks, the booking and the Credited reply, or a refusal;</li>
+ *   <li>beneficiary's shard, own transaction: the usual checks, the booking and the Credited reply; a refusal writes
+ *       nothing there;</li>
  *   <li>after a refusal, still under the reservation lock: the claim is cleared and CreditFailed replied.</li>
  * </ol>
  * The processed_messages mark is written with the reply, in whichever shard replied; both shards are checked. A crash
  * after step 1 leaves the claim: the redelivered command finishes the credit. If the beneficiary's shard stays down past
  * the retries, the claim stays and the orchestrator's compensation (ReleaseFunds) is refused: the transfer goes to
  * reconciliation (transfer state CREDIT_IN_FLIGHT) instead of risking a credit without a debit.
+ * <p>
+ * Several credits of a Kafka batch between the same two shards share the transactions of each step ({@link #creditAll}):
+ * three commits per group instead of three per credit. Reservations are locked in transfer-id order, as in the
+ * single-shard batches.
  */
 @Component
 public class CrossShardCredit {
@@ -42,27 +53,71 @@ public class CrossShardCredit {
     }
 
     public CommandResult credit(AccountCommand command, Channel channel) {
-        int senderShard = shards.of(command.sourceAccountId());
-        int beneficiaryShard = shards.of(command.accountId());
-        CommandResult answered = shards.call(senderShard, () -> tx.execute(status -> steps.claimCredit(command, channel)));
-        if (answered != null) {
-            return answered;
+        return creditAll(List.of(command), channel).get(0);
+    }
+
+    /** @return the result of each command, in the order given */
+    public List<CommandResult> creditAll(List<AccountCommand> commands, Channel channel) {
+        Map<List<Integer>, List<Integer>> groups = new LinkedHashMap<>();
+        for (int index = 0; index < commands.size(); index++) {
+            AccountCommand command = commands.get(index);
+            groups.computeIfAbsent(List.of(shards.of(command.sourceAccountId()), shards.of(command.accountId())),
+                    key -> new ArrayList<>()).add(index);
         }
-        return shards.call(senderShard, () -> tx.execute(status -> {
-            Optional<FundReservation> reservation = steps.lockClaimed(command);
-            if (reservation.isEmpty()) {
-                return CommandResult.of(CommandResult.Status.DUPLICATE);
+        CommandResult[] results = new CommandResult[commands.size()];
+        groups.forEach((pair, indices) -> creditGroup(pair.get(0), pair.get(1), commands, indices, channel, results));
+        return Arrays.asList(results);
+    }
+
+    private void creditGroup(int senderShard, int beneficiaryShard, List<AccountCommand> commands, List<Integer> indices,
+                             Channel channel, CommandResult[] results) {
+        List<Integer> ordered = new ArrayList<>(indices);
+        ordered.sort(Comparator.comparing(index -> commands.get(index).transferId()));
+        // 1. claims, one commit in the sender's shard
+        List<Integer> claimed = shards.call(senderShard, () -> tx.execute(status -> {
+            List<Integer> pending = new ArrayList<>();
+            for (int index : ordered) {
+                CommandResult answered = steps.claimCredit(commands.get(index), channel);
+                if (answered == null) {
+                    pending.add(index);
+                } else {
+                    results[index] = answered;
+                }
             }
-            CreditSteps.DestinationOutcome outcome = shards.callInNewTransaction(beneficiaryShard, otherShardTx,
-                    beneficiaryStatus -> {
-                        CreditSteps.DestinationOutcome result = steps.creditClaimed(command, channel);
-                        if (result.refusal() != null) {
-                            beneficiaryStatus.setRollbackOnly();
-                        }
-                        return result;
-                    });
-            return outcome.refusal() == null ? outcome.result()
-                    : steps.refuseClaimed(command, channel, reservation.get(), outcome.refusal());
+            return pending;
+        }));
+        if (claimed.isEmpty()) {
+            return;
+        }
+        // 2.-4. under the reservation locks: the credits in the beneficiary's shard, then the refusals here
+        shards.run(senderShard, () -> tx.executeWithoutResult(status -> {
+            Map<Integer, FundReservation> locked = new LinkedHashMap<>();
+            for (int index : claimed) {
+                Optional<FundReservation> reservation = steps.lockClaimed(commands.get(index));
+                if (reservation.isPresent()) {
+                    locked.put(index, reservation.get());
+                } else {
+                    results[index] = CommandResult.of(CommandResult.Status.DUPLICATE);
+                }
+            }
+            if (locked.isEmpty()) {
+                return;
+            }
+            Map<Integer, String> refused = shards.callInNewTransaction(beneficiaryShard, otherShardTx, beneficiary -> {
+                steps.lockBeneficiaries(locked.keySet().stream().map(index -> commands.get(index).accountId()).toList());
+                Map<Integer, String> refusals = new LinkedHashMap<>();
+                for (int index : locked.keySet()) {
+                    CreditSteps.DestinationOutcome outcome = steps.creditClaimed(commands.get(index), channel);
+                    if (outcome.refusal() != null) {
+                        refusals.put(index, outcome.refusal());
+                    } else {
+                        results[index] = outcome.result();
+                    }
+                }
+                return refusals;
+            });
+            refused.forEach((index, reason) ->
+                    results[index] = steps.refuseClaimed(commands.get(index), channel, locked.get(index), reason));
         }));
     }
 }

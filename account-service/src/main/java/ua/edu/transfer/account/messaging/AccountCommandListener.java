@@ -57,7 +57,7 @@ public class AccountCommandListener {
     @KafkaListener(topics = "${app.kafka.topics.account-commands}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
             autoStartup = "${app.kafka.saga-listener.enabled:true}")
     public void onCommands(List<ConsumerRecord<String, String>> records) {
-        batch.process(records, this::shardOf, this::accountsOf, this::lockRows, this::onCommand);
+        batch.process(records, this::shardOf, this::accountsOf, this::lockRows, this::onCommand, this::onCrossShardCredits);
     }
 
     /** The shard the command runs in (sharding); shard 0 for a record that does not parse (it is rejected there). */
@@ -89,6 +89,20 @@ public class AccountCommandListener {
             }
         }
         locks.lockFor(commands);
+    }
+
+    /** Credits of the batch whose beneficiary is in another shard than the sender, together (sharding). */
+    void onCrossShardCredits(List<ConsumerRecord<String, String>> records) throws JsonProcessingException {
+        List<AccountCommand> credits = new ArrayList<>(records.size());
+        for (ConsumerRecord<String, String> record : records) {
+            AccountCommand command = mapper.readValue(record.value(), AccountCommand.class);
+            Set<ConstraintViolation<AccountCommand>> violations = validator.validate(command);
+            if (!violations.isEmpty()) {
+                throw new ConstraintViolationException(violations); // the group falls back to one by one
+            }
+            credits.add(command);
+        }
+        crossShardCredit.creditAll(credits, AccountCommandHandler.Channel.ORCHESTRATION);
     }
 
     void onCommand(ConsumerRecord<String, String> record) throws JsonProcessingException {

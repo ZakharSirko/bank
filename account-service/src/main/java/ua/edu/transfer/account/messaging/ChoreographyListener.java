@@ -59,7 +59,7 @@ public class ChoreographyListener {
     @KafkaListener(topics = "${app.kafka.topics.choreography}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
             autoStartup = "${app.kafka.saga-listener.enabled:true}")
     public void onEvents(List<ConsumerRecord<String, String>> records) {
-        batch.process(records, this::shardOf, this::accountsOf, this::lockRows, this::onEvent);
+        batch.process(records, this::shardOf, this::accountsOf, this::lockRows, this::onEvent, this::onCrossShardCredits);
     }
 
     /** The shard of the event's step (sharding); shard 0 when it is not ours or does not parse. */
@@ -98,6 +98,19 @@ public class ChoreographyListener {
             }
         }
         locks.lockFor(commands);
+    }
+
+    /** FundsReserved events whose credit spans two shards (sharding), together. */
+    void onCrossShardCredits(List<ConsumerRecord<String, String>> records) throws JsonProcessingException {
+        List<AccountCommand> credits = new ArrayList<>(records.size());
+        for (ConsumerRecord<String, String> record : records) {
+            ChoreographyEvent event = mapper.readValue(record.value(), ChoreographyEvent.class);
+            if (!complete(event)) {
+                throw new IllegalArgumentException("Incomplete choreography event " + event.eventType());
+            }
+            credits.add(command(event).orElseThrow());
+        }
+        crossShardCredit.creditAll(credits, AccountCommandHandler.Channel.CHOREOGRAPHY);
     }
 
     void onEvent(ConsumerRecord<String, String> record) throws JsonProcessingException {

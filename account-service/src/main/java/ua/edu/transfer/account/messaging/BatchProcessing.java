@@ -37,7 +37,8 @@ import java.util.UUID;
  * <b>Shards</b> (with sharding, {@link RecordShard}): a transaction belongs to one shard's database, so the records are
  * first grouped by shard (keeping their order within a group; records whose order matters - steps on one account or one
  * transfer - are in the same shard), and each group is split by the budget as above. A record whose step spans shards
- * ({@link #MULTI_SHARD}) runs alone and outside any transaction: its step orchestrates its own per-shard transactions.
+ * ({@link #MULTI_SHARD}) runs outside any transaction: its step orchestrates its own per-shard transactions; such
+ * records of one batch go together to a {@link MultiShardHandler} when one is given (one record at a time if it fails).
  * Without sharding every record is in shard 0 and nothing changes.
  * <p>
  * If any record fails, the (sub-)batch transaction rolls back completely and its records are processed one by one, each
@@ -92,6 +93,12 @@ public class BatchProcessing {
         Collection<UUID> of(ConsumerRecord<String, String> record);
     }
 
+    /** Several multi-shard records at once (they orchestrate their own transactions); any failure: one by one. */
+    @FunctionalInterface
+    public interface MultiShardHandler {
+        void handle(List<ConsumerRecord<String, String>> records) throws Exception;
+    }
+
     /** The shard whose database the record's step uses, or {@link #MULTI_SHARD}. */
     @FunctionalInterface
     public interface RecordShard {
@@ -109,11 +116,16 @@ public class BatchProcessing {
 
     public void process(List<ConsumerRecord<String, String>> records, RecordShard shardOf, RecordAccounts accounts,
                         BatchLock lock, RecordHandler handler) {
+        process(records, shardOf, accounts, lock, handler, null);
+    }
+
+    public void process(List<ConsumerRecord<String, String>> records, RecordShard shardOf, RecordAccounts accounts,
+                        BatchLock lock, RecordHandler handler, MultiShardHandler multiShardHandler) {
         Run run = new Run(records, handler, shardOf);
         for (Map.Entry<Integer, List<Integer>> group : groups(records, run.shard).entrySet()) {
             int shard = group.getKey();
             if (shard == MULTI_SHARD) {
-                group.getValue().forEach(run::processAlone);
+                processMultiShard(run, group.getValue(), multiShardHandler);
                 continue;
             }
             for (List<Integer> part : split(group.getValue(), records, accounts)) {
@@ -164,6 +176,21 @@ public class BatchProcessing {
         }
         parts.add(current);
         return parts;
+    }
+
+    private static void processMultiShard(Run run, List<Integer> indices, MultiShardHandler multiShardHandler) {
+        if (multiShardHandler != null && indices.size() > 1) {
+            try {
+                multiShardHandler.handle(indices.stream().map(run.records::get).toList());
+                indices.forEach(index -> run.done[index] = true);
+                return;
+            } catch (Exception groupFailure) {
+                // every step is idempotent: whatever the group committed is skipped when the records run one by one
+                log.debug("Multi-shard group of {} records failed ({}), processing them one by one", indices.size(),
+                        groupFailure.toString());
+            }
+        }
+        indices.forEach(run::processAlone);
     }
 
     private void processPart(Run run, int shard, List<Integer> part, BatchLock lock) {

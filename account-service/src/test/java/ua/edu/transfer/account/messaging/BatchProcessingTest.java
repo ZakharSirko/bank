@@ -165,4 +165,22 @@ class BatchProcessingTest {
         // the shard-1 batch rolled back after 0; one by one: 0 committed, 2 failed; then 1 (before 2, other shard) committed
         assertThat(handled).containsExactly(0L, 0L, 1L);
     }
+
+    @Test
+    void shards_multiShardRecordsGoTogetherToTheGroupHandler_andOneByOneWhenItFails() {
+        List<List<Long>> groups = new ArrayList<>();
+        BatchProcessing.RecordShard shardOf = record -> record.offset() % 2 == 1 ? BatchProcessing.MULTI_SHARD : 0;
+        new BatchProcessing(txManager, 0, twoShards).process(records(), shardOf, BatchProcessingTest::accounts,
+                lockRecorder(), record -> handled.add(record.offset()),
+                records -> groups.add(records.stream().map(ConsumerRecord::offset).toList()));
+        assertThat(groups).containsExactly(List.of(1L, 3L, 5L));
+        assertThat(handled).containsExactly(0L, 2L, 4L);
+
+        handled.clear();
+        new BatchProcessing(txManager, 0, twoShards).process(records(), shardOf, BatchProcessingTest::accounts,
+                lockRecorder(), record -> handled.add(record.offset()), records -> {
+                    throw new IllegalStateException("group failed");
+                });
+        assertThat(handled).containsExactly(0L, 2L, 4L, 1L, 3L, 5L);
+    }
 }

@@ -268,6 +268,34 @@ class ShardingIntegrationTest {
     }
 
     @Test
+    void crossShardCreditsOfOneBatch_areProcessedTogether_andARefusalOnlyAffectsItsOwnTransfer() {
+        UUID blocked = accountIn(1, CLIENT2);
+        accountService.changeStatus(blocked, AccountStatus.BLOCKED);
+        List<UUID> transfers = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        List<UUID> beneficiaries = List.of(b1, b1, blocked, b1);
+        List<AccountCommand> reserves = new ArrayList<>();
+        List<AccountCommand> credits = new ArrayList<>();
+        for (int index = 0; index < transfers.size(); index++) {
+            reserves.add(command("ReserveFunds", transfers.get(index), a0, a0, beneficiaries.get(index)));
+            credits.add(command("CreditBeneficiary", transfers.get(index), beneficiaries.get(index), a0,
+                    beneficiaries.get(index)));
+        }
+        send(reserves.toArray(AccountCommand[]::new));
+        send(credits.toArray(AccountCommand[]::new));
+
+        assertThat(transfers.stream().map(this::lastReply).toList())
+                .containsExactly("Credited", "Credited", "CreditFailed", "Credited");
+        assertThat(count(0, "SELECT count(*) FROM fund_reservations WHERE credit_claimed_at IS NOT NULL")).isEqualTo(3);
+        assertThat(count(0, "SELECT count(*) FROM fund_reservations WHERE transfer_id = '" + transfers.get(2)
+                + "' AND credit_claimed_at IS NULL AND status = 'RESERVED'")).isOne();
+        assertThat(count(1, "SELECT count(*) FROM ledger_entries WHERE direction = 'CREDIT'")).isEqualTo(3);
+
+        send(credits.toArray(AccountCommand[]::new)); // the whole batch again
+        assertThat(count(1, "SELECT count(*) FROM ledger_entries WHERE direction = 'CREDIT'")).isEqualTo(3);
+        assertThat(count(0, "SELECT count(*) FROM fund_reservations WHERE credit_claimed_at IS NOT NULL")).isEqualTo(3);
+    }
+
+    @Test
     void v1CreditRefusedInTheOtherShard_clearsTheClaim_andTheReservationIsReleased() {
         accountService.changeStatus(b1, AccountStatus.BLOCKED);
         UUID transfer = UUID.randomUUID();
