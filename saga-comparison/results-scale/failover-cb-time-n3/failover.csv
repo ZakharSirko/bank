@@ -1,0 +1,2 @@
+policy,rep,replicas,killed,rate,transfers,completed,statuses,unsettled_after_drain,completed_with_wrong_ledger,booked_but_not_completed,money_balance_minus_deposits,reservations_left,duplicate_commands_skipped,http_accepted,http_failed_share,e2e_p50_ms,e2e_p95_ms,max_e2e_around_kill_ms,recovered_after_s,throughput_dip_share,errors
+v3-adaptive-thompson,1,3,transfer-service-3,150,8617,8617,COMPLETED=8617,0,0,0,0.0000,0,45,8616,0.042773025219420065,159.5,4561.3,12655.1,12,0.0,"{'api-gateway': 0, 'account-service': 0, 'transfer-service': 0, 'fraud-service': 0}"

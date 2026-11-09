@@ -1,0 +1,4 @@
+policy,rep,replicas,killed,rate,transfers,completed,statuses,unsettled_after_drain,completed_with_wrong_ledger,booked_but_not_completed,money_balance_minus_deposits,reservations_left,duplicate_commands_skipped,http_accepted,http_failed_share,e2e_p50_ms,e2e_p95_ms,max_e2e_around_kill_ms,recovered_after_s,throughput_dip_share,errors
+v1,1,2,transfer-service-2,150,6731,6731,COMPLETED=6731,0,0,0,0.0000,0,0,6730,0.2523052994111765,232.3,336.1,10369.4,16,0.0,"{'api-gateway': 0, 'account-service': 0, 'transfer-service': 0, 'fraud-service': 0}"
+v2,1,2,transfer-service-2,150,6735,6735,COMPLETED=6735,0,0,0,0.0000,0,0,6734,0.2518609043439618,151.1,313.3,11997.1,16,0.0,"{'api-gateway': 0, 'account-service': 0, 'transfer-service': 0, 'fraud-service': 0}"
+v3-adaptive-thompson,1,2,transfer-service-2,150,6733,6733,COMPLETED=6733,0,0,0,0.0000,0,0,6733,0.25197200311076545,124.1,203.3,11002.6,16,0.0,"{'api-gateway': 0, 'account-service': 0, 'transfer-service': 0, 'fraud-service': 0}"

@@ -1,0 +1,19 @@
+{
+  "name": "failover_v2_r1_fraud-service-2",
+  "version": "v2",
+  "rate": 150,
+  "duration": "60s",
+  "fundsFail": 0,
+  "sent": 9001,
+  "accepted": 8093,
+  "acceptedPerSecond": 134.84671642217648,
+  "failedShare": 0.10087768025774914,
+  "acceptMs": {
+    "avg": 19.85474888669223,
+    "p50": 17.261888,
+    "p95": 38.267812,
+    "p99": 61.13157811999998,
+    "max": 97.559521
+  },
+  "droppedIterations": 0
+}
