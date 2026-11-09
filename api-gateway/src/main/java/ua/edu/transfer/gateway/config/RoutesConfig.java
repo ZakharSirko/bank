@@ -13,7 +13,11 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import ua.edu.transfer.gateway.web.RequestIdWebFilter;
 
+import io.netty.channel.ConnectTimeoutException;
+
 import java.io.IOException;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
 import java.net.URI;
 import java.time.Duration;
 import java.util.concurrent.TimeoutException;
@@ -107,6 +111,16 @@ public class RoutesConfig {
                         .setExceptions(IOException.class, TimeoutException.class)
                         .setBackoff(new RetryGatewayFilterFactory.BackoffConfig(
                                 Duration.ofMillis(100), Duration.ofMillis(500), 2, true)))
+                // no connection (a stopped replica): the request never reached the service, so any method may be retried,
+                // and with lb:// the retry goes to the next replica. Without it the failures of one dead replica open the
+                // breaker for the whole service and the healthy replicas get no traffic for wait-duration-in-open-state
+                .retry(retry -> retry.setRetries(2)
+                        .setMethods(HttpMethod.values())
+                        .setSeries()
+                        .setStatuses()
+                        .setExceptions(ConnectException.class, ConnectTimeoutException.class, NoRouteToHostException.class)
+                        .setBackoff(new RetryGatewayFilterFactory.BackoffConfig(
+                                Duration.ofMillis(20), Duration.ofMillis(200), 2, false)))
                 .requestRateLimiter(rl -> rl.setRateLimiter(limiter).setKeyResolver(keyResolver))
                 // BFF: the session's access token (refreshed as needed) -> Authorization: Bearer; Bearer requests stay as they are
                 .tokenRelay()
