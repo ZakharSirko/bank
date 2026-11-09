@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.after;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -115,6 +116,22 @@ class OutboxPublisherTest {
 
         assertThat(publisher.publishBatch(0)).isZero();
         verify(store, never()).lockNextBatch(anyInt(), anyInt(), anyInt());
+    }
+
+    /**
+     * Several instances: the lane was busy (another instance publishing, possibly having read it before our commit), so
+     * the pass looks again shortly by itself instead of leaving the message to the next poll.
+     */
+    @Test
+    void laneHeldByAnotherInstance_isRetriedShortlyWithoutWaitingForThePoll() {
+        when(store.tryPublisherLock(anyInt())).thenReturn(false, false, true);
+        doReturn(messages(1), List.of()).when(store).lockNextBatch(3, 1, 0);
+        when(kafka.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.completedFuture(null));
+
+        publisher.drain(0);
+
+        verify(kafka, timeout(2000)).send(any(ProducerRecord.class));
+        verify(store, atLeast(3)).tryPublisherLock(0);
     }
 
     @Test

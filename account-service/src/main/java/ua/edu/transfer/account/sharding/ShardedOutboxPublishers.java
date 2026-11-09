@@ -38,7 +38,7 @@ public class ShardedOutboxPublishers {
         for (int shard = 0; shard < shards.count(); shard++) {
             PlatformTransactionManager bound = new ShardBoundTransactionManager(transactionManager, shard);
             publishers.add(new OutboxPublisher(store, kafka, tracing, bound, settings.batchSize(), settings.maxBatchesPerRun(),
-                    settings.ackTimeout(), settings.lanes(), settings.retention()));
+                    settings.ackTimeout(), settings.lanes(), settings.retention(), settings.busyRetry()));
             transactions.add(new TransactionTemplate(bound));
         }
         this.processedCleanup = new ProcessedMessageCleanup(jdbc, settings.processedRetention(), settings.processedBatch(),
@@ -46,7 +46,7 @@ public class ShardedOutboxPublishers {
     }
 
     public record Settings(int batchSize, int maxBatchesPerRun, Duration ackTimeout, int lanes, Duration retention,
-                           Duration processedRetention, int processedBatch) {
+                           Duration busyRetry, Duration processedRetention, int processedBatch) {
     }
 
     @TransactionalEventListener

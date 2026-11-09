@@ -60,8 +60,12 @@ public class OutboxPublisher {
     private final int batchSize;
     private final int maxBatchesPerRun;
     private final Duration ackTimeout;
+    /** First delay before looking at a lane again that another instance was publishing; doubles while it stays busy. */
+    private final Duration busyRetry;
     private final Duration retention;
     private final List<Lane> lanes = new ArrayList<>();
+    private static final int LANE_BUSY = -1;
+    private static final int MAX_BUSY_DOUBLINGS = 5;
     /** Delayed wake-ups for messages that only become publishable after not_before. */
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "outbox-publisher-timer");
@@ -74,6 +78,8 @@ public class OutboxPublisher {
         final int id;
         final ExecutorService worker;
         final AtomicBoolean scheduled = new AtomicBoolean();
+        /** Passes in a row that found the lane held by another instance (lane worker thread only). */
+        int busyPasses;
 
         Lane(int id) {
             this.id = id;
@@ -92,7 +98,8 @@ public class OutboxPublisher {
                            @Value("${outbox.publisher.max-batches-per-run:50}") int maxBatchesPerRun,
                            @Value("${outbox.publisher.ack-timeout:10s}") Duration ackTimeout,
                            @Value("${outbox.publisher.lanes:4}") int lanes,
-                           @Value("${outbox.publisher.retention:7d}") Duration retention) {
+                           @Value("${outbox.publisher.retention:7d}") Duration retention,
+                           @Value("${outbox.publisher.busy-retry:20ms}") Duration busyRetry) {
         this.store = store;
         this.kafka = kafka;
         this.tracing = tracing;
@@ -101,9 +108,17 @@ public class OutboxPublisher {
         this.maxBatchesPerRun = maxBatchesPerRun;
         this.ackTimeout = ackTimeout;
         this.retention = retention;
+        this.busyRetry = busyRetry;
         for (int lane = 0; lane < Math.max(1, lanes); lane++) {
             this.lanes.add(new Lane(lane));
         }
+    }
+
+    public OutboxPublisher(OutboxStore store, KafkaTemplate<String, String> kafka, OutboxTracing tracing,
+                           PlatformTransactionManager transactionManager, int batchSize, int maxBatchesPerRun,
+                           Duration ackTimeout, int lanes, Duration retention) {
+        this(store, kafka, tracing, transactionManager, batchSize, maxBatchesPerRun, ackTimeout, lanes, retention,
+                Duration.ofMillis(20));
     }
 
     public OutboxPublisher(OutboxStore store, KafkaTemplate<String, String> kafka, OutboxTracing tracing,
@@ -151,7 +166,13 @@ public class OutboxPublisher {
         lane.scheduled.set(false); // messages committed during this pass trigger the next one
         try {
             for (int batchNumber = 0; batchNumber < maxBatchesPerRun; batchNumber++) {
-                if (publishBatch(laneId) < batchSize) {
+                int published = tryPublishBatch(laneId);
+                if (published == LANE_BUSY) {
+                    retryWhileBusy(lane);
+                    return;
+                }
+                lane.busyPasses = 0;
+                if (published < batchSize) {
                     return;
                 }
             }
@@ -161,11 +182,31 @@ public class OutboxPublisher {
         }
     }
 
+    /**
+     * Another instance is publishing the lane and may have read it before this instance's commit: with several
+     * instances that wake-up would otherwise wait for the poll. Looks again shortly, backing off while the lane stays
+     * busy (e.g. the other instance waits for Kafka acks): 20, 40, ... 640 ms by default.
+     */
+    private void retryWhileBusy(Lane lane) {
+        long delay = busyRetry.toMillis() << Math.min(lane.busyPasses, MAX_BUSY_DOUBLINGS);
+        lane.busyPasses++;
+        try {
+            timer.schedule(() -> wake(lane), delay, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException exception) {
+            // shutting down
+        }
+    }
+
     /** One batch of a lane in one transaction; returns how many were published (0: nothing, or another instance has the lane). */
     int publishBatch(int lane) {
+        return Math.max(0, tryPublishBatch(lane));
+    }
+
+    /** Like {@link #publishBatch}, but {@link #LANE_BUSY} when another instance holds the lane. */
+    private int tryPublishBatch(int lane) {
         Integer published = tx.execute(status -> {
             if (!store.tryPublisherLock(lane)) {
-                return 0;
+                return LANE_BUSY;
             }
             List<? extends OutboxMessage> batch = store.lockNextBatch(batchSize, lanes.size(), lane);
             List<CompletableFuture<SendResult<String, String>>> acks = new ArrayList<>(batch.size());

@@ -83,10 +83,11 @@ public class ShardingConfig {
                                                     @Value("${outbox.publisher.ack-timeout:10s}") Duration ackTimeout,
                                                     @Value("${outbox.publisher.lanes:4}") int lanes,
                                                     @Value("${outbox.publisher.retention:7d}") Duration retention,
+                                                    @Value("${outbox.publisher.busy-retry:20ms}") Duration busyRetry,
                                                     @Value("${app.processed-messages.retention:7d}") Duration processedRetention,
                                                     @Value("${app.processed-messages.cleanup.batch-size:5000}") int processedBatch) {
         return new ShardedOutboxPublishers(shards, store, kafka, tracing, transactionManager, jdbc,
-                new ShardedOutboxPublishers.Settings(batchSize, maxBatchesPerRun, ackTimeout, lanes, retention,
+                new ShardedOutboxPublishers.Settings(batchSize, maxBatchesPerRun, ackTimeout, lanes, retention, busyRetry,
                         processedRetention, processedBatch));
     }
 }
