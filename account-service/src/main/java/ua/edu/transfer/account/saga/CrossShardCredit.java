@@ -22,7 +22,8 @@ import java.util.Optional;
  * <ol>
  *   <li>sender's shard: the reservation (active) gets a credit claim; commit. From now on it cannot be released, and
  *       ConfirmDebit is allowed, as after a credit booked in the same database;</li>
- *   <li>sender's shard: the reservation is locked again (a redelivery of the command waits here) and, while it is held,</li>
+ *   <li>sender's shard: the transfer's cross-shard credit lock (an advisory lock, also taken by step 1, so a redelivery
+ *       of the command waits here) and, while it is held,</li>
  *   <li>beneficiary's shard, own transaction: the usual checks, the booking and the Credited reply; a refusal writes
  *       nothing there;</li>
  *   <li>after a refusal, still under the reservation lock: the claim is cleared and CreditFailed replied.</li>
@@ -33,8 +34,8 @@ import java.util.Optional;
  * reconciliation (transfer state CREDIT_IN_FLIGHT) instead of risking a credit without a debit.
  * <p>
  * Several credits of a Kafka batch between the same two shards share the transactions of each step ({@link #creditAll}):
- * three commits per group instead of three per credit. Reservations are locked in transfer-id order, as in the
- * single-shard batches.
+ * one commit per step and group instead of one per credit. Step 2 writes nothing unless a credit is refused, so its
+ * commit usually needs no WAL flush. Locks are taken in transfer-id order, as in the single-shard batches.
  */
 @Component
 public class CrossShardCredit {

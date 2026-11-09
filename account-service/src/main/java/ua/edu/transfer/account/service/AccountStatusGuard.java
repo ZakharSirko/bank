@@ -34,6 +34,16 @@ public class AccountStatusGuard {
         jdbc.query("SELECT pg_advisory_xact_lock_shared(hashtextextended(?, 0))", IGNORE, accountId.toString());
     }
 
+    /**
+     * The credit of a transfer whose beneficiary is in another shard (v1/v2): serialises concurrent copies of that
+     * step on the sender's shard. An advisory lock is not WAL-logged, unlike a row lock, so a step that only holds it
+     * commits without a WAL flush.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void exclusiveForCrossShardCredit(UUID transferId) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", IGNORE, "cross-shard-credit:" + transferId);
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
     public void exclusiveForStatusChange(UUID accountId) {
         jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", IGNORE, accountId.toString());

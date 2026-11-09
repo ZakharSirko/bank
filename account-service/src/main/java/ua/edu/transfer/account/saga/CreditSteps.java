@@ -6,6 +6,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ua.edu.transfer.account.domain.Account;
 import ua.edu.transfer.account.domain.AccountStatus;
+import ua.edu.transfer.account.domain.CurrencyCode;
 import ua.edu.transfer.account.domain.FundReservation;
 import ua.edu.transfer.account.domain.LedgerEntry;
 import ua.edu.transfer.account.repository.AccountRepository;
@@ -70,16 +71,11 @@ class CreditSteps {
         if (ledger.hasBooking(command.transferId(), LedgerEntry.Direction.CREDIT)) {
             return replies.reply(command, channel, SagaReplyType.CREDITED, null);
         }
-        if (found.isEmpty()) {
-            return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_FOUND");
+        String refusal = beneficiaryRefusal(found, command.amount().currency());
+        if (refusal != null) {
+            return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, refusal);
         }
         Account account = found.get();
-        if (account.getStatus() != AccountStatus.ACTIVE) {
-            return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_ACTIVE");
-        }
-        if (account.getCurrency() != command.amount().currency()) {
-            return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "CURRENCY_MISMATCH");
-        }
         Optional<FundReservation> reservation = reservations.lockById(command.transferId());
         if (reservation.isEmpty() || reservation.get().getStatus() == FundReservation.Status.RELEASED) {
             return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "NO_ACTIVE_RESERVATION");
@@ -102,16 +98,11 @@ class CreditSteps {
         }
         statusGuard.sharedForCredit(command.accountId());
         Optional<Account> found = accounts.findById(command.accountId());
-        if (found.isEmpty()) {
-            return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_FOUND");
+        String refusal = beneficiaryRefusal(found, command.amount().currency());
+        if (refusal != null) {
+            return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, refusal);
         }
         Account account = found.get();
-        if (account.getStatus() != AccountStatus.ACTIVE) {
-            return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "BENEFICIARY_NOT_ACTIVE");
-        }
-        if (account.getCurrency() != command.amount().currency()) {
-            return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "CURRENCY_MISMATCH");
-        }
         if (reservation.isEmpty() || reservation.get().getStatus() == FundReservation.Status.RELEASED) {
             return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "NO_ACTIVE_RESERVATION");
         }
@@ -151,20 +142,15 @@ class CreditSteps {
         if (reservation.isEmpty() || reservation.get().getStatus() != FundReservation.Status.RESERVED) {
             return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "NO_ACTIVE_RESERVATION");
         }
-        if (destination.isEmpty()) {
-            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_FOUND");
-        }
-        Account to = destination.get();
-        if (to.getStatus() != AccountStatus.ACTIVE) {
-            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_ACTIVE");
-        }
         FundReservation fundReservation = reservation.get();
-        if (to.getCurrency() != fundReservation.getCurrency()) {
-            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "CURRENCY_MISMATCH");
+        String refusal = beneficiaryRefusal(destination, fundReservation.getCurrency());
+        if (refusal != null) {
+            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, refusal);
         }
         if (source.isEmpty()) {
             return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "ACCOUNT_NOT_FOUND");
         }
+        Account to = destination.get();
         Account from = source.get();
         to.credit(fundReservation.getAmount());
         booking.book(to, command.transferId(), LedgerEntry.Direction.CREDIT, fundReservation.getAmount(), from.getId(), "TRANSFER");
@@ -187,20 +173,15 @@ class CreditSteps {
         }
         statusGuard.sharedForCredit(destinationId);
         Optional<Account> destination = accounts.findById(destinationId);
-        if (destination.isEmpty()) {
-            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_FOUND");
-        }
-        Account to = destination.get();
-        if (to.getStatus() != AccountStatus.ACTIVE) {
-            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_ACTIVE");
-        }
         FundReservation fundReservation = reservation.get();
-        if (to.getCurrency() != fundReservation.getCurrency()) {
-            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "CURRENCY_MISMATCH");
+        String refusal = beneficiaryRefusal(destination, fundReservation.getCurrency());
+        if (refusal != null) {
+            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, refusal);
         }
         if (source.isEmpty()) {
             return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "ACCOUNT_NOT_FOUND");
         }
+        Account to = destination.get();
         Account from = source.get();
         booking.bookPendingCredit(to, command.transferId(), fundReservation.getAmount(), from.getId(), "TRANSFER");
         from.debitReserved(fundReservation.getAmount());
@@ -209,9 +190,27 @@ class CreditSteps {
         return replies.reply(command, channel, SagaReplyType.SETTLED, null);
     }
 
+    /**
+     * Why the beneficiary cannot take a credit in this currency, or null: the same checks in the same order on every
+     * credit path (local, deferred, settlement, cross-shard, asynchronous).
+     */
+    static String beneficiaryRefusal(Optional<Account> beneficiary, CurrencyCode currency) {
+        if (beneficiary.isEmpty()) {
+            return "BENEFICIARY_NOT_FOUND";
+        }
+        return beneficiaryRefusal(beneficiary.get().getStatus(), beneficiary.get().getCurrency(), currency);
+    }
+
+    static String beneficiaryRefusal(AccountStatus status, CurrencyCode accountCurrency, CurrencyCode currency) {
+        if (status != AccountStatus.ACTIVE) {
+            return "BENEFICIARY_NOT_ACTIVE";
+        }
+        return accountCurrency != currency ? "CURRENCY_MISMATCH" : null;
+    }
+
     // ---- v1/v2 credit with the beneficiary in another shard (CrossShardCredit runs these steps in order) ----
 
-    /** What the beneficiary's shard did: a result (committed), or a refusal (rolled back, answered by the sender's shard). */
+    /** What the beneficiary's shard did: a result, or a refusal (nothing written there, answered by the sender's shard). */
     record DestinationOutcome(CommandResult result, String refusal) {
     }
 
@@ -220,6 +219,7 @@ class CreditSteps {
      * shard, so the reservation cannot be released while the credit may exist. null: claimed, go on.
      */
     CommandResult claimCredit(AccountCommand command, Channel channel) {
+        statusGuard.exclusiveForCrossShardCredit(command.transferId());
         if (processed.isProcessed(AccountCommandHandler.CONSUMER, command.commandId())) {
             return CommandResult.of(CommandResult.Status.DUPLICATE); // refused earlier: the reply is out
         }
@@ -234,12 +234,17 @@ class CreditSteps {
         return null;
     }
 
-    /** Step 2, sender's shard: the claimed reservation, locked for the rest of the command (empty: answered already). */
+    /**
+     * Step 2, sender's shard: the claimed reservation, with the transfer's cross-shard credit lock held for the rest of
+     * the command (empty: answered already). The row itself is not locked: a claimed reservation is not released, and a
+     * successful credit then commits this transaction without writing anything (no WAL flush).
+     */
     Optional<FundReservation> lockClaimed(AccountCommand command) {
+        statusGuard.exclusiveForCrossShardCredit(command.transferId());
         if (processed.isProcessed(AccountCommandHandler.CONSUMER, command.commandId())) {
             return Optional.empty();
         }
-        return reservations.lockById(command.transferId());
+        return reservations.findById(command.transferId());
     }
 
     /**
@@ -264,9 +269,7 @@ class CreditSteps {
         } else {
             found = accounts.lockById(command.accountId());
         }
-        String refusal = found.isEmpty() ? "BENEFICIARY_NOT_FOUND"
-                : found.get().getStatus() != AccountStatus.ACTIVE ? "BENEFICIARY_NOT_ACTIVE"
-                : found.get().getCurrency() != command.amount().currency() ? "CURRENCY_MISMATCH" : null;
+        String refusal = beneficiaryRefusal(found, command.amount().currency());
         if (refusal != null) {
             return new DestinationOutcome(null, refusal);
         }
@@ -294,6 +297,7 @@ class CreditSteps {
 
     /** Step 4, sender's shard, only after a refusal: the claim is cleared and the refusal answered in one commit. */
     CommandResult refuseClaimed(AccountCommand command, Channel channel, FundReservation reservation, String reason) {
+        reservations.lockById(reservation.getTransferId()); // the row only now, when it changes
         reservation.unclaimCredit();
         if (!processed.markProcessed(AccountCommandHandler.CONSUMER, command.commandId())) {
             return CommandResult.of(CommandResult.Status.DUPLICATE);

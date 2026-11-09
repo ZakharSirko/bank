@@ -97,16 +97,12 @@ class AsyncCredits {
         if (reservation.isEmpty() || reservation.get().getStatus() != FundReservation.Status.RESERVED) {
             return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "NO_ACTIVE_RESERVATION");
         }
-        Optional<Beneficiary> destination = beneficiary(sourceId, destinationId);
-        if (destination.isEmpty()) {
-            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_FOUND");
-        }
-        if (destination.get().status() != AccountStatus.ACTIVE) {
-            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "BENEFICIARY_NOT_ACTIVE");
-        }
         FundReservation fundReservation = reservation.get();
-        if (destination.get().currency() != fundReservation.getCurrency()) {
-            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "CURRENCY_MISMATCH");
+        Optional<Beneficiary> destination = beneficiary(sourceId, destinationId);
+        String refusal = destination.isEmpty() ? "BENEFICIARY_NOT_FOUND" : CreditSteps.beneficiaryRefusal(
+                destination.get().status(), destination.get().currency(), fundReservation.getCurrency());
+        if (refusal != null) {
+            return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, refusal);
         }
         if (source.isEmpty()) {
             return replies.reply(command, channel, SagaReplyType.SETTLE_FAILED, "ACCOUNT_NOT_FOUND");
@@ -139,10 +135,8 @@ class AsyncCredits {
     }
 
     private void credit(CreditMessage message) {
-        Account account = lockForCredit(message.accountId()).orElse(null);
-        String refusal = account == null ? "BENEFICIARY_NOT_FOUND"
-                : account.getStatus() != AccountStatus.ACTIVE ? "BENEFICIARY_NOT_ACTIVE"
-                : account.getCurrency() != message.amount().currency() ? "CURRENCY_MISMATCH" : null;
+        Optional<Account> found = lockForCredit(message.accountId());
+        String refusal = CreditSteps.beneficiaryRefusal(found, message.amount().currency());
         if (refusal != null) {
             log.warn("Transfer {}: credit of {} {} to account {} returned to {} ({})", message.transferId(),
                     message.amount().value(), message.amount().currency(), message.accountId(),
@@ -151,12 +145,18 @@ class AsyncCredits {
                     message.amount().value(), message.amount().currency(), refusal);
             return;
         }
-        jdbc.update("""
+        // second guard after processed_messages (whose rows expire): one received credit per transfer
+        int received = jdbc.update("""
                 INSERT INTO incoming_credits (transfer_id, account_id, source_account_id, amount, currency, received_at)
                 VALUES (?, ?, ?, ?, ?, now())
+                ON CONFLICT (transfer_id) DO NOTHING
                 """, message.transferId(), message.accountId(), message.counterpartyAccountId(), message.amount().value(),
                 message.amount().currency().name());
-        book(account, message);
+        if (received == 0) {
+            log.info("Transfer {}: credit already received, skipped", message.transferId());
+            return;
+        }
+        book(found.get(), message);
     }
 
     /** In the sender's shard: the credit was not accepted, the sender gets the money back. */
