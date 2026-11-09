@@ -193,6 +193,9 @@ services:
       CREDITS_MODE: ${CREDITS_MODE:-DEFERRED}
       # budget of distinct accounts per command-batch transaction (default 8); 0: unlimited
       BATCH_MAX_DISTINCT_ACCOUNTS: ${BATCH_MAX_DISTINCT_ACCOUNTS:-8}
+      # v3 settlement: ATOMIC (one local transaction when both accounts are in one database) or ASYNC_CREDIT (the
+      # credit travels as a message, as between shards: docker-compose.shards.yml)
+      SETTLE_MODE: ${SETTLE_MODE:-ATOMIC}
       JWT_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8180}/realms/bank
       JWT_JWK_SET_URI: http://keycloak:8080/realms/bank/protocol/openid-connect/certs
       SERVER_PORT: "8080"

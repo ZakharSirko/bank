@@ -11,6 +11,7 @@ import os
 import statistics
 import subprocess
 import sys
+import threading
 import time
 
 import run_experiments as rx
@@ -19,6 +20,8 @@ KILL = os.environ.get("KILL", "account-service:2")             # <service>:<repl
 RATE = int(os.environ.get("RATE", 150))
 DURATION_S = int(os.environ.get("DURATION_S", 60))
 KILL_AT_S = int(os.environ.get("KILL_AT_S", 20))
+# 0: the container stays dead (a replica); > 0: it is started again after that many seconds (a database: shard outage)
+DOWN_S = int(os.environ.get("DOWN_S", 0))
 RECOVERED_SHARE = 0.8                                           # recovered: completions/s back to 80 % of the pre-kill rate
 
 
@@ -63,6 +66,8 @@ def session(policy, version, policy_env, rep):
     time.sleep(KILL_AT_S)
     kill_at = rx.db_now(environment)
     subprocess.run(["docker", "kill", container], capture_output=True)
+    if DOWN_S > 0:
+        threading.Timer(DOWN_S, lambda: subprocess.run(["docker", "start", container], capture_output=True)).start()
     k6.communicate()
     t1 = rx.db_now(environment)
     still_open = rx.drain(environment, t0, t1, limit=300)
@@ -80,18 +85,17 @@ def session(policy, version, policy_env, rep):
         FROM transfers WHERE {window} AND status = 'COMPLETED'""").split("|")
 
     # ledger: a completed transfer has exactly one debit and one credit (applied or pending), any other none
+    # (over all shards: a transfer's debit and credit may be booked in different databases)
     entries = {}
-    for line in rx.sql(environment, "account-db", "SELECT transfer_id, direction, count(*) FROM ledger_entries "
-                                                  "WHERE transfer_id IS NOT NULL GROUP BY 1, 2").splitlines():
-        transfer_id, direction, count = line.split("|")
-        entries[(transfer_id, direction)] = int(count)
+    for account_db in rx.ACCOUNT_DBS:
+        for line in rx.sql(environment, account_db, "SELECT transfer_id, direction, count(*) FROM ledger_entries "
+                                                    "WHERE transfer_id IS NOT NULL GROUP BY 1, 2").splitlines():
+            transfer_id, direction, count = line.split("|")
+            entries[(transfer_id, direction)] = entries.get((transfer_id, direction), 0) + int(count)
     wrong_completed = sum(1 for tid in completed
                           if entries.get((tid, "DEBIT"), 0) != 1 or entries.get((tid, "CREDIT"), 0) != 1)
     booked_not_completed = sum(1 for tid in others if entries.get((tid, "DEBIT"), 0) or entries.get((tid, "CREDIT"), 0))
-    money = rx.sql(environment, "account-db",
-                   "SELECT (SELECT sum(balance) FROM accounts) + (SELECT coalesce(sum(amount), 0) FROM ledger_entries "
-                   "WHERE applied_at IS NULL) - (SELECT sum(amount) FROM deposits), "
-                   "(SELECT count(*) FROM fund_reservations WHERE status = 'RESERVED')").split("|")
+    money = rx.money_invariant(environment)
     duplicates_skipped = sum(sum(1 for line in rx.dc(environment, "logs", "--no-color", svc).stdout.splitlines()
                                  if "Duplicate command" in line) for svc in ("account-service", "fraud-service"))
     errors = {svc: sum(1 for line in rx.dc(environment, "logs", "--no-color", svc).stdout.splitlines() if " ERROR " in line)
@@ -108,7 +112,8 @@ def session(policy, version, policy_env, rep):
            "completed": int(counts.get("COMPLETED", 0)), "statuses": ";".join(f"{k}={v}" for k, v in sorted(counts.items())),
            "unsettled_after_drain": still_open, "completed_with_wrong_ledger": wrong_completed,
            "booked_but_not_completed": booked_not_completed, "money_balance_minus_deposits": money[0],
-           "reservations_left": money[1], "duplicate_commands_skipped": duplicates_skipped,
+           "reservations_left": money[1], "money_in_transit": money[2], "down_s": DOWN_S,
+           "duplicate_commands_skipped": duplicates_skipped,
            "http_accepted": k6.get("accepted"), "http_failed_share": k6.get("failedShare"),
            "e2e_p50_ms": round(float(stats[0]) * 1000, 1) if stats[0] else None,
            "e2e_p95_ms": round(float(stats[1]) * 1000, 1) if stats[1] else None,

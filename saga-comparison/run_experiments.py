@@ -12,6 +12,7 @@ Results: saga-comparison/results/*.csv, results/k6/*.json, results/raw/*.csv. An
 unfinished session (results/done/).
 """
 import bisect
+import re
 import csv
 import json
 import os
@@ -40,6 +41,8 @@ WORK = os.path.join(HERE, "work")
 PROJECT = "bank-exp"
 # COMPOSE_FILES=docker-compose.yml,docker-compose.scale.yml: the stack with N replicas of the saga services (SCALE_REPLICAS)
 COMPOSE_FILES = [name for name in os.environ.get("COMPOSE_FILES", "docker-compose.yml").split(",") if name]
+# account-db shards (compose services); docker-compose.shards.yml: ACCOUNT_DBS=account-db,account-db-2
+ACCOUNT_DBS = [name for name in os.environ.get("ACCOUNT_DBS", "account-db").split(",") if name]
 GW = "http://localhost:8088"
 KC = "http://localhost:18180/realms/bank/protocol/openid-connect/token"
 KC_MASTER = "http://localhost:18180/realms/master/protocol/openid-connect/token"
@@ -123,15 +126,40 @@ def dc(environment, *args, check=False):
     return result
 
 
+def database(db):
+    """Database name of a compose service: account-db -> account_db, its shard account-db-2 -> account_db too."""
+    return re.sub(r"-\d+$", "", db).replace("-db", "_db")
+
+
 def sql(environment, db, query):
-    result = dc(environment, "exec", "-T", db, "psql", "-U", "postgres", "-d", db.replace("-db", "_db"), "-tA", "-F", "|", "-c", query)
+    result = dc(environment, "exec", "-T", db, "psql", "-U", "postgres", "-d", database(db), "-tA", "-F", "|", "-c", query)
     if result.returncode != 0:
         raise RuntimeError(f"{db}: {result.stderr[-1000:]}")
     return result.stdout.strip()
 
 
+def money_invariant(environment):
+    """Over all account-db shards: balances + credits not folded yet (CREDITS_MODE=DEFERRED) + credits sent and not
+    returned (v3 asynchronous settlement) - credits received - deposits (0 when no money appeared or vanished; exact once
+    the queues drained), active reservations left, and money in transit (sent - received).
+    Returns (net, reservations, in_transit) as strings."""
+    net, reservations, transit = 0.0, 0, 0.0
+    for db in ACCOUNT_DBS:
+        row = sql(environment, db, "SELECT (SELECT coalesce(sum(balance), 0) FROM accounts) + (SELECT coalesce(sum(amount), 0) "
+                                   "FROM ledger_entries WHERE applied_at IS NULL) + (SELECT coalesce(sum(amount), 0) FROM "
+                                   "outgoing_credits WHERE status = 'SENT') - (SELECT coalesce(sum(amount), 0) FROM incoming_credits) "
+                                   "- (SELECT coalesce(sum(amount), 0) FROM deposits), "
+                                   "(SELECT count(*) FROM fund_reservations WHERE status = 'RESERVED'), "
+                                   "(SELECT coalesce(sum(amount), 0) FROM outgoing_credits WHERE status = 'SENT') - "
+                                   "(SELECT coalesce(sum(amount), 0) FROM incoming_credits)").split("|")
+        net += float(row[0])
+        reservations += int(row[1])
+        transit += float(row[2])
+    return f"{net:.4f}", str(reservations), f"{transit:.4f}"
+
+
 def copy_csv(environment, db, query, path):
-    result = dc(environment, "exec", "-T", db, "psql", "-U", "postgres", "-d", db.replace("-db", "_db"), "-c",
+    result = dc(environment, "exec", "-T", db, "psql", "-U", "postgres", "-d", database(db), "-c",
            f"COPY ({query}) TO STDOUT WITH CSV HEADER")
     with open(path, "w", encoding="utf-8", newline="") as file:
         file.write(result.stdout)
@@ -309,15 +337,16 @@ def collect(environment, policy, rep, experiment, rate, t0, t1, tdrain, k6name, 
     wasted = int(sql(environment, "transfer-db", f"SELECT count(*) FROM transfer_history h JOIN transfers t ON t.id = h.transfer_id WHERE t.{window} AND h.to_status='COMPENSATING' AND t.saga_mode='SPECULATIVE' AND t.fraud_outcome IN ('REJECTED','REVIEW')") or 0)
     saga_topics = ("account.commands", "account.replies", "fraud.commands", "fraud.events", "transfer.choreography")
     msgs = {}
-    for db in ("transfer-db", "account-db", "fraud-db"):
+    for db in ("transfer-db", *ACCOUNT_DBS, "fraud-db"):
         out = sql(environment, db, f"SELECT topic, count(*) FROM outbox_events WHERE created_at >= '{t0}' AND created_at < '{tdrain}' GROUP BY topic")
         for line in filter(None, out.splitlines()):
             topic, count = line.split("|")
             msgs[topic] = msgs.get(topic, 0) + int(count)
     saga_msgs = sum(value for key, value in msgs.items() if key in saga_topics)
     writes = 0
+    account_tables = [("ledger_entries", "booked_at"), ("fund_reservations", "created_at"), ("outbox_events", "created_at"), ("processed_messages", "processed_at")]
     for db, tables in (("transfer-db", [("transfers", "created_at"), ("transfer_history", "occurred_at"), ("outbox_events", "created_at"), ("processed_messages", "processed_at")]),
-                       ("account-db", [("ledger_entries", "booked_at"), ("fund_reservations", "created_at"), ("outbox_events", "created_at"), ("processed_messages", "processed_at")]),
+                       *((account_db, account_tables) for account_db in ACCOUNT_DBS),
                        ("fraud-db", [("fraud_checks", "checked_at"), ("outbox_events", "created_at"), ("processed_messages", "processed_at")])):
         query = " + ".join(f"(SELECT count(*) FROM {table} WHERE {column} >= '{t0}' AND {column} < '{tdrain}')" for table, column in tables)
         writes += int(sql(environment, db, f"SELECT {query}"))
@@ -522,7 +551,7 @@ class DiagSampler(threading.Thread):
     """What database connections wait for under load: pg_stat_activity (state, wait type and event) and pg_locks (awaited
     locks) in account-db and transfer-db every ~2 s; thread dumps of DIAG_SERVICES (kill -3 -> container stdout)."""
 
-    DBS = ("account-db", "transfer-db")
+    DBS = (*ACCOUNT_DBS, "transfer-db")
 
     def __init__(self, environment, policy, rate):
         super().__init__(daemon=True)
@@ -601,7 +630,7 @@ class DiagSampler(threading.Thread):
                 file.write("\n".join(dumps) + "\n")
 
 
-DB_STATS_DBS = ("transfer-db", "account-db", "fraud-db")
+DB_STATS_DBS = ("transfer-db", *ACCOUNT_DBS, "fraud-db")
 
 
 def db_stats(environment):
@@ -701,12 +730,9 @@ def finish_session(environment, policy, rep):
              os.path.join(RES, "raw", f"transfers_{policy}_r{rep}.csv"))
     errors = {service: sum(1 for line in dc(environment, "logs", "--no-color", service).stdout.splitlines() if " ERROR " in line)
               for service in ["api-gateway", "account-service", "transfer-service", "transaction-service", "fraud-service"]}
-    # balances + credits not folded yet (CREDITS_MODE=DEFERRED; none in DIRECT) - deposits
-    money = sql(environment, "account-db", "SELECT (SELECT sum(balance) FROM accounts) + (SELECT coalesce(sum(amount), 0) FROM ledger_entries "
-                                 "WHERE applied_at IS NULL) - (SELECT sum(amount) FROM deposits), "
-                                 "(SELECT count(*) FROM fund_reservations WHERE status='RESERVED')")
-    append_csv("sessions.csv", {"policy": policy, "rep": rep, "money_balance_minus_deposits": money.split("|")[0],
-                                "reservations_left": money.split("|")[1], "errors": json.dumps(errors)})
+    money = money_invariant(environment)
+    append_csv("sessions.csv", {"policy": policy, "rep": rep, "money_balance_minus_deposits": money[0],
+                                "reservations_left": money[1], "money_in_transit": money[2], "errors": json.dumps(errors)})
     log(f"=== {policy} rep {rep}: done; money diff={money}; errors={errors}")
     dc(environment, "--profile", "apps", "down", "-v")
 
