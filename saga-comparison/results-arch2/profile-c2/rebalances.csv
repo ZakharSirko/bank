@@ -1,0 +1,2 @@
+policy,rep,account-service_assigned,account-service_revoked,transfer-service_assigned,transfer-service_revoked,fraud-service_assigned,fraud-service_revoked
+v3-adaptive-thompson,1,64,64,48,48,48,0

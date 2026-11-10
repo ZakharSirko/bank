@@ -1,0 +1,763 @@
+{
+ "bank-exp-account-db-1": {
+  "Status": "running",
+  "Running": true,
+  "Paused": false,
+  "Restarting": false,
+  "OOMKilled": false,
+  "Dead": false,
+  "Pid": 70070,
+  "ExitCode": 0,
+  "Error": "",
+  "StartedAt": "2026-11-10T19:30:00.965553158Z",
+  "FinishedAt": "0001-01-01T00:00:00Z",
+  "Health": {
+   "Status": "healthy",
+   "FailingStreak": 0,
+   "Log": [
+    {
+     "Start": "2026-11-10T19:33:19.070015589Z",
+     "End": "2026-11-10T19:33:19.132096661Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:24.134304397Z",
+     "End": "2026-11-10T19:33:24.228831941Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:29.229519919Z",
+     "End": "2026-11-10T19:33:29.341942872Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:34.341169518Z",
+     "End": "2026-11-10T19:33:34.406271836Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:39.406783377Z",
+     "End": "2026-11-10T19:33:39.505657778Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    }
+   ]
+  }
+ },
+ "bank-exp-account-db-2-1": {
+  "Status": "running",
+  "Running": true,
+  "Paused": false,
+  "Restarting": false,
+  "OOMKilled": false,
+  "Dead": false,
+  "Pid": 70008,
+  "ExitCode": 0,
+  "Error": "",
+  "StartedAt": "2026-11-10T19:30:00.942190318Z",
+  "FinishedAt": "0001-01-01T00:00:00Z",
+  "Health": {
+   "Status": "healthy",
+   "FailingStreak": 0,
+   "Log": [
+    {
+     "Start": "2026-11-10T19:33:24.145299463Z",
+     "End": "2026-11-10T19:33:24.228878555Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:29.229547506Z",
+     "End": "2026-11-10T19:33:29.342031757Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:34.341139746Z",
+     "End": "2026-11-10T19:33:34.405668539Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:39.406807648Z",
+     "End": "2026-11-10T19:33:39.516511025Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:44.517619169Z",
+     "End": "2026-11-10T19:33:44.580839788Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    }
+   ]
+  }
+ },
+ "bank-exp-account-service-1": {
+  "Status": "exited",
+  "Running": false,
+  "Paused": false,
+  "Restarting": false,
+  "OOMKilled": false,
+  "Dead": false,
+  "Pid": 0,
+  "ExitCode": 143,
+  "Error": "",
+  "StartedAt": "2026-11-10T19:30:17.478671677Z",
+  "FinishedAt": "2026-11-10T19:33:39.496769704Z",
+  "Health": {
+   "Status": "unhealthy",
+   "FailingStreak": 1,
+   "Log": [
+    {
+     "Start": "2026-11-10T19:33:18.710188375Z",
+     "End": "2026-11-10T19:33:18.789004893Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:23.789354699Z",
+     "End": "2026-11-10T19:33:24.011903747Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:29.013121635Z",
+     "End": "2026-11-10T19:33:29.223367073Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:34.222790299Z",
+     "End": "2026-11-10T19:33:34.298818634Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:39.299305609Z",
+     "End": "2026-11-10T19:33:39.402561608Z",
+     "ExitCode": 1,
+     "Output": "curl: (7) Failed to connect to localhost port 9090 after 0 ms: Could not connect to server\n"
+    }
+   ]
+  }
+ },
+ "bank-exp-account-service-2": {
+  "Status": "exited",
+  "Running": false,
+  "Paused": false,
+  "Restarting": false,
+  "OOMKilled": false,
+  "Dead": false,
+  "Pid": 0,
+  "ExitCode": 143,
+  "Error": "",
+  "StartedAt": "2026-11-10T19:30:17.098760257Z",
+  "FinishedAt": "2026-11-10T19:33:39.547687197Z",
+  "Health": {
+   "Status": "unhealthy",
+   "FailingStreak": 0,
+   "Log": [
+    {
+     "Start": "2026-11-10T19:33:14.325100487Z",
+     "End": "2026-11-10T19:33:14.430203249Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:19.431050577Z",
+     "End": "2026-11-10T19:33:19.513891696Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:24.514846305Z",
+     "End": "2026-11-10T19:33:24.608785932Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:29.609861361Z",
+     "End": "2026-11-10T19:33:29.709015417Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:34.708000534Z",
+     "End": "2026-11-10T19:33:34.785309223Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    }
+   ]
+  }
+ },
+ "bank-exp-api-gateway-1": {
+  "Status": "running",
+  "Running": true,
+  "Paused": false,
+  "Restarting": false,
+  "OOMKilled": false,
+  "Dead": false,
+  "Pid": 75305,
+  "ExitCode": 0,
+  "Error": "",
+  "StartedAt": "2026-11-10T19:30:38.791879406Z",
+  "FinishedAt": "0001-01-01T00:00:00Z",
+  "Health": {
+   "Status": "healthy",
+   "FailingStreak": 0,
+   "Log": [
+    {
+     "Start": "2026-11-10T19:33:21.920330249Z",
+     "End": "2026-11-10T19:33:22.015404963Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:27.016056467Z",
+     "End": "2026-11-10T19:33:27.103230589Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:32.10458809Z",
+     "End": "2026-11-10T19:33:32.16817346Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:37.167279958Z",
+     "End": "2026-11-10T19:33:37.244669229Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:42.245050981Z",
+     "End": "2026-11-10T19:33:42.351450648Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    }
+   ]
+  }
+ },
+ "bank-exp-fraud-db-1": {
+  "Status": "running",
+  "Running": true,
+  "Paused": false,
+  "Restarting": false,
+  "OOMKilled": false,
+  "Dead": false,
+  "Pid": 69949,
+  "ExitCode": 0,
+  "Error": "",
+  "StartedAt": "2026-11-10T19:30:00.868110103Z",
+  "FinishedAt": "0001-01-01T00:00:00Z",
+  "Health": {
+   "Status": "healthy",
+   "FailingStreak": 0,
+   "Log": [
+    {
+     "Start": "2026-11-10T19:33:24.134910205Z",
+     "End": "2026-11-10T19:33:24.229890809Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:29.230317185Z",
+     "End": "2026-11-10T19:33:29.341929016Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:34.341271899Z",
+     "End": "2026-11-10T19:33:34.408098969Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:39.408349065Z",
+     "End": "2026-11-10T19:33:39.508577926Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:44.508844604Z",
+     "End": "2026-11-10T19:33:44.579783591Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    }
+   ]
+  }
+ },
+ "bank-exp-fraud-service-1": {
+  "Status": "running",
+  "Running": true,
+  "Paused": false,
+  "Restarting": false,
+  "OOMKilled": false,
+  "Dead": false,
+  "Pid": 72687,
+  "ExitCode": 0,
+  "Error": "",
+  "StartedAt": "2026-11-10T19:30:17.416277835Z",
+  "FinishedAt": "0001-01-01T00:00:00Z",
+  "Health": {
+   "Status": "healthy",
+   "FailingStreak": 0,
+   "Log": [
+    {
+     "Start": "2026-11-10T19:33:21.564121547Z",
+     "End": "2026-11-10T19:33:21.648096322Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:26.648641199Z",
+     "End": "2026-11-10T19:33:26.726610399Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:31.727503875Z",
+     "End": "2026-11-10T19:33:31.78000055Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:36.779880119Z",
+     "End": "2026-11-10T19:33:36.846835508Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:41.847196763Z",
+     "End": "2026-11-10T19:33:41.944978332Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    }
+   ]
+  }
+ },
+ "bank-exp-fraud-service-2": {
+  "Status": "running",
+  "Running": true,
+  "Paused": false,
+  "Restarting": false,
+  "OOMKilled": false,
+  "Dead": false,
+  "Pid": 72408,
+  "ExitCode": 0,
+  "Error": "",
+  "StartedAt": "2026-11-10T19:30:17.074898972Z",
+  "FinishedAt": "0001-01-01T00:00:00Z",
+  "Health": {
+   "Status": "healthy",
+   "FailingStreak": 0,
+   "Log": [
+    {
+     "Start": "2026-11-10T19:33:21.433085614Z",
+     "End": "2026-11-10T19:33:21.523881012Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:26.525167663Z",
+     "End": "2026-11-10T19:33:26.61766537Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:31.619010251Z",
+     "End": "2026-11-10T19:33:31.701441742Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:36.700540358Z",
+     "End": "2026-11-10T19:33:36.774993223Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:41.77537367Z",
+     "End": "2026-11-10T19:33:41.869706802Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    }
+   ]
+  }
+ },
+ "bank-exp-history-db-1": {
+  "Status": "running",
+  "Running": true,
+  "Paused": false,
+  "Restarting": false,
+  "OOMKilled": false,
+  "Dead": false,
+  "Pid": 70224,
+  "ExitCode": 0,
+  "Error": "",
+  "StartedAt": "2026-11-10T19:30:01.007724416Z",
+  "FinishedAt": "0001-01-01T00:00:00Z",
+  "Health": {
+   "Status": "healthy",
+   "FailingStreak": 0,
+   "Log": [
+    {
+     "Start": "2026-11-10T19:33:22.648279557Z",
+     "End": "2026-11-10T19:33:23.302431871Z",
+     "ExitCode": 0,
+     "Output": "1\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:28.303219102Z",
+     "End": "2026-11-10T19:33:28.989433272Z",
+     "ExitCode": 0,
+     "Output": "1\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:33.989447894Z",
+     "End": "2026-11-10T19:33:34.484724217Z",
+     "ExitCode": 0,
+     "Output": "1\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:39.485593146Z",
+     "End": "2026-11-10T19:33:39.937038588Z",
+     "ExitCode": 0,
+     "Output": "1\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:44.937388937Z",
+     "End": "2026-11-10T19:33:45.438486839Z",
+     "ExitCode": 0,
+     "Output": "1\n"
+    }
+   ]
+  }
+ },
+ "bank-exp-jaeger-1": {
+  "Status": "running",
+  "Running": true,
+  "Paused": false,
+  "Restarting": false,
+  "OOMKilled": false,
+  "Dead": false,
+  "Pid": 70222,
+  "ExitCode": 0,
+  "Error": "",
+  "StartedAt": "2026-11-10T19:30:00.998656744Z",
+  "FinishedAt": "0001-01-01T00:00:00Z"
+ },
+ "bank-exp-kafka-1": {
+  "Status": "running",
+  "Running": true,
+  "Paused": false,
+  "Restarting": false,
+  "OOMKilled": false,
+  "Dead": false,
+  "Pid": 70223,
+  "ExitCode": 0,
+  "Error": "",
+  "StartedAt": "2026-11-10T19:30:01.003208816Z",
+  "FinishedAt": "0001-01-01T00:00:00Z"
+ },
+ "bank-exp-keycloak-1": {
+  "Status": "running",
+  "Running": true,
+  "Paused": false,
+  "Restarting": false,
+  "OOMKilled": false,
+  "Dead": false,
+  "Pid": 70221,
+  "ExitCode": 0,
+  "Error": "",
+  "StartedAt": "2026-11-10T19:30:00.994303953Z",
+  "FinishedAt": "0001-01-01T00:00:00Z",
+  "Health": {
+   "Status": "healthy",
+   "FailingStreak": 0,
+   "Log": [
+    {
+     "Start": "2026-11-10T19:33:24.234962423Z",
+     "End": "2026-11-10T19:33:24.322292534Z",
+     "ExitCode": 0,
+     "Output": ""
+    },
+    {
+     "Start": "2026-11-10T19:33:29.322725222Z",
+     "End": "2026-11-10T19:33:29.402391817Z",
+     "ExitCode": 0,
+     "Output": ""
+    },
+    {
+     "Start": "2026-11-10T19:33:34.40147572Z",
+     "End": "2026-11-10T19:33:34.444427283Z",
+     "ExitCode": 0,
+     "Output": ""
+    },
+    {
+     "Start": "2026-11-10T19:33:39.444996772Z",
+     "End": "2026-11-10T19:33:39.504319954Z",
+     "ExitCode": 0,
+     "Output": ""
+    },
+    {
+     "Start": "2026-11-10T19:33:44.504660085Z",
+     "End": "2026-11-10T19:33:44.575577935Z",
+     "ExitCode": 0,
+     "Output": ""
+    }
+   ]
+  }
+ },
+ "bank-exp-redis-1": {
+  "Status": "running",
+  "Running": true,
+  "Paused": false,
+  "Restarting": false,
+  "OOMKilled": false,
+  "Dead": false,
+  "Pid": 70234,
+  "ExitCode": 0,
+  "Error": "",
+  "StartedAt": "2026-11-10T19:30:01.016119601Z",
+  "FinishedAt": "0001-01-01T00:00:00Z",
+  "Health": {
+   "Status": "healthy",
+   "FailingStreak": 0,
+   "Log": [
+    {
+     "Start": "2026-11-10T19:33:24.127462644Z",
+     "End": "2026-11-10T19:33:24.205392734Z",
+     "ExitCode": 0,
+     "Output": "PONG\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:29.206492317Z",
+     "End": "2026-11-10T19:33:29.330207969Z",
+     "ExitCode": 0,
+     "Output": "PONG\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:34.329850586Z",
+     "End": "2026-11-10T19:33:34.401567816Z",
+     "ExitCode": 0,
+     "Output": "PONG\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:39.401984253Z",
+     "End": "2026-11-10T19:33:39.50240392Z",
+     "ExitCode": 0,
+     "Output": "PONG\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:44.503562075Z",
+     "End": "2026-11-10T19:33:44.575570565Z",
+     "ExitCode": 0,
+     "Output": "PONG\n"
+    }
+   ]
+  }
+ },
+ "bank-exp-transaction-service-1": {
+  "Status": "running",
+  "Running": true,
+  "Paused": false,
+  "Restarting": false,
+  "OOMKilled": false,
+  "Dead": false,
+  "Pid": 72432,
+  "ExitCode": 0,
+  "Error": "",
+  "StartedAt": "2026-11-10T19:30:17.116832368Z",
+  "FinishedAt": "0001-01-01T00:00:00Z",
+  "Health": {
+   "Status": "healthy",
+   "FailingStreak": 0,
+   "Log": [
+    {
+     "Start": "2026-11-10T19:33:20.760357235Z",
+     "End": "2026-11-10T19:33:20.840741537Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:25.841354847Z",
+     "End": "2026-11-10T19:33:25.93254293Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:30.933660577Z",
+     "End": "2026-11-10T19:33:31.005870392Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:36.005048769Z",
+     "End": "2026-11-10T19:33:36.092142674Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:41.09314995Z",
+     "End": "2026-11-10T19:33:41.179270428Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    }
+   ]
+  }
+ },
+ "bank-exp-transfer-db-1": {
+  "Status": "running",
+  "Running": true,
+  "Paused": false,
+  "Restarting": false,
+  "OOMKilled": false,
+  "Dead": false,
+  "Pid": 69950,
+  "ExitCode": 0,
+  "Error": "",
+  "StartedAt": "2026-11-10T19:30:00.849801318Z",
+  "FinishedAt": "0001-01-01T00:00:00Z",
+  "Health": {
+   "Status": "healthy",
+   "FailingStreak": 0,
+   "Log": [
+    {
+     "Start": "2026-11-10T19:33:24.135471121Z",
+     "End": "2026-11-10T19:33:24.228299223Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:29.229487998Z",
+     "End": "2026-11-10T19:33:29.341827269Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:34.341105473Z",
+     "End": "2026-11-10T19:33:34.407345317Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:39.407679522Z",
+     "End": "2026-11-10T19:33:39.509942345Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    },
+    {
+     "Start": "2026-11-10T19:33:44.510375729Z",
+     "End": "2026-11-10T19:33:44.579892333Z",
+     "ExitCode": 0,
+     "Output": "/var/run/postgresql:5432 - accepting connections\n"
+    }
+   ]
+  }
+ },
+ "bank-exp-transfer-service-1": {
+  "Status": "exited",
+  "Running": false,
+  "Paused": false,
+  "Restarting": false,
+  "OOMKilled": false,
+  "Dead": false,
+  "Pid": 0,
+  "ExitCode": 143,
+  "Error": "",
+  "StartedAt": "2026-11-10T19:30:17.103110284Z",
+  "FinishedAt": "2026-11-10T19:33:41.194264748Z",
+  "Health": {
+   "Status": "unhealthy",
+   "FailingStreak": 1,
+   "Log": [
+    {
+     "Start": "2026-11-10T19:33:19.871686469Z",
+     "End": "2026-11-10T19:33:20.159397514Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:25.159906657Z",
+     "End": "2026-11-10T19:33:25.453318165Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:30.454800795Z",
+     "End": "2026-11-10T19:33:30.562419781Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:35.561622937Z",
+     "End": "2026-11-10T19:33:35.64697877Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:40.647850435Z",
+     "End": "2026-11-10T19:33:40.767428205Z",
+     "ExitCode": 1,
+     "Output": "curl: (7) Failed to connect to localhost port 9090 after 0 ms: Could not connect to server\n"
+    }
+   ]
+  }
+ },
+ "bank-exp-transfer-service-2": {
+  "Status": "exited",
+  "Running": false,
+  "Paused": false,
+  "Restarting": false,
+  "OOMKilled": false,
+  "Dead": false,
+  "Pid": 0,
+  "ExitCode": 143,
+  "Error": "",
+  "StartedAt": "2026-11-10T19:30:17.344147301Z",
+  "FinishedAt": "2026-11-10T19:33:41.165779194Z",
+  "Health": {
+   "Status": "unhealthy",
+   "FailingStreak": 0,
+   "Log": [
+    {
+     "Start": "2026-11-10T19:33:19.394602666Z",
+     "End": "2026-11-10T19:33:19.691551885Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:24.6928919Z",
+     "End": "2026-11-10T19:33:24.995993892Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:29.997405246Z",
+     "End": "2026-11-10T19:33:30.104170816Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:35.103995559Z",
+     "End": "2026-11-10T19:33:35.174467507Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    },
+    {
+     "Start": "2026-11-10T19:33:40.17587337Z",
+     "End": "2026-11-10T19:33:40.246804427Z",
+     "ExitCode": 0,
+     "Output": "{\"status\":\"UP\"}"
+    }
+   ]
+  }
+ }
+}
