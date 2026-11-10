@@ -75,7 +75,7 @@ public class TransferSagaService {
         Transfer transfer = found.get();
 
         if (!processed.markProcessed(CONSUMER, messageId)) {
-            log.info("Duplicate message {} ({}) for transfer {} skipped", messageId, type, transferId);
+            log.debug("Duplicate message {} ({}) for transfer {} skipped", messageId, type, transferId);
             return HandleResult.DUPLICATE;
         }
         if (transfer.getSagaVersion() == SagaVersion.PARALLEL) {

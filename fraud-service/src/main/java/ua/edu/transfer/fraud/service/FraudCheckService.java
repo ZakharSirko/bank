@@ -76,7 +76,7 @@ public class FraudCheckService {
     @Transactional
     public Optional<FraudCheck> check(FraudCommand command, boolean choreography) {
         if (!processed.markProcessed(CONSUMER, command.commandId())) {
-            log.info("Duplicate command {} for transfer {} skipped", command.commandId(), command.transferId());
+            log.debug("Duplicate command {} for transfer {} skipped", command.commandId(), command.transferId());
             return Optional.empty();
         }
         Optional<FraudCheck> earlier = checks.findById(command.transferId());

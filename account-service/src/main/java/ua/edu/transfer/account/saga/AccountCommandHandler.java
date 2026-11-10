@@ -56,7 +56,7 @@ public class AccountCommandHandler {
         }
         if (!processed.markProcessed(CONSUMER, command.commandId())) {
             // the reply to the first copy is already in the outbox and will be delivered (at-least-once)
-            log.info("Duplicate command {} ({}) for transfer {} skipped", command.commandId(), command.commandType(), command.transferId());
+            log.debug("Duplicate command {} ({}) for transfer {} skipped", command.commandId(), command.commandType(), command.transferId());
             return CommandResult.of(CommandResult.Status.DUPLICATE);
         }
         CommandResult result = switch (type.get()) {

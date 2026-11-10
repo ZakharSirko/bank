@@ -125,7 +125,7 @@ class AsyncCredits {
     /** Step 2, in the shard of message.accountId(): a credit to the beneficiary, or a returned one to the sender. */
     void receive(CreditMessage message) {
         if (!processed.markProcessed(CONSUMER, message.messageId())) {
-            log.info("Duplicate {} {} for transfer {} skipped", message.type(), message.messageId(), message.transferId());
+            log.debug("Duplicate {} {} for transfer {} skipped", message.type(), message.messageId(), message.transferId());
             return;
         }
         switch (message.type()) {
