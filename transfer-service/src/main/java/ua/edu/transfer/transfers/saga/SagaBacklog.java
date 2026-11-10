@@ -32,8 +32,11 @@ import java.util.stream.Collectors;
  *       timeout stretches (up to x3 at max-in-flight). Otherwise command retries would only add load to an overloaded system.</li>
  * </ul>
  * With a sharded account-db (transfer.saga.account-shards = K > 1) admission is per shard of the sender's account:
- * each shard may have max-in-flight / K sagas in flight. Transfers stuck on a shard whose database is down then fill
- * only that shard's share, and transfers from the other shards are still accepted. K = 1 (default): one global limit.
+ * each shard may have limit / K sagas in flight. Transfers stuck on a shard whose database is down then fill only
+ * that shard's share, and transfers from the other shards are still accepted. K = 1 (default): one global limit.
+ * <p>
+ * The limit is max-in-flight (static, the default) or, with transfer.saga.admission.adaptive.enabled, an
+ * {@link AdaptiveLimit} between floor and max-in-flight driven by the latency of the sagas that complete.
  */
 @Component
 public class SagaBacklog {
@@ -48,16 +51,35 @@ public class SagaBacklog {
     private final AtomicLong inFlight = new AtomicLong();
     private final AtomicLongArray inFlightByShard;
     private final String query;
+    /** null: the static limit (max-in-flight). */
+    private final AdaptiveLimit adaptive;
 
     public SagaBacklog(JdbcTemplate jdbc, SagaProperties props, MeterRegistry registry) {
         this(jdbc, props, registry, 1);
     }
 
+    public SagaBacklog(JdbcTemplate jdbc, SagaProperties props, MeterRegistry registry, int accountShards) {
+        this(jdbc, props, registry, accountShards, null);
+    }
+
     @Autowired
     public SagaBacklog(JdbcTemplate jdbc, SagaProperties props, MeterRegistry registry,
-                       @Value("${transfer.saga.account-shards:1}") int accountShards) {
+                       @Value("${transfer.saga.account-shards:1}") int accountShards,
+                       @Value("${transfer.saga.admission.adaptive.enabled:false}") boolean adaptive,
+                       @Value("${transfer.saga.admission.adaptive.floor:50}") int floor,
+                       @Value("${transfer.saga.admission.adaptive.target-latency:1s}") Duration targetLatency,
+                       @Value("${transfer.saga.admission.adaptive.increase:10}") int increase,
+                       @Value("${transfer.saga.admission.adaptive.decrease:0.8}") double decrease) {
+        this(jdbc, props, registry, accountShards, adaptive && props.maxInFlight() > 0
+                ? new AdaptiveLimit(Math.min(floor, props.maxInFlight()), props.maxInFlight(), targetLatency, increase, decrease)
+                : null);
+    }
+
+    SagaBacklog(JdbcTemplate jdbc, SagaProperties props, MeterRegistry registry, int accountShards,
+                AdaptiveLimit adaptive) {
         this.jdbc = jdbc;
         this.props = props;
+        this.adaptive = adaptive;
         this.accountShards = Math.max(1, accountShards);
         this.inFlightByShard = new AtomicLongArray(this.accountShards);
         String waiting = "status IN (" + Arrays.stream(TransferStatus.values())
@@ -69,6 +91,9 @@ public class SagaBacklog {
                         + "FROM transfers WHERE " + waiting + " GROUP BY 1";
         Gauge.builder("bank.saga.in.flight", inFlight, AtomicLong::get)
                 .description("Sagas waiting for participants").register(registry);
+        Gauge.builder("bank.saga.admission.limit", this, SagaBacklog::limit)
+                .description("Sagas in flight admitted at most (static max-in-flight or the adaptive limit)")
+                .register(registry);
         for (int shard = 0; shard < this.accountShards && this.accountShards > 1; shard++) {
             int index = shard;
             Gauge.builder("bank.saga.in.flight.shard", inFlightByShard, counts -> counts.get(index))
@@ -79,6 +104,9 @@ public class SagaBacklog {
 
     @Scheduled(fixedDelayString = "${transfer.saga.backlog-refresh-ms:500}")
     public void refresh() {
+        if (adaptive != null) {
+            adaptive.adjust();
+        }
         try {
             if (accountShards == 1) {
                 Long count = jdbc.queryForObject(query, Long.class);
@@ -103,9 +131,21 @@ public class SagaBacklog {
         return inFlight.get();
     }
 
+    /** The current limit of sagas in flight (0: none). */
+    public int limit() {
+        return adaptive != null ? adaptive.current() : props.maxInFlight();
+    }
+
+    /** A saga reached its final state after this long (feeds the adaptive limit). */
+    public void completed(Duration latency) {
+        if (adaptive != null) {
+            adaptive.observe(latency);
+        }
+    }
+
     /** Whether to refuse new transfers (global limit). max-in-flight = 0 disables the limit. */
     public boolean saturated() {
-        return props.maxInFlight() > 0 && inFlight.get() >= props.maxInFlight();
+        return props.maxInFlight() > 0 && inFlight.get() >= limit();
     }
 
     /** Whether to refuse a new transfer from this account: the share of its shard is used up (or the global limit). */
@@ -116,7 +156,7 @@ public class SagaBacklog {
         if (props.maxInFlight() <= 0) {
             return false;
         }
-        long share = Math.max(1, (props.maxInFlight() + accountShards - 1) / accountShards);
+        long share = Math.max(1, (limit() + accountShards - 1) / accountShards);
         return inFlightByShard.get(AccountShards.of(sourceAccountId, accountShards)) >= share;
     }
 

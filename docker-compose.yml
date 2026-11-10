@@ -241,6 +241,10 @@ services:
       KAFKA_GROUP_INSTANCE_ID: transfer-service
       # admission: with more sagas in flight new transfers get 429
       SAGA_MAX_IN_FLIGHT: ${SAGA_MAX_IN_FLIGHT:-500}
+      # adaptive admission (off: the static limit above): AIMD between the floor and max-in-flight on saga latency
+      SAGA_ADAPTIVE_ADMISSION: ${SAGA_ADAPTIVE_ADMISSION:-false}
+      SAGA_ADAPTIVE_FLOOR: ${SAGA_ADAPTIVE_FLOOR:-50}
+      SAGA_ADAPTIVE_TARGET_LATENCY: ${SAGA_ADAPTIVE_TARGET_LATENCY:-1s}
       JWT_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8180}/realms/bank
       JWT_JWK_SET_URI: http://keycloak:8080/realms/bank/protocol/openid-connect/certs
       SERVER_PORT: "8080"

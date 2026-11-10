@@ -8,6 +8,7 @@ import ua.edu.transfer.transfers.domain.TransferHistory;
 import ua.edu.transfer.transfers.domain.TransferStatus;
 import ua.edu.transfer.transfers.repository.TransferHistoryRepository;
 
+import java.time.Duration;
 import java.time.Instant;
 
 /**
@@ -22,11 +23,14 @@ public class SagaRecorder {
     private final TransferHistoryRepository history;
     private final SagaMessenger messenger;
     private final SagaMetrics metrics;
+    private final SagaBacklog backlog;
 
-    public SagaRecorder(TransferHistoryRepository history, SagaMessenger messenger, SagaMetrics metrics) {
+    public SagaRecorder(TransferHistoryRepository history, SagaMessenger messenger, SagaMetrics metrics,
+                        SagaBacklog backlog) {
         this.history = history;
         this.messenger = messenger;
         this.metrics = metrics;
+        this.backlog = backlog;
     }
 
     void move(Transfer transfer, TransferStatus to, String reason, Instant nextRetryAt) {
@@ -36,6 +40,9 @@ public class SagaRecorder {
         history.save(new TransferHistory(transfer.getId(), from, to, transfer.getReason(), now));
         messenger.publishOutcome(transfer);
         metrics.transition(transfer, from, to, now);
+        if (to.isTerminal() && transfer.getCreatedAt() != null) {
+            backlog.completed(Duration.between(transfer.getCreatedAt(), now)); // adaptive admission (if enabled)
+        }
         // ordinary steps at DEBUG (the audit is in transfer_history and history events); compensation, refusal, failure,
         // manual review and reconciliation at INFO: what you need to see in the log during an incident
         boolean notable = to == TransferStatus.COMPENSATING || to == TransferStatus.REJECTED || to == TransferStatus.FAILED
