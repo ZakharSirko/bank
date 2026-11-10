@@ -14,6 +14,7 @@ unfinished session (results/done/).
 import bisect
 import re
 import csv
+import gzip
 import json
 import os
 import random
@@ -40,6 +41,8 @@ LOAD_S = int(os.environ.get("LOAD_S", 15 if PILOT else 60))
 WORK = os.path.join(HERE, "work")
 PROJECT = "bank-exp"
 # COMPOSE_FILES=docker-compose.yml,docker-compose.scale.yml: the stack with N replicas of the saga services (SCALE_REPLICAS)
+# SAVE_LOGS=1: every session's container logs and states to RES/logs/ (a failed session's are always saved)
+SAVE_LOGS = os.environ.get("SAVE_LOGS", "0") == "1"
 COMPOSE_FILES = [name for name in os.environ.get("COMPOSE_FILES", "docker-compose.yml").split(",") if name]
 # account-db shards (compose services); docker-compose.shards.yml: ACCOUNT_DBS=account-db,account-db-2
 ACCOUNT_DBS = [name for name in os.environ.get("ACCOUNT_DBS", "account-db").split(",") if name]
@@ -124,6 +127,33 @@ def dc(environment, *args, check=False):
     if check and result.returncode != 0:
         raise RuntimeError(f"docker compose {' '.join(args)}: {result.stderr[-2000:]}")
     return result
+
+
+def save_logs(environment, tag):
+    """Every container of the stack: its whole log (gzip) and its state (exit code, OOM kill, restarts, health) in
+    RES/logs/<tag>/, written before the stack is removed - also when a session fails - so a failure can be explained."""
+    folder = os.path.join(RES, "logs", tag)
+    os.makedirs(folder, exist_ok=True)
+    listing = dc(environment, "ps", "-a", "--format", "json").stdout.strip()
+    # compose v2 prints one JSON object per line (older versions: one JSON array)
+    containers = json.loads(listing) if listing.startswith("[") else [json.loads(line) for line in listing.splitlines()
+                                                                      if line.strip().startswith("{")]
+    states = {}
+    for container in containers:
+        name = container.get("Name")
+        logs = subprocess.run(["docker", "logs", "--timestamps", name], capture_output=True, text=True, encoding="utf-8",
+                              errors="replace")
+        with gzip.open(os.path.join(folder, f"{name}.log.gz"), "wt", encoding="utf-8") as file:
+            file.write(logs.stdout + logs.stderr)
+        inspected = subprocess.run(["docker", "inspect", "--format", "{{json .State}}", name], capture_output=True,
+                                   text=True, encoding="utf-8")
+        try:
+            states[name] = json.loads(inspected.stdout)
+        except ValueError:
+            states[name] = {"inspect": inspected.stderr.strip()}
+    with open(os.path.join(folder, "states.json"), "w", encoding="utf-8") as file:
+        json.dump(states, file, indent=1)
+    return folder
 
 
 def database(db):
@@ -730,15 +760,20 @@ def finish_session(environment, policy, rep):
              os.path.join(RES, "raw", f"transfers_{policy}_r{rep}.csv"))
     errors = {service: sum(1 for line in dc(environment, "logs", "--no-color", service).stdout.splitlines() if " ERROR " in line)
               for service in ["api-gateway", "account-service", "transfer-service", "transaction-service", "fraud-service"]}
-    # Kafka consumer-group rebalances seen by the services (each revocation of a member's partitions logs once)
-    rebalances = {service: sum(1 for line in dc(environment, "logs", "--no-color", service).stdout.splitlines()
-                               if "partitions revoked" in line)
-                  for service in ["account-service", "transfer-service", "fraud-service"]}
+    # Kafka consumer-group rebalances seen by the services: "partitions assigned" is logged once per consumer at start
+    # and again at every rebalance that gives it partitions; "partitions revoked" when it loses some
+    rebalances = {}
+    for service in ["account-service", "transfer-service", "fraud-service"]:
+        lines = dc(environment, "logs", "--no-color", service).stdout.splitlines()
+        rebalances[f"{service}_assigned"] = sum(1 for line in lines if "partitions assigned" in line)
+        rebalances[f"{service}_revoked"] = sum(1 for line in lines if "partitions revoked" in line)
     money = money_invariant(environment)
     append_csv("sessions.csv", {"policy": policy, "rep": rep, "money_balance_minus_deposits": money[0],
                                 "reservations_left": money[1], "money_in_transit": money[2], "errors": json.dumps(errors)})
     append_csv("rebalances.csv", {"policy": policy, "rep": rep, **rebalances})
     log(f"=== {policy} rep {rep}: done; money diff={money}; errors={errors}")
+    if SAVE_LOGS:
+        save_logs(environment, f"{policy}_r{rep}")
     dc(environment, "--profile", "apps", "down", "-v")
 
 
@@ -753,7 +788,14 @@ def main():
             marker = os.path.join(RES, "done", f"{policy}_r{rep}")
             if os.path.exists(marker):
                 continue
-            session(policy, version, penv, rep)
+            try:
+                session(policy, version, penv, rep)
+            except Exception:
+                # keep what explains the failure, then leave no stack behind for the next session
+                folder = save_logs(env(penv), f"{policy}_r{rep}_failed")
+                log(f"=== {policy} rep {rep}: FAILED, logs and container states in {folder}")
+                dc(env(penv), "--profile", "apps", "down", "-v")
+                raise
             open(marker, "w").close()
     dc(env({}), "--profile", "apps", "down", "-v", "--rmi", "local")
     # --rmi local keeps images compose built under the project name (bank-exp-<service>:latest): remove them explicitly

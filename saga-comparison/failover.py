@@ -125,6 +125,7 @@ def session(policy, version, policy_env, rep):
                 os.path.join(rx.RES, "raw", f"transfers_{name}.csv"))
     rx.log(f"=== {policy}: {row['statuses']}; wrong ledger {wrong_completed}, booked w/o completion {booked_not_completed}, "
            f"money {money}, recovered after {recovered_s} s, dip {dip}, duplicates skipped {duplicates_skipped}")
+    rx.save_logs(environment, name)  # the killed container's last lines and the survivors' takeover
     rx.dc(environment, "--profile", "apps", "down", "-v")
 
 
@@ -139,7 +140,13 @@ def main():
             marker = os.path.join(rx.RES, "done", f"failover_{policy}_{KILL.replace(':', '-')}_r{rep}")
             if os.path.exists(marker):
                 continue
-            session(policy, version, policy_env, rep)
+            try:
+                session(policy, version, policy_env, rep)
+            except Exception:
+                folder = rx.save_logs(rx.env(policy_env), f"failover_{policy}_r{rep}_failed")
+                rx.log(f"=== failover {policy} rep {rep}: FAILED, logs and container states in {folder}")
+                rx.dc(rx.env(policy_env), "--profile", "apps", "down", "-v")
+                raise
             open(marker, "w").close()
     rx.log("failover sessions done")
 
