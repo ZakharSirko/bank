@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 
 public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long>, OutboxStore {
@@ -30,6 +31,11 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long>,
             """, nativeQuery = true)
     @Override
     List<OutboxEvent> lockNextBatch(@Param("limit") int limit, @Param("lanes") int lanes, @Param("lane") int lane);
+
+    @Modifying
+    @Query("update OutboxEvent e set e.publishedAt = :at where e.id in :ids")
+    @Override
+    int markPublished(@Param("ids") Collection<Long> ids, @Param("at") Instant at);
 
     @Modifying
     @Query("delete from OutboxEvent e where e.publishedAt is not null and e.publishedAt < :before")

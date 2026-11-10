@@ -15,13 +15,16 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doReturn;
@@ -36,6 +39,8 @@ class OutboxPublisherTest {
 
     /** Minimal outbox row: what the publisher needs from a service's entity. */
     static final class Message implements OutboxMessage {
+        private static long nextId = 1;
+        final long id = nextId++;
         final UUID eventId = UUID.randomUUID();
         final String key;
         Instant publishedAt;
@@ -50,8 +55,11 @@ class OutboxPublisherTest {
         @Override public String getKey() { return key; }
         @Override public String getPayload() { return "{}"; }
         @Override public String getTraceparent() { return null; }
-        @Override public void markPublished(Instant at) { publishedAt = at; }
+        @Override public Long getId() { return id; }
     }
+
+    /** Messages of the current batch, so the store mock can mark the ones it is given (as the UPDATE by id does). */
+    private final List<Message> current = new ArrayList<>();
 
     private final OutboxStore store = mock(OutboxStore.class);
     @SuppressWarnings("unchecked")
@@ -64,6 +72,12 @@ class OutboxPublisherTest {
     void setUp() {
         when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         when(store.tryPublisherLock(anyInt())).thenReturn(true);
+        when(store.markPublished(anyCollection(), any())).thenAnswer(invocation -> {
+            Collection<Long> ids = invocation.getArgument(0);
+            current.stream().filter(message -> ids.contains(message.id))
+                    .forEach(message -> message.publishedAt = invocation.getArgument(1));
+            return ids.size();
+        });
         DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
         OutboxTracing tracing = new OutboxTracing(beans.getBeanProvider(Tracer.class), beans.getBeanProvider(Propagator.class));
         publisher = new OutboxPublisher(store, kafka, tracing, txManager, 3, 10, Duration.ofSeconds(2), 1);
@@ -92,6 +106,8 @@ class OutboxPublisherTest {
         assertThat(publisher.publishBatch(0)).isEqualTo(3);
         assertThat(sent).extracting(ProducerRecord::key).containsExactly("k0", "k1", "k2");
         assertThat(batch).allMatch(message -> message.publishedAt != null);
+        // one UPDATE for the whole acknowledged batch, by id
+        verify(store, times(1)).markPublished(eq(List.of(batch.get(0).id, batch.get(1).id, batch.get(2).id)), any());
     }
 
     @Test
@@ -104,6 +120,7 @@ class OutboxPublisherTest {
                 .thenReturn(CompletableFuture.completedFuture(null));
 
         assertThat(publisher.publishBatch(0)).isEqualTo(1);
+        verify(store, times(1)).markPublished(eq(List.of(batch.get(0).id)), any());
         assertThat(batch.get(0).publishedAt).isNotNull();
         // the third one was acked but stays unpublished: it goes again after the second (a duplicate, not a reordering)
         assertThat(batch.get(1).publishedAt).isNull();
@@ -177,11 +194,12 @@ class OutboxPublisherTest {
                 cutoff -> !cutoff.isBefore(before) && cutoff.isBefore(before.plusSeconds(5))));
     }
 
-    private static List<Message> messages(int count) {
+    private List<Message> messages(int count) {
         List<Message> messages = new ArrayList<>();
         for (int index = 0; index < count; index++) {
             messages.add(new Message("k" + index));
         }
+        current.addAll(messages);
         return messages;
     }
 }

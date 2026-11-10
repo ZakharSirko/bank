@@ -1,6 +1,7 @@
 package ua.edu.transfer.common.outbox;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -20,6 +21,9 @@ public interface OutboxStore {
      * Must run inside the transaction that marks them published.
      */
     List<? extends OutboxMessage> lockNextBatch(int limit, int lanes, int lane);
+
+    /** Marks these messages published: one UPDATE for the acknowledged prefix of a batch, not one per entity. */
+    int markPublished(Collection<Long> ids, Instant at);
 
     int deletePublishedBefore(Instant before);
 }

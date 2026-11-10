@@ -68,7 +68,6 @@ public class OutboxEvent implements OutboxMessage {
 
     public Instant getNotBefore() { return notBefore; }
 
-    public void markPublished(Instant at) { this.publishedAt = at; }
 
     public Long getId() { return id; }
     public UUID getEventId() { return eventId; }

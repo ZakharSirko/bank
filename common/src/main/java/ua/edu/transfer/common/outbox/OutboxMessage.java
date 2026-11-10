@@ -1,6 +1,5 @@
 package ua.edu.transfer.common.outbox;
 
-import java.time.Instant;
 import java.util.UUID;
 
 /** A row of a service's outbox table as the publisher sees it; each service maps its own JPA entity onto this. */
@@ -20,6 +19,6 @@ public interface OutboxMessage {
     /** W3C traceparent of the span that wrote the message, or null when tracing was off. */
     String getTraceparent();
 
-    /** Called inside the publishing transaction; the change is flushed with it (JPA dirty checking). */
-    void markPublished(Instant at);
+    /** Row id: the acknowledged messages of a batch are marked published by id, in one statement. */
+    Long getId();
 }

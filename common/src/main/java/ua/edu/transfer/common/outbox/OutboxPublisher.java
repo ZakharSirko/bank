@@ -229,24 +229,31 @@ public class OutboxPublisher {
         }
     }
 
-    /** Marks messages published up to the first unacknowledged one and returns their number. */
+    /**
+     * Marks messages published up to the first unacknowledged one and returns their number: one UPDATE by id for the
+     * whole prefix (the entities stay unchanged, so the flush adds no per-row updates).
+     */
     private int markAcknowledgedPrefix(List<? extends OutboxMessage> batch,
                                        List<CompletableFuture<SendResult<String, String>>> acks) {
         long deadline = System.nanoTime() + ackTimeout.toNanos();
-        Instant now = Instant.now();
-        for (int index = 0; index < batch.size(); index++) {
-            try {
-                acks.get(index).get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-                batch.get(index).markPublished(now);
-            } catch (InterruptedException exception) {
-                Thread.currentThread().interrupt();
-                return index;
-            } catch (ExecutionException | TimeoutException exception) {
-                log.warn("Outbox event {} not published, will retry: {}", batch.get(index).getEventId(), exception.toString());
-                return index;
+        int acknowledged = 0;
+        try {
+            for (; acknowledged < batch.size(); acknowledged++) {
+                acks.get(acknowledged).get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
             }
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | TimeoutException exception) {
+            log.warn("Outbox event {} not published, will retry: {}", batch.get(acknowledged).getEventId(), exception.toString());
         }
-        return batch.size();
+        if (acknowledged > 0) {
+            List<Long> ids = new ArrayList<>(acknowledged);
+            for (int index = 0; index < acknowledged; index++) {
+                ids.add(batch.get(index).getId());
+            }
+            store.markPublished(ids, Instant.now());
+        }
+        return acknowledged;
     }
 
     @Scheduled(cron = "${outbox.publisher.purge-cron:0 0 * * * *}")

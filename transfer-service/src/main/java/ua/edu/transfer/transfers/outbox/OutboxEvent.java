@@ -56,7 +56,6 @@ public class OutboxEvent implements OutboxMessage {
 
     public String getTraceparent() { return traceparent; }
 
-    public void markPublished(Instant at) { this.publishedAt = at; }
 
     public Long getId() { return id; }
     public UUID getEventId() { return eventId; }
