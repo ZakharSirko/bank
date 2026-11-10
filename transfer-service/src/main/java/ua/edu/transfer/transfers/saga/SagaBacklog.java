@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 
 /**
@@ -36,7 +37,9 @@ import java.util.stream.Collectors;
  * that shard's share, and transfers from the other shards are still accepted. K = 1 (default): one global limit.
  * <p>
  * The limit is max-in-flight (static, the default) or, with transfer.saga.admission.adaptive.enabled, an
- * {@link AdaptiveLimit} between floor and max-in-flight driven by the latency of the sagas that complete.
+ * {@link AdaptiveLimit} between floor and max-in-flight driven by the latency of the sagas that complete. Sharded and
+ * adaptive: one adaptive limit per shard (between floor / K and max-in-flight / K), fed by the sagas of senders in
+ * that shard, so a slow shard cuts only its own share instead of the admission of every shard.
  */
 @Component
 public class SagaBacklog {
@@ -51,15 +54,15 @@ public class SagaBacklog {
     private final AtomicLong inFlight = new AtomicLong();
     private final AtomicLongArray inFlightByShard;
     private final String query;
-    /** null: the static limit (max-in-flight). */
-    private final AdaptiveLimit adaptive;
+    /** Empty: the static limit (max-in-flight); otherwise one per shard (a single one without sharding). */
+    private final AdaptiveLimit[] adaptive;
 
     public SagaBacklog(JdbcTemplate jdbc, SagaProperties props, MeterRegistry registry) {
         this(jdbc, props, registry, 1);
     }
 
     public SagaBacklog(JdbcTemplate jdbc, SagaProperties props, MeterRegistry registry, int accountShards) {
-        this(jdbc, props, registry, accountShards, null);
+        this(jdbc, props, registry, accountShards, new AdaptiveLimit[0]);
     }
 
     @Autowired
@@ -68,19 +71,25 @@ public class SagaBacklog {
                        @Value("${transfer.saga.admission.adaptive.enabled:false}") boolean adaptive,
                        @Value("${transfer.saga.admission.adaptive.floor:50}") int floor,
                        @Value("${transfer.saga.admission.adaptive.target-latency:1s}") Duration targetLatency,
-                       @Value("${transfer.saga.admission.adaptive.increase:10}") int increase,
-                       @Value("${transfer.saga.admission.adaptive.decrease:0.8}") double decrease) {
+                       @Value("${transfer.saga.admission.adaptive.increase-ratio:0.1}") double increaseRatio,
+                       @Value("${transfer.saga.admission.adaptive.decrease:0.9}") double decrease,
+                       @Value("${transfer.saga.admission.adaptive.warmup:30s}") Duration warmup) {
         this(jdbc, props, registry, accountShards, adaptive && props.maxInFlight() > 0
-                ? new AdaptiveLimit(Math.min(floor, props.maxInFlight()), props.maxInFlight(), targetLatency, increase, decrease)
-                : null);
+                ? adaptiveLimits(Math.max(1, accountShards), floor, props.maxInFlight(), (shardFloor, shardCeiling) ->
+                        new AdaptiveLimit(shardFloor, shardCeiling, targetLatency, increaseRatio, decrease, warmup))
+                : new AdaptiveLimit[0]);
     }
 
+    /** Package-private: limits made by the caller, none (static) or one per shard. */
     SagaBacklog(JdbcTemplate jdbc, SagaProperties props, MeterRegistry registry, int accountShards,
-                AdaptiveLimit adaptive) {
+                AdaptiveLimit... adaptive) {
         this.jdbc = jdbc;
         this.props = props;
-        this.adaptive = adaptive;
         this.accountShards = Math.max(1, accountShards);
+        if (adaptive.length != 0 && adaptive.length != this.accountShards) {
+            throw new IllegalArgumentException("Adaptive admission: one limit per account shard");
+        }
+        this.adaptive = adaptive;
         this.inFlightByShard = new AtomicLongArray(this.accountShards);
         String waiting = "status IN (" + Arrays.stream(TransferStatus.values())
                 .filter(TransferStatus::isWaitingForParticipant).map(status -> "'" + status.name() + "'")
@@ -99,13 +108,34 @@ public class SagaBacklog {
             Gauge.builder("bank.saga.in.flight.shard", inFlightByShard, counts -> counts.get(index))
                     .description("Sagas waiting for participants, by the sender's account shard")
                     .tag("shard", String.valueOf(shard)).register(registry);
+            Gauge.builder("bank.saga.admission.limit.shard", this, backlog -> backlog.shareOf(index))
+                    .description("Sagas in flight admitted at most from senders in this account shard")
+                    .tag("shard", String.valueOf(shard)).register(registry);
         }
+    }
+
+    /**
+     * One limit per shard: its ceiling is the static per-shard share (max-in-flight / K), its floor floor / K, so the
+     * limits of all shards together stay between floor and max-in-flight.
+     */
+    static AdaptiveLimit[] adaptiveLimits(int shards, int floor, int maxInFlight, BiFunction<Integer, Integer, AdaptiveLimit> make) {
+        int ceiling = Math.max(1, ceilDiv(maxInFlight, shards));
+        int shardFloor = Math.min(ceiling, Math.max(1, ceilDiv(floor, shards)));
+        AdaptiveLimit[] limits = new AdaptiveLimit[shards];
+        for (int shard = 0; shard < shards; shard++) {
+            limits[shard] = make.apply(shardFloor, ceiling);
+        }
+        return limits;
+    }
+
+    private static int ceilDiv(int value, int divisor) {
+        return (value + divisor - 1) / divisor;
     }
 
     @Scheduled(fixedDelayString = "${transfer.saga.backlog-refresh-ms:500}")
     public void refresh() {
-        if (adaptive != null) {
-            adaptive.adjust();
+        for (AdaptiveLimit limit : adaptive) {
+            limit.adjust();
         }
         try {
             if (accountShards == 1) {
@@ -131,15 +161,29 @@ public class SagaBacklog {
         return inFlight.get();
     }
 
-    /** The current limit of sagas in flight (0: none). */
+    /** The current limit of sagas in flight (0: none); sharded and adaptive: the sum of the shards' limits. */
     public int limit() {
-        return adaptive != null ? adaptive.current() : props.maxInFlight();
+        if (adaptive.length == 0) {
+            return props.maxInFlight();
+        }
+        int sum = 0;
+        for (AdaptiveLimit limit : adaptive) {
+            sum += limit.current();
+        }
+        return sum;
     }
 
-    /** A saga reached its final state after this long (feeds the adaptive limit). */
-    public void completed(Duration latency) {
-        if (adaptive != null) {
-            adaptive.observe(latency);
+    /** How many sagas from senders in this shard may be in flight. */
+    int shareOf(int shard) {
+        return adaptive.length > 1 ? adaptive[shard].current() : Math.max(1, ceilDiv(limit(), accountShards));
+    }
+
+    /** A saga reached its final state after this long (feeds the adaptive limit of the sender's shard). */
+    public void completed(UUID sourceAccountId, Duration latency) {
+        if (adaptive.length == 1) {
+            adaptive[0].observe(latency);
+        } else if (adaptive.length > 1 && sourceAccountId != null) {
+            adaptive[AccountShards.of(sourceAccountId, accountShards)].observe(latency);
         }
     }
 
@@ -156,8 +200,8 @@ public class SagaBacklog {
         if (props.maxInFlight() <= 0) {
             return false;
         }
-        long share = Math.max(1, (limit() + accountShards - 1) / accountShards);
-        return inFlightByShard.get(AccountShards.of(sourceAccountId, accountShards)) >= share;
+        int shard = AccountShards.of(sourceAccountId, accountShards);
+        return inFlightByShard.get(shard) >= shareOf(shard);
     }
 
     /** Step timeout: the base one, stretched in proportion to the load (sagas in flight / max-in-flight). */

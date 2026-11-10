@@ -41,7 +41,7 @@ public class SagaRecorder {
         messenger.publishOutcome(transfer);
         metrics.transition(transfer, from, to, now);
         if (to.isTerminal() && transfer.getCreatedAt() != null) {
-            backlog.completed(Duration.between(transfer.getCreatedAt(), now)); // adaptive admission (if enabled)
+            backlog.completed(transfer.getSourceAccountId(), Duration.between(transfer.getCreatedAt(), now)); // adaptive admission (if enabled)
         }
         // ordinary steps at DEBUG (the audit is in transfer_history and history events); compensation, refusal, failure,
         // manual review and reconciliation at INFO: what you need to see in the log during an incident
