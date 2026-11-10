@@ -174,15 +174,48 @@ class BatchProcessingTest {
         BatchProcessing.RecordShard shardOf = record -> record.offset() % 2 == 1 ? BatchProcessing.MULTI_SHARD : 0;
         new BatchProcessing(txManager, 0, twoShards).process(records(), shardOf, BatchProcessingTest::accounts,
                 lockRecorder(), record -> handled.add(record.offset()),
-                records -> groups.add(records.stream().map(ConsumerRecord::offset).toList()));
+                (records, firstStepDone) -> groups.add(records.stream().map(ConsumerRecord::offset).toList()));
         assertThat(groups).containsExactly(List.of(1L, 3L, 5L));
         assertThat(handled).containsExactly(0L, 2L, 4L);
 
         handled.clear();
         new BatchProcessing(txManager, 0, twoShards).process(records(), shardOf, BatchProcessingTest::accounts,
-                lockRecorder(), record -> handled.add(record.offset()), records -> {
+                lockRecorder(), record -> handled.add(record.offset()), (records, firstStepDone) -> {
                     throw new IllegalStateException("group failed");
                 });
         assertThat(handled).containsExactly(0L, 2L, 4L, 1L, 3L, 5L);
+    }
+
+    /**
+     * The first step of a multi-shard record (the cross-shard credit's claim) commits with the batch's transaction of
+     * its shard; the multi-shard handler is told so. Without a batch transaction of that shard it is not carried.
+     */
+    @Test
+    void shards_firstStepOfAMultiShardRecord_ridesAlongWithItsShardsGroupTransaction() {
+        // 1 and 4 are multi-shard; 1's first step belongs to shard 0 (group [0, 2, 3]), 4's to shard 1 (no group)
+        BatchProcessing.RecordShard shardOf = record -> record.offset() == 1 || record.offset() == 4
+                ? BatchProcessing.MULTI_SHARD : 0;
+        List<String> steps = new ArrayList<>();
+        List<List<Boolean>> told = new ArrayList<>();
+        new BatchProcessing(txManager, 0, twoShards).process(records(), shardOf, BatchProcessingTest::accounts,
+                lockRecorder(), record -> handled.add(record.offset()),
+                (records, firstStepDone) -> told.add(firstStepDone),
+                new BatchProcessing.MultiShardFirstStep() {
+                    @Override
+                    public int shardOf(ConsumerRecord<String, String> record) {
+                        return record.offset() == 1 ? 0 : 1;
+                    }
+
+                    @Override
+                    public boolean run(ConsumerRecord<String, String> record) {
+                        steps.add(record.offset() + "@" + ShardContext.current());
+                        return true;
+                    }
+                });
+
+        assertThat(handled).containsExactly(0L, 2L, 3L, 5L);
+        assertThat(steps).containsExactly("1@0");
+        assertThat(told).containsExactly(List.of(true, false));
+        verify(txManager, times(1)).commit(any()); // the shard-0 group, with record 1's first step in it
     }
 }

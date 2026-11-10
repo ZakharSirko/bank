@@ -36,6 +36,11 @@ public class CommandRouting {
         return shards.of(command.accountId());
     }
 
+    /** The sender's shard of a cross-shard credit (where its claim is written). */
+    public int senderShardOf(AccountCommand command) {
+        return shards.of(command.sourceAccountId());
+    }
+
     public boolean crossShard(AccountCommand command) {
         return shardOf(command) == BatchProcessing.MULTI_SHARD;
     }

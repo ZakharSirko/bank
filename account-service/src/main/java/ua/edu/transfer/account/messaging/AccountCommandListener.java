@@ -57,7 +57,8 @@ public class AccountCommandListener {
     @KafkaListener(topics = "${app.kafka.topics.account-commands}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
             autoStartup = "${app.kafka.saga-listener.enabled:true}")
     public void onCommands(List<ConsumerRecord<String, String>> records) {
-        batch.process(records, this::shardOf, this::accountsOf, this::lockRows, this::onCommand, this::onCrossShardCredits);
+        batch.process(records, this::shardOf, this::accountsOf, this::lockRows, this::onCommand, this::onCrossShardCredits,
+                claimWithSenderGroup);
     }
 
     /** The shard the command runs in (sharding); shard 0 for a record that does not parse (it is rejected there). */
@@ -91,8 +92,28 @@ public class AccountCommandListener {
         locks.lockFor(commands);
     }
 
+    /** The claim of a cross-shard credit commits with the batch's transaction of the sender's shard, if any. */
+    private final BatchProcessing.MultiShardFirstStep claimWithSenderGroup = new BatchProcessing.MultiShardFirstStep() {
+        @Override
+        public int shardOf(ConsumerRecord<String, String> record) {
+            try {
+                return routing.senderShardOf(mapper.readValue(record.value(), AccountCommand.class));
+            } catch (JsonProcessingException | RuntimeException exception) {
+                return BatchProcessing.MULTI_SHARD;
+            }
+        }
+
+        @Override
+        public boolean run(ConsumerRecord<String, String> record) throws JsonProcessingException {
+            AccountCommand command = mapper.readValue(record.value(), AccountCommand.class);
+            return validator.validate(command).isEmpty()
+                    && crossShardCredit.claimInTransaction(command, AccountCommandHandler.Channel.ORCHESTRATION);
+        }
+    };
+
     /** Credits of the batch whose beneficiary is in another shard than the sender, together (sharding). */
-    void onCrossShardCredits(List<ConsumerRecord<String, String>> records) throws JsonProcessingException {
+    void onCrossShardCredits(List<ConsumerRecord<String, String>> records, List<Boolean> claimed)
+            throws JsonProcessingException {
         List<AccountCommand> credits = new ArrayList<>(records.size());
         for (ConsumerRecord<String, String> record : records) {
             AccountCommand command = mapper.readValue(record.value(), AccountCommand.class);
@@ -102,7 +123,7 @@ public class AccountCommandListener {
             }
             credits.add(command);
         }
-        crossShardCredit.creditAll(credits, AccountCommandHandler.Channel.ORCHESTRATION);
+        crossShardCredit.creditAll(credits, AccountCommandHandler.Channel.ORCHESTRATION, claimed);
     }
 
     void onCommand(ConsumerRecord<String, String> record) throws JsonProcessingException {

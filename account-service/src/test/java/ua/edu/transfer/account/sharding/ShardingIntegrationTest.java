@@ -320,6 +320,29 @@ class ShardingIntegrationTest {
         assertThat(count(0, "SELECT count(*) FROM fund_reservations WHERE credit_claimed_at IS NOT NULL")).isEqualTo(3);
     }
 
+    /** Cross-shard credits in a batch that also has commands of the sender's shard: their claims commit with that group. */
+    @Test
+    void crossShardCreditsNextToCommandsOfTheSendersShard_areClaimedWithThatGroup_andCompleteOnce() {
+        List<UUID> credited = List.of(UUID.randomUUID(), UUID.randomUUID());
+        send(command("ReserveFunds", credited.get(0), a0, a0, b1), command("ReserveFunds", credited.get(1), a0, a0, b1));
+        List<UUID> reservedNow = List.of(UUID.randomUUID(), UUID.randomUUID());
+        AccountCommand[] batch = {
+                command("ReserveFunds", reservedNow.get(0), a0, a0, c0),
+                command("CreditBeneficiary", credited.get(0), b1, a0, b1),
+                command("ReserveFunds", reservedNow.get(1), a0, a0, c0),
+                command("CreditBeneficiary", credited.get(1), b1, a0, b1)};
+        send(batch);
+
+        assertThat(reservedNow.stream().map(this::lastReply).toList()).containsOnly("FundsReserved");
+        assertThat(credited.stream().map(this::lastReply).toList()).containsOnly("Credited");
+        assertThat(count(0, "SELECT count(*) FROM fund_reservations WHERE credit_claimed_at IS NOT NULL")).isEqualTo(2);
+        assertThat(count(1, "SELECT count(*) FROM ledger_entries WHERE direction = 'CREDIT'")).isEqualTo(2);
+
+        send(batch); // redelivery: nothing twice
+        assertThat(count(1, "SELECT count(*) FROM ledger_entries WHERE direction = 'CREDIT'")).isEqualTo(2);
+        assertThat(count(0, "SELECT count(*) FROM fund_reservations")).isEqualTo(4);
+    }
+
     @Test
     void v1CreditRefusedInTheOtherShard_clearsTheClaim_andTheReservationIsReleased() {
         accountService.changeStatus(b1, AccountStatus.BLOCKED);

@@ -13,6 +13,7 @@ import ua.edu.transfer.account.sharding.Shards;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -38,7 +39,9 @@ import java.util.UUID;
  * first grouped by shard (keeping their order within a group; records whose order matters - steps on one account or one
  * transfer - are in the same shard), and each group is split by the budget as above. A record whose step spans shards
  * ({@link #MULTI_SHARD}) runs outside any transaction: its step orchestrates its own per-shard transactions; such
- * records of one batch go together to a {@link MultiShardHandler} when one is given (one record at a time if it fails).
+ * records of one batch go together to a {@link MultiShardHandler} when one is given (one record at a time if it fails),
+ * after the shard groups, and a {@link MultiShardFirstStep} (the cross-shard credit's claim in the sender's shard)
+ * commits within the batch's transaction of that shard when there is one.
  * Without sharding every record is in shard 0 and nothing changes.
  * <p>
  * If any record fails, the (sub-)batch transaction rolls back completely and its records are processed one by one, each
@@ -93,10 +96,25 @@ public class BatchProcessing {
         Collection<UUID> of(ConsumerRecord<String, String> record);
     }
 
-    /** Several multi-shard records at once (they orchestrate their own transactions); any failure: one by one. */
+    /**
+     * Several multi-shard records at once (they orchestrate their own transactions); any failure: one by one.
+     * firstStepDone: per record, whether its {@link MultiShardFirstStep} already committed with a shard group.
+     */
     @FunctionalInterface
     public interface MultiShardHandler {
-        void handle(List<ConsumerRecord<String, String>> records) throws Exception;
+        void handle(List<ConsumerRecord<String, String>> records, List<Boolean> firstStepDone) throws Exception;
+    }
+
+    /**
+     * The first step of a multi-shard record when it is a write in one shard (the cross-shard credit's claim): it can
+     * commit together with that shard's group of the same batch instead of in a transaction of its own.
+     */
+    public interface MultiShardFirstStep {
+        /** The shard whose transaction may carry the step, or {@link #MULTI_SHARD} for none. */
+        int shardOf(ConsumerRecord<String, String> record);
+
+        /** Runs inside that shard's group transaction; true: done, the record's own transaction for it is skipped. */
+        boolean run(ConsumerRecord<String, String> record) throws Exception;
     }
 
     /** The shard whose database the record's step uses, or {@link #MULTI_SHARD}. */
@@ -121,19 +139,27 @@ public class BatchProcessing {
 
     public void process(List<ConsumerRecord<String, String>> records, RecordShard shardOf, RecordAccounts accounts,
                         BatchLock lock, RecordHandler handler, MultiShardHandler multiShardHandler) {
-        Run run = new Run(records, handler, shardOf);
-        for (Map.Entry<Integer, List<Integer>> group : groups(records, run.shard).entrySet()) {
+        process(records, shardOf, accounts, lock, handler, multiShardHandler, null);
+    }
+
+    public void process(List<ConsumerRecord<String, String>> records, RecordShard shardOf, RecordAccounts accounts,
+                        BatchLock lock, RecordHandler handler, MultiShardHandler multiShardHandler,
+                        MultiShardFirstStep firstStep) {
+        Run run = new Run(records, handler, shardOf, firstStep);
+        Map<Integer, List<Integer>> groups = groups(records, run.shard);
+        // multi-shard records last: their first steps can ride along with the shard groups' transactions
+        List<Integer> multiShard = groups.remove(MULTI_SHARD);
+        for (Map.Entry<Integer, List<Integer>> group : groups.entrySet()) {
             int shard = group.getKey();
-            if (shard == MULTI_SHARD) {
-                processMultiShard(run, group.getValue(), multiShardHandler);
-                continue;
-            }
             for (List<Integer> part : split(group.getValue(), records, accounts)) {
                 if (run.failed(shard)) {
                     break; // the rest of a failing shard waits for the retry; the other shards go on
                 }
                 processPart(run, shard, part, lock);
             }
+        }
+        if (multiShard != null) {
+            processMultiShard(run, multiShard, multiShardHandler);
         }
         run.throwFirstFailure();
     }
@@ -185,7 +211,8 @@ public class BatchProcessing {
     private static void processMultiShard(Run run, List<Integer> indices, MultiShardHandler multiShardHandler) {
         if (multiShardHandler != null && indices.size() > 1) {
             try {
-                multiShardHandler.handle(indices.stream().map(run.records::get).toList());
+                multiShardHandler.handle(indices.stream().map(run.records::get).toList(),
+                        indices.stream().map(index -> run.firstStepDone[index]).toList());
                 indices.forEach(index -> run.done[index] = true);
                 return;
             } catch (Exception groupFailure) {
@@ -204,12 +231,21 @@ public class BatchProcessing {
     private void processPart(Run run, int shard, List<Integer> part, BatchLock lock) {
         if (part.size() > 1) {
             List<ConsumerRecord<String, String>> partRecords = part.stream().map(run.records::get).toList();
+            List<Integer> firstSteps = run.takeFirstSteps(shard);
+            List<Integer> carried = new ArrayList<>();
             try {
                 shards.run(shard, () -> tx.executeWithoutResult(status -> {
+                    carried.clear();
                     lock.lock(partRecords);
                     partRecords.forEach(record -> handle(run.handler, record));
+                    for (int index : firstSteps) {
+                        if (run.runFirstStep(index)) {
+                            carried.add(index);
+                        }
+                    }
                 }));
                 part.forEach(index -> run.done[index] = true);
+                carried.forEach(index -> run.firstStepDone[index] = true);
                 return;
             } catch (RuntimeException batchFailure) {
                 log.debug("Batch of {} records rolled back ({}), processing them one by one", part.size(),
@@ -229,18 +265,31 @@ public class BatchProcessing {
         final RecordHandler handler;
         final int[] shard;
         final boolean[] done;
+        final MultiShardFirstStep firstStep;
+        /** Multi-shard records whose first step may ride along with a group of that shard (taken once). */
+        final Map<Integer, List<Integer>> firstSteps = new HashMap<>();
+        final boolean[] firstStepDone;
         /** Groups (shards, or MULTI_SHARD) with a failed record: their later records are left for the retry. */
         final Set<Integer> failedGroups = new HashSet<>();
         int firstFailure = -1;
         RuntimeException firstCause;
 
-        Run(List<ConsumerRecord<String, String>> records, RecordHandler handler, RecordShard shardOf) {
+        Run(List<ConsumerRecord<String, String>> records, RecordHandler handler, RecordShard shardOf,
+            MultiShardFirstStep firstStep) {
             this.records = records;
             this.handler = handler;
+            this.firstStep = firstStep;
             this.shard = new int[records.size()];
             this.done = new boolean[records.size()];
+            this.firstStepDone = new boolean[records.size()];
             for (int index = 0; index < records.size(); index++) {
                 shard[index] = shards.enabled() ? shardOf.of(records.get(index)) : 0;
+                if (shard[index] == MULTI_SHARD && firstStep != null) {
+                    int carrier = firstStep.shardOf(records.get(index));
+                    if (carrier != MULTI_SHARD) {
+                        firstSteps.computeIfAbsent(carrier, key -> new ArrayList<>()).add(index);
+                    }
+                }
             }
         }
 
@@ -259,6 +308,21 @@ public class BatchProcessing {
                     firstCause = exception;
                 }
                 return false;
+            }
+        }
+
+        List<Integer> takeFirstSteps(int carrier) {
+            List<Integer> taken = firstSteps.remove(carrier);
+            return taken == null ? List.of() : taken;
+        }
+
+        boolean runFirstStep(int index) {
+            try {
+                return firstStep.run(records.get(index));
+            } catch (RuntimeException exception) {
+                throw exception;
+            } catch (Exception exception) {
+                throw new RecordFailedException(exception);
             }
         }
 

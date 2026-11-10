@@ -10,6 +10,7 @@ import ua.edu.transfer.account.sharding.Shards;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -57,8 +58,21 @@ public class CrossShardCredit {
         return creditAll(List.of(command), channel).get(0);
     }
 
+    /**
+     * Step 1 inside a transaction of the sender's shard that is open anyway (a batch group): true when the credit is
+     * claimed there, so {@link #creditAll} need not run step 1 for it.
+     */
+    public boolean claimInTransaction(AccountCommand command, Channel channel) {
+        return steps.claimCredit(command, channel) == null;
+    }
+
     /** @return the result of each command, in the order given */
     public List<CommandResult> creditAll(List<AccountCommand> commands, Channel channel) {
+        return creditAll(commands, channel, Collections.nCopies(commands.size(), false));
+    }
+
+    /** @param claimed per command: its claim already committed ({@link #claimInTransaction}) */
+    public List<CommandResult> creditAll(List<AccountCommand> commands, Channel channel, List<Boolean> claimed) {
         Map<List<Integer>, List<Integer>> groups = new LinkedHashMap<>();
         for (int index = 0; index < commands.size(); index++) {
             AccountCommand command = commands.get(index);
@@ -66,18 +80,20 @@ public class CrossShardCredit {
                     key -> new ArrayList<>()).add(index);
         }
         CommandResult[] results = new CommandResult[commands.size()];
-        groups.forEach((pair, indices) -> creditGroup(pair.get(0), pair.get(1), commands, indices, channel, results));
+        groups.forEach((pair, indices) -> creditGroup(pair.get(0), pair.get(1), commands, indices, channel, claimed,
+                results));
         return Arrays.asList(results);
     }
 
     private void creditGroup(int senderShard, int beneficiaryShard, List<AccountCommand> commands, List<Integer> indices,
-                             Channel channel, CommandResult[] results) {
+                             Channel channel, List<Boolean> alreadyClaimed, CommandResult[] results) {
         List<Integer> ordered = new ArrayList<>(indices);
         ordered.sort(Comparator.comparing(index -> commands.get(index).transferId()));
-        // 1. claims, one commit in the sender's shard
-        List<Integer> claimed = shards.call(senderShard, () -> tx.execute(status -> {
+        List<Integer> toClaim = ordered.stream().filter(index -> !alreadyClaimed.get(index)).toList();
+        // 1. claims, one commit in the sender's shard (none when all were claimed with a batch group already)
+        List<Integer> newlyClaimed = toClaim.isEmpty() ? List.of() : shards.call(senderShard, () -> tx.execute(status -> {
             List<Integer> pending = new ArrayList<>();
-            for (int index : ordered) {
+            for (int index : toClaim) {
                 CommandResult answered = steps.claimCredit(commands.get(index), channel);
                 if (answered == null) {
                     pending.add(index);
@@ -87,6 +103,8 @@ public class CrossShardCredit {
             }
             return pending;
         }));
+        List<Integer> claimed = ordered.stream().filter(index -> alreadyClaimed.get(index) || newlyClaimed.contains(index))
+                .toList();
         if (claimed.isEmpty()) {
             return;
         }
