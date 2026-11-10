@@ -7,6 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
+import ua.edu.transfer.account.config.CreditTransitKafkaConfig;
 import ua.edu.transfer.common.messaging.KafkaBatchConfig;
 import ua.edu.transfer.account.saga.AccountCommand;
 import ua.edu.transfer.account.saga.AccountCommandHandler;
@@ -45,24 +46,40 @@ public class ChoreographyListener {
     private final BatchRowLocks locks;
     private final CommandRouting routing;
     private final CrossShardCredit crossShardCredit;
+    private final ShardParking parking;
 
     public ChoreographyListener(AccountCommandHandler handler, ObjectMapper mapper, BatchProcessing batch,
-                                BatchRowLocks locks, CommandRouting routing, CrossShardCredit crossShardCredit) {
+                                BatchRowLocks locks, CommandRouting routing, CrossShardCredit crossShardCredit,
+                                ShardParking parking) {
         this.handler = handler;
         this.mapper = mapper;
         this.batch = batch;
         this.locks = locks;
         this.routing = routing;
         this.crossShardCredit = crossShardCredit;
+        this.parking = parking;
     }
 
     @KafkaListener(topics = "${app.kafka.topics.choreography}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
             autoStartup = "${app.kafka.saga-listener.enabled:true}")
     public void onEvents(List<ConsumerRecord<String, String>> records) {
+        process(records, parking.parking());
+    }
+
+    /** Sharding: events parked while the shard of their step was unreachable ({@link ShardParking}). */
+    @KafkaListener(topics = "${app.kafka.topics.choreography}" + ShardParking.RETRY_SUFFIX,
+            containerFactory = CreditTransitKafkaConfig.PERSISTENT_BATCH_FACTORY,
+            autoStartup = "#{${app.sharding.enabled:false} and ${app.kafka.saga-listener.enabled:true}}")
+    public void onParkedEvents(List<ConsumerRecord<String, String>> records) {
+        process(records, null);
+    }
+
+    private void process(List<ConsumerRecord<String, String>> records, BatchProcessing.Parking parkUnreachable) {
         ParsedRecords<ChoreographyEvent> parsed = new ParsedRecords<>(mapper, ChoreographyEvent.class); // each record once
         batch.process(records, record -> shardOf(parsed, record), record -> accountsOf(parsed, record),
                 part -> lockRows(parsed, part), record -> onEvent(parsed, record),
-                (credits, claimed) -> onCrossShardCredits(parsed, credits, claimed), claimWithSenderGroup(parsed));
+                (credits, claimed) -> onCrossShardCredits(parsed, credits, claimed), claimWithSenderGroup(parsed),
+                parkUnreachable);
     }
 
     /** The step of a parsed event that is ours and complete; empty otherwise (not ours, incomplete, unparseable). */

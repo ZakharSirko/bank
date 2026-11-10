@@ -117,6 +117,15 @@ public class BatchProcessing {
         boolean run(ConsumerRecord<String, String> record) throws Exception;
     }
 
+    /**
+     * Sets aside a record whose shard cannot be reached right now (sharding; {@link ShardParking}): it is done for this
+     * batch, so the batch commits and the other shards' records are not held up by retries of a database that is down.
+     */
+    @FunctionalInterface
+    public interface Parking {
+        void park(ConsumerRecord<String, String> record) throws Exception;
+    }
+
     /** The shard whose database the record's step uses, or {@link #MULTI_SHARD}. */
     @FunctionalInterface
     public interface RecordShard {
@@ -145,7 +154,17 @@ public class BatchProcessing {
     public void process(List<ConsumerRecord<String, String>> records, RecordShard shardOf, RecordAccounts accounts,
                         BatchLock lock, RecordHandler handler, MultiShardHandler multiShardHandler,
                         MultiShardFirstStep firstStep) {
-        Run run = new Run(records, handler, shardOf, firstStep);
+        process(records, shardOf, accounts, lock, handler, multiShardHandler, firstStep, null);
+    }
+
+    /**
+     * @param parking null: a record that fails is reported (the error handler retries from it); otherwise a record that
+     *                fails because its shard cannot be reached is parked, and so is the rest of that shard's group
+     */
+    public void process(List<ConsumerRecord<String, String>> records, RecordShard shardOf, RecordAccounts accounts,
+                        BatchLock lock, RecordHandler handler, MultiShardHandler multiShardHandler,
+                        MultiShardFirstStep firstStep, Parking parking) {
+        Run run = new Run(records, handler, shardOf, firstStep, parking);
         Map<Integer, List<Integer>> groups = groups(records, run.shard);
         // multi-shard records last: their first steps can ride along with the shard groups' transactions
         List<Integer> multiShard = groups.remove(MULTI_SHARD);
@@ -229,7 +248,7 @@ public class BatchProcessing {
     }
 
     private void processPart(Run run, int shard, List<Integer> part, BatchLock lock) {
-        if (part.size() > 1) {
+        if (part.size() > 1 && !run.parked(shard)) {
             List<ConsumerRecord<String, String>> partRecords = part.stream().map(run.records::get).toList();
             List<Integer> firstSteps = run.takeFirstSteps(shard);
             List<Integer> carried = new ArrayList<>();
@@ -269,14 +288,18 @@ public class BatchProcessing {
         /** Multi-shard records whose first step may ride along with a group of that shard (taken once). */
         final Map<Integer, List<Integer>> firstSteps = new HashMap<>();
         final boolean[] firstStepDone;
+        final Parking parking;
+        /** Shards found unreachable in this batch: their later records are parked without trying them. */
+        final Set<Integer> parkedShards = new HashSet<>();
         /** Groups (shards, or MULTI_SHARD) with a failed record: their later records are left for the retry. */
         final Set<Integer> failedGroups = new HashSet<>();
         int firstFailure = -1;
         RuntimeException firstCause;
 
         Run(List<ConsumerRecord<String, String>> records, RecordHandler handler, RecordShard shardOf,
-            MultiShardFirstStep firstStep) {
+            MultiShardFirstStep firstStep, Parking parking) {
             this.records = records;
+            this.parking = parking;
             this.handler = handler;
             this.firstStep = firstStep;
             this.shard = new int[records.size()];
@@ -298,10 +321,19 @@ public class BatchProcessing {
             if (failed(shard[index])) {
                 return false;
             }
+            if (parked(shard[index])) {
+                return park(index, null);
+            }
             try {
                 runOne(index);
                 return true;
             } catch (RuntimeException exception) {
+                if (parking != null && Shards.unreachable(exception)) {
+                    if (shard[index] != MULTI_SHARD) {
+                        parkedShards.add(shard[index]); // the rest of this shard's records follow without a try
+                    }
+                    return park(index, exception);
+                }
                 failedGroups.add(shard[index]);
                 if (firstFailure < 0 || index < firstFailure) {
                     firstFailure = index;
@@ -323,6 +355,29 @@ public class BatchProcessing {
                 throw exception;
             } catch (Exception exception) {
                 throw new RecordFailedException(exception);
+            }
+        }
+
+        boolean parked(int group) {
+            return parkedShards.contains(group);
+        }
+
+        /** Parks the record; if that fails too, it is a failure of the record like any other. */
+        private boolean park(int index, RuntimeException cause) {
+            ConsumerRecord<String, String> record = records.get(index);
+            try {
+                parking.park(record);
+                done[index] = true;
+                log.info("Record {}-{}@{} parked: its shard is unreachable ({})", record.topic(), record.partition(),
+                        record.offset(), cause == null ? "shard " + shard[index] + " already failed in this batch" : cause.toString());
+                return true;
+            } catch (Exception parkingFailure) {
+                failedGroups.add(shard[index]);
+                if (firstFailure < 0 || index < firstFailure) {
+                    firstFailure = index;
+                    firstCause = cause != null ? cause : new IllegalStateException("parking failed", parkingFailure);
+                }
+                return false;
             }
         }
 

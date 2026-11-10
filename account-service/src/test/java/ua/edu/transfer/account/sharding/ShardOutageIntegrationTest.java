@@ -63,7 +63,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {"outbox.publisher.enabled=false", "spring.kafka.admin.auto-create=false",
         "app.kafka.saga-listener.enabled=false", "app.sharding.directory-listener.enabled=false",
         "app.credits.mode=DEFERRED", "app.credits.fold-interval-ms=3600000", "app.sharding.enabled=true",
-        "spring.datasource.hikari.connection-timeout=2000", "spring.datasource.hikari.validation-timeout=1000"})
+        "spring.datasource.hikari.connection-timeout=2000", "spring.datasource.hikari.validation-timeout=1000",
+        // the failure path without parking (ShardParkingIntegrationTest covers parking)
+        "app.sharding.park-unreachable=false"})
 @Testcontainers
 class ShardOutageIntegrationTest {
 

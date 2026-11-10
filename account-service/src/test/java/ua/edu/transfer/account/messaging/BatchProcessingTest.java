@@ -7,6 +7,7 @@ import org.springframework.kafka.listener.BatchListenerFailedException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import ua.edu.transfer.account.sharding.ShardContext;
+import ua.edu.transfer.account.sharding.ShardUnavailableException;
 import ua.edu.transfer.account.sharding.Shards;
 
 import java.util.ArrayList;
@@ -217,5 +218,45 @@ class BatchProcessingTest {
         assertThat(steps).containsExactly("1@0");
         assertThat(told).containsExactly(List.of(true, false));
         verify(txManager, times(1)).commit(any()); // the shard-0 group, with record 1's first step in it
+    }
+
+    /**
+     * Sharding with parking: a record whose shard is unreachable is parked, so are the rest of that shard's records
+     * (without trying them), and the batch completes: the other shard's records are not held up by retries.
+     */
+    @Test
+    void shards_recordsOfAnUnreachableShard_areParked_andTheBatchCompletes() {
+        List<Long> parked = new ArrayList<>();
+        List<Long> tried = new ArrayList<>();
+        new BatchProcessing(txManager, 0, twoShards).process(records(), record -> (int) (record.offset() % 2),
+                BatchProcessingTest::accounts, lockRecorder(), record -> {
+                    tried.add(record.offset());
+                    if (record.offset() % 2 == 1) {
+                        throw new ShardUnavailableException(1);
+                    }
+                    handled.add(record.offset());
+                }, null, null, record -> parked.add(record.offset()));
+
+        assertThat(handled).containsExactly(0L, 2L, 4L);
+        assertThat(parked).containsExactly(1L, 3L, 5L);
+        // shard 1: the batch attempt fails on record 1, then record 1 alone; 3 and 5 are parked without a try
+        assertThat(tried).containsExactly(0L, 2L, 4L, 1L, 1L);
+    }
+
+    /** Only an unreachable shard parks: any other failure is reported as before (retry, then the DLT). */
+    @Test
+    void shards_otherFailures_areNotParked() {
+        List<Long> parked = new ArrayList<>();
+        BatchListenerFailedException failure = catchThrowableOfType(() -> new BatchProcessing(txManager, 0, twoShards)
+                .process(records(), record -> (int) (record.offset() % 2), BatchProcessingTest::accounts, lockRecorder(),
+                        record -> {
+                            if (record.offset() == 3) {
+                                throw new IllegalArgumentException("poison");
+                            }
+                            handled.add(record.offset());
+                        }, null, null, record -> parked.add(record.offset())), BatchListenerFailedException.class);
+
+        assertThat(failure.getIndex()).isEqualTo(3);
+        assertThat(parked).isEmpty();
     }
 }

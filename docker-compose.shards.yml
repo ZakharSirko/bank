@@ -38,6 +38,9 @@ services:
       MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState
       # a shard that is down: wait at most 3 s for a connection (instead of 30 s) until its fail-fast breaker opens
       DB_CONNECTION_TIMEOUT_MS: "3000"
+      # refuse calls to an unreachable shard for 2 s (not 5): the shard is used again sooner once it is back; its
+      # records meanwhile wait in <topic>.shard-retry instead of holding up the other shards (ShardParking)
+      SHARD_BREAKER_OPEN: 2s
     depends_on:
       account-db-2:
         condition: service_healthy

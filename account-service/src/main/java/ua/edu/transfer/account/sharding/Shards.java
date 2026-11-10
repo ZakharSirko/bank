@@ -33,8 +33,8 @@ import java.util.stream.IntStream;
  * steps that ran on it. A step that touches one account's shard runs there in one local transaction.
  * <p>
  * Each shard has a fail-fast breaker: after connection failures (half of the calls within 10 s, at least 5) calls to
- * that shard are refused with {@link ShardUnavailableException} for 5 s instead of each waiting for a connection, then
- * a few calls probe it. The other shards are not affected.
+ * that shard are refused with {@link ShardUnavailableException} for app.sharding.breaker.open-state (5 s; the shards
+ * overlay uses 2 s) instead of each waiting for a connection, then a few calls probe it. Other shards are not affected.
  * <p>
  * Off by default (app.sharding.enabled=false): one database, K = 1, no shard context is ever set and every code path
  * behaves as without sharding.
@@ -48,11 +48,22 @@ public class Shards {
     private final List<CircuitBreaker> breakers;
 
     @Autowired
-    public Shards(@Value("${app.sharding.enabled:false}") boolean enabled, @Value("${app.sharding.urls:}") String urls) {
-        this(enabled, Arrays.stream(urls.split(",")).map(String::trim).filter(url -> !url.isEmpty()).toList());
+    public Shards(@Value("${app.sharding.enabled:false}") boolean enabled, @Value("${app.sharding.urls:}") String urls,
+                  @Value("${app.sharding.breaker.open-state:5s}") Duration breakerOpenState) {
+        this(enabled, Arrays.stream(urls.split(",")).map(String::trim).filter(url -> !url.isEmpty()).toList(),
+                breakerOpenState);
+    }
+
+    public Shards(boolean enabled, String urls) {
+        this(enabled, urls, Duration.ofSeconds(5));
     }
 
     public Shards(boolean enabled, List<String> urls) {
+        this(enabled, urls, Duration.ofSeconds(5));
+    }
+
+    /** @param breakerOpenState how long calls to an unreachable shard are refused before a few probe it again */
+    public Shards(boolean enabled, List<String> urls, Duration breakerOpenState) {
         if (enabled && urls.isEmpty()) {
             throw new IllegalStateException("app.sharding.enabled=true needs app.sharding.urls (one JDBC URL per shard)");
         }
@@ -63,12 +74,22 @@ public class Shards {
                 .slidingWindowSize(10)                       // seconds
                 .minimumNumberOfCalls(5)
                 .failureRateThreshold(50)
-                .waitDurationInOpenState(Duration.ofSeconds(5))
+                .waitDurationInOpenState(breakerOpenState)
                 .permittedNumberOfCallsInHalfOpenState(2)
                 .recordException(Shards::isConnectionFailure) // business errors count as successful calls
                 .build();
         this.breakers = IntStream.range(0, this.urls.size())
                 .mapToObj(shard -> CircuitBreaker.of("account-shard-" + shard, config)).toList();
+    }
+
+    /** A shard is unavailable: its breaker refused the call, or its database could not be reached. */
+    public static boolean unreachable(Throwable throwable) {
+        for (Throwable cause = throwable; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+            if (cause instanceof ShardUnavailableException) {
+                return true;
+            }
+        }
+        return isConnectionFailure(throwable);
     }
 
     /** The database could not be reached (as opposed to a query or business error). */

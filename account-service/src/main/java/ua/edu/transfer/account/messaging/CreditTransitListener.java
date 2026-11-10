@@ -37,10 +37,11 @@ public class CreditTransitListener {
     private final AccountRepository accounts;
     private final Shards shards;
     private final CreditMode creditMode;
+    private final ShardParking parking;
 
     public CreditTransitListener(CreditReceiver receiver, ObjectMapper mapper, Validator validator, BatchProcessing batch,
                                  AccountRepository accounts, Shards shards,
-                                 @Value("${app.credits.mode:DIRECT}") CreditMode creditMode) {
+                                 @Value("${app.credits.mode:DIRECT}") CreditMode creditMode, ShardParking parking) {
         this.receiver = receiver;
         this.mapper = mapper;
         this.validator = validator;
@@ -48,15 +49,28 @@ public class CreditTransitListener {
         this.accounts = accounts;
         this.shards = shards;
         this.creditMode = creditMode;
+        this.parking = parking;
     }
 
     @KafkaListener(topics = "${app.kafka.topics.account-credits}",
             containerFactory = CreditTransitKafkaConfig.PERSISTENT_BATCH_FACTORY,
             autoStartup = "${app.kafka.saga-listener.enabled:true}")
     public void onCredits(List<ConsumerRecord<String, String>> records) {
+        process(records, parking.parking());
+    }
+
+    /** Sharding: credits parked while the credited account's shard was unreachable ({@link ShardParking}). */
+    @KafkaListener(topics = "${app.kafka.topics.account-credits}" + ShardParking.RETRY_SUFFIX,
+            containerFactory = CreditTransitKafkaConfig.PERSISTENT_BATCH_FACTORY,
+            autoStartup = "#{${app.sharding.enabled:false} and ${app.kafka.saga-listener.enabled:true}}")
+    public void onParkedCredits(List<ConsumerRecord<String, String>> records) {
+        process(records, null);
+    }
+
+    private void process(List<ConsumerRecord<String, String>> records, BatchProcessing.Parking parkUnreachable) {
         ParsedRecords<CreditMessage> parsed = new ParsedRecords<>(mapper, CreditMessage.class); // each record once
         batch.process(records, record -> shardOf(parsed, record), record -> accountsOf(parsed, record),
-                part -> lockRows(parsed, part), record -> onCredit(parsed, record));
+                part -> lockRows(parsed, part), record -> onCredit(parsed, record), null, null, parkUnreachable);
     }
 
     private int shardOf(ParsedRecords<CreditMessage> parsed, ConsumerRecord<String, String> record) {

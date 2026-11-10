@@ -1,6 +1,7 @@
 package ua.edu.transfer.account.sharding;
 
 import com.zaxxer.hikari.HikariDataSource;
+import org.apache.kafka.clients.admin.NewTopic;
 import org.flywaydb.core.Flyway;
 import org.springframework.aop.Advisor;
 import org.springframework.aop.support.DefaultPointcutAdvisor;
@@ -19,8 +20,12 @@ import org.springframework.context.annotation.Role;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.config.TopicBuilder;
+import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
+import ua.edu.transfer.account.config.TopicProperties;
+import ua.edu.transfer.account.messaging.ShardParking;
 import ua.edu.transfer.common.outbox.OutboxStore;
 import ua.edu.transfer.common.outbox.OutboxTracing;
 
@@ -72,6 +77,18 @@ public class ShardingConfig {
         DefaultPointcutAdvisor advisor = new DefaultPointcutAdvisor(ShardKeyInterceptor.POINTCUT, new ShardKeyInterceptor(shards));
         advisor.setOrder(Ordered.HIGHEST_PRECEDENCE);
         return advisor;
+    }
+
+    /** Retry topics of records parked while their shard was unreachable (ShardParking), and their dead-letter topics. */
+    @Bean
+    KafkaAdmin.NewTopics shardRetryTopics(TopicProperties topics, @Value("${app.kafka.partitions:12}") int partitions) {
+        List<NewTopic> retryTopics = new ArrayList<>();
+        for (String topic : List.of(topics.accountCommands(), topics.choreography(), topics.accountCredits())) {
+            retryTopics.add(TopicBuilder.name(topic + ShardParking.RETRY_SUFFIX).partitions(partitions).replicas(1).build());
+            retryTopics.add(TopicBuilder.name(topic + ShardParking.RETRY_SUFFIX + ".DLT").partitions(partitions).replicas(1)
+                    .build());
+        }
+        return new KafkaAdmin.NewTopics(retryTopics.toArray(NewTopic[]::new));
     }
 
     @Bean

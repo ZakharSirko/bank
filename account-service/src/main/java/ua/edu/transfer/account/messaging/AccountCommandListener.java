@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
+import ua.edu.transfer.account.config.CreditTransitKafkaConfig;
 import ua.edu.transfer.common.messaging.KafkaBatchConfig;
 import ua.edu.transfer.account.saga.AccountCommand;
 import ua.edu.transfer.account.saga.AccountCommandHandler;
@@ -41,10 +42,11 @@ public class AccountCommandListener {
     private final BatchRowLocks locks;
     private final CommandRouting routing;
     private final CrossShardCredit crossShardCredit;
+    private final ShardParking parking;
 
     public AccountCommandListener(AccountCommandHandler handler, ObjectMapper mapper, Validator validator,
                                   BatchProcessing batch, BatchRowLocks locks, CommandRouting routing,
-                                  CrossShardCredit crossShardCredit) {
+                                  CrossShardCredit crossShardCredit, ShardParking parking) {
         this.handler = handler;
         this.mapper = mapper;
         this.validator = validator;
@@ -52,15 +54,29 @@ public class AccountCommandListener {
         this.locks = locks;
         this.routing = routing;
         this.crossShardCredit = crossShardCredit;
+        this.parking = parking;
     }
 
     @KafkaListener(topics = "${app.kafka.topics.account-commands}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
             autoStartup = "${app.kafka.saga-listener.enabled:true}")
     public void onCommands(List<ConsumerRecord<String, String>> records) {
+        process(records, parking.parking());
+    }
+
+    /** Sharding: commands parked while their shard was unreachable ({@link ShardParking}); retried until it is back. */
+    @KafkaListener(topics = "${app.kafka.topics.account-commands}" + ShardParking.RETRY_SUFFIX,
+            containerFactory = CreditTransitKafkaConfig.PERSISTENT_BATCH_FACTORY,
+            autoStartup = "#{${app.sharding.enabled:false} and ${app.kafka.saga-listener.enabled:true}}")
+    public void onParkedCommands(List<ConsumerRecord<String, String>> records) {
+        process(records, null);
+    }
+
+    private void process(List<ConsumerRecord<String, String>> records, BatchProcessing.Parking parkUnreachable) {
         ParsedRecords<AccountCommand> parsed = new ParsedRecords<>(mapper, AccountCommand.class); // each record once
         batch.process(records, record -> shardOf(parsed, record), record -> accountsOf(parsed, record),
                 part -> lockRows(parsed, part), record -> onCommand(parsed, record),
-                (credits, claimed) -> onCrossShardCredits(parsed, credits, claimed), claimWithSenderGroup(parsed));
+                (credits, claimed) -> onCrossShardCredits(parsed, credits, claimed), claimWithSenderGroup(parsed),
+                parkUnreachable);
     }
 
     /** The shard the command runs in (sharding); shard 0 for a record that does not parse (it is rejected there). */
