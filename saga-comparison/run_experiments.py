@@ -730,9 +730,14 @@ def finish_session(environment, policy, rep):
              os.path.join(RES, "raw", f"transfers_{policy}_r{rep}.csv"))
     errors = {service: sum(1 for line in dc(environment, "logs", "--no-color", service).stdout.splitlines() if " ERROR " in line)
               for service in ["api-gateway", "account-service", "transfer-service", "transaction-service", "fraud-service"]}
+    # Kafka consumer-group rebalances seen by the services (each revocation of a member's partitions logs once)
+    rebalances = {service: sum(1 for line in dc(environment, "logs", "--no-color", service).stdout.splitlines()
+                               if "partitions revoked" in line)
+                  for service in ["account-service", "transfer-service", "fraud-service"]}
     money = money_invariant(environment)
     append_csv("sessions.csv", {"policy": policy, "rep": rep, "money_balance_minus_deposits": money[0],
                                 "reservations_left": money[1], "money_in_transit": money[2], "errors": json.dumps(errors)})
+    append_csv("rebalances.csv", {"policy": policy, "rep": rep, **rebalances})
     log(f"=== {policy} rep {rep}: done; money diff={money}; errors={errors}")
     dc(environment, "--profile", "apps", "down", "-v")
 
