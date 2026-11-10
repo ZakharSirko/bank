@@ -45,6 +45,12 @@ PROJECT = "bank-exp"
 # SAVE_LOGS=1: every session's container logs and states to RES/logs/ (a failed session's are always saved)
 SAVE_LOGS = os.environ.get("SAVE_LOGS", "0") == "1"
 COMPOSE_FILES = [name for name in os.environ.get("COMPOSE_FILES", "docker-compose.yml").split(",") if name]
+# CPU-capped stand (a *_SERVICE_CPUS limit set: configurations C1/C2): docker-compose.cpu-capped.yml is added (fewer
+# Kafka consumer threads per listener). CAPPED_CONSUMERS=0 runs without it, as every series up to results-arch2 did.
+CPU_CAPPED = any(float(os.environ.get(name) or 0) > 0 for name in
+                 ("ACCOUNT_SERVICE_CPUS", "TRANSFER_SERVICE_CPUS", "FRAUD_SERVICE_CPUS", "TRANSACTION_SERVICE_CPUS"))
+if CPU_CAPPED and os.environ.get("CAPPED_CONSUMERS", "1") != "0" and "docker-compose.cpu-capped.yml" not in COMPOSE_FILES:
+    COMPOSE_FILES.append("docker-compose.cpu-capped.yml")
 # account-db shards (compose services); docker-compose.shards.yml: ACCOUNT_DBS=account-db,account-db-2
 ACCOUNT_DBS = [name for name in os.environ.get("ACCOUNT_DBS", "account-db").split(",") if name]
 GW = "http://localhost:8088"
