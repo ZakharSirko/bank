@@ -62,6 +62,16 @@ services:
       KAFKA_PARTITIONS: ${KAFKA_PARTITIONS:-48}
       KAFKA_LINGER_MS: ${KAFKA_LINGER_MS:-5}
 
+  # One broker on a host that the services saturate: under CPU starvation it missed its heartbeats to its own KRaft
+  # controller, was fenced and lost the leadership of every partition (results-arch2/long-b r1: NOT_LEADER_OR_FOLLOWER,
+  # all consumer groups rejoining, transfers stalled for minutes). A higher CPU weight gets the broker scheduled first
+  # when the host is short of CPU (cpu_shares: relative, no limit), and a longer broker session (30 s instead of 9 s)
+  # lets it miss heartbeats for a while without being fenced.
+  kafka:
+    cpu_shares: ${KAFKA_CPU_SHARES:-4096}
+    environment:
+      KAFKA_BROKER_SESSION_TIMEOUT_MS: ${KAFKA_BROKER_SESSION_TIMEOUT_MS:-30000}
+
   api-gateway:
     environment:
       ACCOUNT_SERVICE_URI: lb://account
