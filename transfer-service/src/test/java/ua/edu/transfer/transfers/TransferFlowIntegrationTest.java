@@ -552,6 +552,20 @@ class TransferFlowIntegrationTest {
                 "SELECT message_id FROM processed_messages WHERE consumer = 'test'", UUID.class));
     }
 
+    /**
+     * A transition rewrites the transfers row with changed indexed columns (status, next_retry_at), so it adds an entry
+     * to every index: only indexes some query reads are kept, and the operator queues use a partial one.
+     */
+    @Test
+    void transfersIndexes_onlyThoseQueriesRead_andTheOperatorQueuesStayIndexed() {
+        List<String> indexes = jdbc.queryForList("SELECT indexname FROM pg_indexes WHERE tablename = 'transfers'", String.class);
+        assertTrue(indexes.contains("idx_transfers_attention"), indexes.toString());
+        assertFalse(indexes.contains("idx_transfers_status"), indexes.toString());
+        assertFalse(indexes.contains("idx_transfers_version_created"), indexes.toString());
+        assertEquals("brin", jdbc.queryForObject("SELECT am.amname FROM pg_class c JOIN pg_am am ON am.oid = c.relam "
+                + "WHERE c.relname = 'idx_processed_messages_processed_at'", String.class));
+    }
+
     // ---------- manual resolution of ACTION_REQUIRED ----------
 
     private List<String> commandIds(String commandType) {
