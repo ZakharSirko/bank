@@ -54,7 +54,10 @@ public class CreditTransitListener {
 
     @KafkaListener(topics = "${app.kafka.topics.account-credits}",
             containerFactory = CreditTransitKafkaConfig.PERSISTENT_BATCH_FACTORY,
-            autoStartup = "${app.kafka.saga-listener.enabled:true}",
+            // account.credits carries v3 credits settled asynchronously: only with ASYNC_CREDIT or sharding (a credit to
+            // another shard); in the default mode the topic stays empty and its consumers would only poll
+            autoStartup = "#{${app.kafka.saga-listener.enabled:true} and ('${app.saga.settle-mode:ATOMIC}' == 'ASYNC_CREDIT'"
+                    + " or ${app.sharding.enabled:false})}",
             concurrency = "${app.kafka.listener-concurrency.credits:${spring.kafka.listener.concurrency:8}}")
     public void onCredits(List<ConsumerRecord<String, String>> records) {
         process(records, parking.parking());
@@ -64,7 +67,7 @@ public class CreditTransitListener {
     @KafkaListener(topics = "${app.kafka.topics.account-credits}" + ShardParking.RETRY_SUFFIX,
             containerFactory = CreditTransitKafkaConfig.PERSISTENT_BATCH_FACTORY,
             autoStartup = "#{${app.sharding.enabled:false} and ${app.kafka.saga-listener.enabled:true}}",
-            concurrency = "${app.kafka.listener-concurrency.parked:2}")
+            concurrency = "${app.kafka.listener-concurrency.parked:1}")
     public void onParkedCredits(List<ConsumerRecord<String, String>> records) {
         process(records, null);
     }

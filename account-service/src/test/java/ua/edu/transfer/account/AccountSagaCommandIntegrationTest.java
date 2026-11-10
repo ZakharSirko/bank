@@ -509,20 +509,26 @@ class AccountSagaCommandIntegrationTest {
     }
 
     /** Reads the topic from the beginning until count records of this transfer arrive (or 30 s pass). */
-    /** Consumer threads per listener: the global default (8), a per-listener override, the retry topics' own default. */
+    /** Consumer threads per listener: the global default (8), a per-listener override, the retry topics' own default (1). */
     @Test
     void listenerConcurrency_defaultsToTheGlobalValue_andIsSetPerListener() {
         Map<String, Integer> byTopic = new java.util.HashMap<>();
+        Map<String, Boolean> running = new java.util.HashMap<>();
         listeners.getListenerContainers().forEach(container -> {
             String[] topics = container.getContainerProperties().getTopics();
             if (topics != null && topics.length == 1) {
                 byTopic.put(topics[0], ((ConcurrentMessageListenerContainer<?, ?>) container).getConcurrency());
+                running.put(topics[0], container.isRunning());
             }
         });
         assertEquals(8, byTopic.get("account.commands"));
         assertEquals(8, byTopic.get("transfer.choreography"));
         assertEquals(3, byTopic.get("account.credits"));
-        assertEquals(2, byTopic.get("account.commands.shard-retry"));
+        assertEquals(1, byTopic.get("account.commands.shard-retry"));
+        // listeners the mode does not need are not started: credits (ATOMIC, no sharding) and the shard retry topics
+        assertTrue(running.get("account.commands"));
+        assertFalse(running.get("account.credits"));
+        assertFalse(running.get("account.commands.shard-retry"));
     }
 
     private List<ConsumerRecord<String, String>> awaitRecords(String topic, UUID transfer, int count) {
