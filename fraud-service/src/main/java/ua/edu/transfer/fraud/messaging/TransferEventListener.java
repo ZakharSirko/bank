@@ -37,7 +37,8 @@ public class TransferEventListener {
     }
 
     @KafkaListener(topics = "${app.kafka.topics.transfer-events}",
-            autoStartup = "${app.kafka.listeners.enabled:true}")
+            autoStartup = "${app.kafka.listeners.enabled:true}",
+            concurrency = "${app.kafka.listener-concurrency.transfer-events:${spring.kafka.listener.concurrency:8}}")
     public void onTransferEvent(ConsumerRecord<String, String> record) throws JsonProcessingException {
         TransferEvent event = mapper.readValue(record.value(), TransferEvent.class);
         if (!COMPLETED.equals(event.eventType()) || event.sourceAccountId() == null || event.destinationAccountId() == null) {

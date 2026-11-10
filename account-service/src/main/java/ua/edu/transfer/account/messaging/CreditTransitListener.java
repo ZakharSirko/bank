@@ -54,7 +54,8 @@ public class CreditTransitListener {
 
     @KafkaListener(topics = "${app.kafka.topics.account-credits}",
             containerFactory = CreditTransitKafkaConfig.PERSISTENT_BATCH_FACTORY,
-            autoStartup = "${app.kafka.saga-listener.enabled:true}")
+            autoStartup = "${app.kafka.saga-listener.enabled:true}",
+            concurrency = "${app.kafka.listener-concurrency.credits:${spring.kafka.listener.concurrency:8}}")
     public void onCredits(List<ConsumerRecord<String, String>> records) {
         process(records, parking.parking());
     }
@@ -62,7 +63,8 @@ public class CreditTransitListener {
     /** Sharding: credits parked while the credited account's shard was unreachable ({@link ShardParking}). */
     @KafkaListener(topics = "${app.kafka.topics.account-credits}" + ShardParking.RETRY_SUFFIX,
             containerFactory = CreditTransitKafkaConfig.PERSISTENT_BATCH_FACTORY,
-            autoStartup = "#{${app.sharding.enabled:false} and ${app.kafka.saga-listener.enabled:true}}")
+            autoStartup = "#{${app.sharding.enabled:false} and ${app.kafka.saga-listener.enabled:true}}",
+            concurrency = "${app.kafka.listener-concurrency.parked:2}")
     public void onParkedCredits(List<ConsumerRecord<String, String>> records) {
         process(records, null);
     }

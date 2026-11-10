@@ -30,7 +30,8 @@ public class ChoreographyListener {
     }
 
     @KafkaListener(topics = "${app.kafka.topics.choreography}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
-            autoStartup = "${app.kafka.listeners.enabled:true}")
+            autoStartup = "${app.kafka.listeners.enabled:true}",
+            concurrency = "${app.kafka.listener-concurrency.choreography:${spring.kafka.listener.concurrency:8}}")
     public void onEvents(List<ConsumerRecord<String, String>> records) {
         batch.process(records, this::onEvent);
     }

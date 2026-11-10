@@ -1,0 +1,40 @@
+# Fewer Kafka consumer threads for a stand whose services are CPU-capped (configurations C1/C2: *_SERVICE_CPUS=1), e.g.
+#   ACCOUNT_SERVICE_CPUS=1 TRANSFER_SERVICE_CPUS=1 FRAUD_SERVICE_CPUS=1 TRANSACTION_SERVICE_CPUS=1 \
+#     docker compose -f docker-compose.yml [-f docker-compose.scale.yml -f docker-compose.shards.yml] \
+#     -f docker-compose.cpu-capped.yml --profile apps up -d
+#
+# By default every listener runs 8 consumer threads (KAFKA_LISTENER_CONCURRENCY): account-service has 4-8 listeners,
+# so 32-56 threads on one core. Each thread is a Kafka consumer of its own (polling, fetch sessions, client metrics);
+# in the C2 profile (results-arch2/profile-c2) the Kafka client took 38 % of account-service's CPU, its metrics 8.5 %.
+# On one core most of those threads only wait or compete for it, so here:
+#   - saga listeners (commands, choreography, replies): CAPPED_SAGA_CONCURRENCY, 4 - still enough to overlap the
+#     database round trips of one batch with another;
+#   - the other listeners (credits, directory, fraud's transfer events, history): CAPPED_OTHER_CONCURRENCY, 2;
+#   - retry topics of parked records (sharding; idle while every shard is up): 1.
+# Partitions stay a multiple of N x concurrency (12 without the scale overlay, 48 with it). Without this file every
+# listener keeps the default 8.
+
+services:
+  account-service:
+    environment:
+      KAFKA_CONCURRENCY_COMMANDS: ${CAPPED_SAGA_CONCURRENCY:-4}
+      KAFKA_CONCURRENCY_CHOREOGRAPHY: ${CAPPED_SAGA_CONCURRENCY:-4}
+      KAFKA_CONCURRENCY_CREDITS: ${CAPPED_OTHER_CONCURRENCY:-2}
+      KAFKA_CONCURRENCY_DIRECTORY: ${CAPPED_OTHER_CONCURRENCY:-2}
+      KAFKA_CONCURRENCY_PARKED: "1"
+
+  transfer-service:
+    environment:
+      KAFKA_CONCURRENCY_ACCOUNT_REPLIES: ${CAPPED_SAGA_CONCURRENCY:-4}
+      KAFKA_CONCURRENCY_CHOREOGRAPHY: ${CAPPED_SAGA_CONCURRENCY:-4}
+      KAFKA_CONCURRENCY_FRAUD_EVENTS: ${CAPPED_SAGA_CONCURRENCY:-4}
+
+  fraud-service:
+    environment:
+      KAFKA_CONCURRENCY_COMMANDS: ${CAPPED_SAGA_CONCURRENCY:-4}
+      KAFKA_CONCURRENCY_CHOREOGRAPHY: ${CAPPED_SAGA_CONCURRENCY:-4}
+      KAFKA_CONCURRENCY_TRANSFER_EVENTS: ${CAPPED_OTHER_CONCURRENCY:-2}
+
+  transaction-service:
+    environment:
+      KAFKA_LISTENER_CONCURRENCY: ${CAPPED_OTHER_CONCURRENCY:-2}

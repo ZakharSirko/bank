@@ -39,7 +39,8 @@ public class FraudCommandListener {
 
     // batches: checks of different transfers write different rows, so a batch is one transaction (BatchProcessing)
     @KafkaListener(topics = "${app.kafka.topics.fraud-commands}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
-            autoStartup = "${app.kafka.listeners.enabled:true}")
+            autoStartup = "${app.kafka.listeners.enabled:true}",
+            concurrency = "${app.kafka.listener-concurrency.commands:${spring.kafka.listener.concurrency:8}}")
     public void onCommands(List<ConsumerRecord<String, String>> records) {
         batch.process(records, this::onCommand);
     }

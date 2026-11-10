@@ -13,7 +13,9 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
@@ -54,7 +56,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * account.replies and bookings on transaction.events via the outbox. Command format as CommandMessage of transfer-service
  * (commandId = UUID(transferId + ":" + command type)).
  */
-@SpringBootTest(properties = {"outbox.publisher.poll-interval-ms=100", "app.credits.mode=DIRECT"})
+@SpringBootTest(properties = {"outbox.publisher.poll-interval-ms=100", "app.credits.mode=DIRECT",
+        "app.kafka.listener-concurrency.credits=3"})
 @Testcontainers
 class AccountSagaCommandIntegrationTest {
 
@@ -79,6 +82,7 @@ class AccountSagaCommandIntegrationTest {
     }
 
     @Autowired KafkaTemplate<String, String> kafkaTemplate;
+    @Autowired KafkaListenerEndpointRegistry listeners;
     @Autowired TopicProperties topics;
     @Autowired JdbcTemplate jdbc;
     @Autowired AccountRepository accounts;
@@ -505,6 +509,22 @@ class AccountSagaCommandIntegrationTest {
     }
 
     /** Reads the topic from the beginning until count records of this transfer arrive (or 30 s pass). */
+    /** Consumer threads per listener: the global default (8), a per-listener override, the retry topics' own default. */
+    @Test
+    void listenerConcurrency_defaultsToTheGlobalValue_andIsSetPerListener() {
+        Map<String, Integer> byTopic = new java.util.HashMap<>();
+        listeners.getListenerContainers().forEach(container -> {
+            String[] topics = container.getContainerProperties().getTopics();
+            if (topics != null && topics.length == 1) {
+                byTopic.put(topics[0], ((ConcurrentMessageListenerContainer<?, ?>) container).getConcurrency());
+            }
+        });
+        assertEquals(8, byTopic.get("account.commands"));
+        assertEquals(8, byTopic.get("transfer.choreography"));
+        assertEquals(3, byTopic.get("account.credits"));
+        assertEquals(2, byTopic.get("account.commands.shard-retry"));
+    }
+
     private List<ConsumerRecord<String, String>> awaitRecords(String topic, UUID transfer, int count) {
         Map<String, Object> props = Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),

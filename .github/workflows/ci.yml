@@ -124,6 +124,9 @@ jobs:
           docker compose -f docker-compose.yml -f docker-compose.shards.yml --profile apps config --quiet
           SCALE_REPLICAS=2 docker compose -f docker-compose.yml -f docker-compose.scale.yml -f docker-compose.shards.yml \
             --profile apps config --quiet
+          # fewer consumer threads for CPU-capped stands, alone and on top of the others
+          docker compose -f docker-compose.yml -f docker-compose.cpu-capped.yml --profile apps config --quiet
+          SCALE_REPLICAS=2 docker compose -f docker-compose.yml -f docker-compose.scale.yml -f docker-compose.shards.yml             -f docker-compose.cpu-capped.yml --profile apps config --quiet
       - name: JSON files are valid
         run: |
           for f in observability/grafana/dashboards/*.json contracts/kafka/*.json infra/keycloak/*.json; do

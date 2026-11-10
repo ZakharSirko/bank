@@ -43,7 +43,8 @@ public class AccountDirectoryListener {
 
     @KafkaListener(topics = OutboxService.ACCOUNT_EVENTS_TOPIC, groupId = "account-directory",
             containerFactory = CreditTransitKafkaConfig.PERSISTENT_BATCH_FACTORY,
-            autoStartup = "${app.sharding.directory-listener.enabled:${app.sharding.enabled:false}}")
+            autoStartup = "${app.sharding.directory-listener.enabled:${app.sharding.enabled:false}}",
+            concurrency = "${app.kafka.listener-concurrency.directory:${spring.kafka.listener.concurrency:8}}")
     public void onAccountEvents(List<ConsumerRecord<String, String>> records) {
         List<AccountEventPayload> events = new ArrayList<>(records.size());
         for (ConsumerRecord<String, String> record : records) {

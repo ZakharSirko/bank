@@ -42,17 +42,20 @@ public class SagaReplyListener {
     }
 
     // batches: replies of different transfers do not compete for rows, so a batch is one transaction (BatchProcessing)
-    @KafkaListener(topics = "${app.kafka.topics.fraud-events}", containerFactory = KafkaBatchConfig.BATCH_FACTORY)
+    @KafkaListener(topics = "${app.kafka.topics.fraud-events}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
+            concurrency = "${app.kafka.listener-concurrency.fraud-events:${spring.kafka.listener.concurrency:8}}")
     public void onFraudEvents(List<ConsumerRecord<String, String>> records) {
         batch.process(records, this::process);
     }
 
-    @KafkaListener(topics = "${app.kafka.topics.account-replies}", containerFactory = KafkaBatchConfig.BATCH_FACTORY)
+    @KafkaListener(topics = "${app.kafka.topics.account-replies}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
+            concurrency = "${app.kafka.listener-concurrency.account-replies:${spring.kafka.listener.concurrency:8}}")
     public void onAccountReplies(List<ConsumerRecord<String, String>> records) {
         batch.process(records, this::process);
     }
 
-    @KafkaListener(topics = "${app.kafka.topics.choreography}", containerFactory = KafkaBatchConfig.BATCH_FACTORY)
+    @KafkaListener(topics = "${app.kafka.topics.choreography}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
+            concurrency = "${app.kafka.listener-concurrency.choreography:${spring.kafka.listener.concurrency:8}}")
     public void onChoreographyEvents(List<ConsumerRecord<String, String>> records) {
         batch.process(records, this::onChoreographyEvent);
     }

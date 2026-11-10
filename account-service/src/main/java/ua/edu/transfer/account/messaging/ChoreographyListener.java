@@ -61,7 +61,8 @@ public class ChoreographyListener {
     }
 
     @KafkaListener(topics = "${app.kafka.topics.choreography}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
-            autoStartup = "${app.kafka.saga-listener.enabled:true}")
+            autoStartup = "${app.kafka.saga-listener.enabled:true}",
+            concurrency = "${app.kafka.listener-concurrency.choreography:${spring.kafka.listener.concurrency:8}}")
     public void onEvents(List<ConsumerRecord<String, String>> records) {
         process(records, parking.parking());
     }
@@ -69,7 +70,8 @@ public class ChoreographyListener {
     /** Sharding: events parked while the shard of their step was unreachable ({@link ShardParking}). */
     @KafkaListener(topics = "${app.kafka.topics.choreography}" + ShardParking.RETRY_SUFFIX,
             containerFactory = CreditTransitKafkaConfig.PERSISTENT_BATCH_FACTORY,
-            autoStartup = "#{${app.sharding.enabled:false} and ${app.kafka.saga-listener.enabled:true}}")
+            autoStartup = "#{${app.sharding.enabled:false} and ${app.kafka.saga-listener.enabled:true}}",
+            concurrency = "${app.kafka.listener-concurrency.parked:2}")
     public void onParkedEvents(List<ConsumerRecord<String, String>> records) {
         process(records, null);
     }
