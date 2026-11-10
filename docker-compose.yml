@@ -212,6 +212,10 @@ services:
       # Kafka fetch batching (default 8 KB / 10 ms; 1 / 500 is Kafka's default behaviour)
       KAFKA_FETCH_MIN_BYTES: ${KAFKA_FETCH_MIN_BYTES:-8192}
       KAFKA_FETCH_MAX_WAIT_MS: ${KAFKA_FETCH_MAX_WAIT_MS:-10}
+      # producer batching (defaults as in application.properties): a produce request waits up to linger for more records
+      KAFKA_LINGER_MS: ${KAFKA_LINGER_MS:-2}
+      KAFKA_BATCH_SIZE: ${KAFKA_BATCH_SIZE:-65536}
+      KAFKA_COMPRESSION: ${KAFKA_COMPRESSION:-lz4}
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:9090/actuator/health/readiness || exit 1"]
       interval: 5s
@@ -263,6 +267,10 @@ services:
       # Kafka fetch batching (default 8 KB / 10 ms; 1 / 500 is Kafka's default behaviour)
       KAFKA_FETCH_MIN_BYTES: ${KAFKA_FETCH_MIN_BYTES:-8192}
       KAFKA_FETCH_MAX_WAIT_MS: ${KAFKA_FETCH_MAX_WAIT_MS:-10}
+      # producer batching (defaults as in application.properties): a produce request waits up to linger for more records
+      KAFKA_LINGER_MS: ${KAFKA_LINGER_MS:-2}
+      KAFKA_BATCH_SIZE: ${KAFKA_BATCH_SIZE:-65536}
+      KAFKA_COMPRESSION: ${KAFKA_COMPRESSION:-lz4}
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:9090/actuator/health/readiness || exit 1"]
       interval: 5s
@@ -299,6 +307,10 @@ services:
       # Kafka fetch batching (default 8 KB / 10 ms; 1 / 500 is Kafka's default behaviour)
       KAFKA_FETCH_MIN_BYTES: ${KAFKA_FETCH_MIN_BYTES:-8192}
       KAFKA_FETCH_MAX_WAIT_MS: ${KAFKA_FETCH_MAX_WAIT_MS:-10}
+      # producer batching (defaults as in application.properties): a produce request waits up to linger for more records
+      KAFKA_LINGER_MS: ${KAFKA_LINGER_MS:-2}
+      KAFKA_BATCH_SIZE: ${KAFKA_BATCH_SIZE:-65536}
+      KAFKA_COMPRESSION: ${KAFKA_COMPRESSION:-lz4}
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:9090/actuator/health/readiness || exit 1"]
       interval: 5s
@@ -339,6 +351,10 @@ services:
       # Kafka fetch batching (default 8 KB / 10 ms; 1 / 500 is Kafka's default behaviour)
       KAFKA_FETCH_MIN_BYTES: ${KAFKA_FETCH_MIN_BYTES:-8192}
       KAFKA_FETCH_MAX_WAIT_MS: ${KAFKA_FETCH_MAX_WAIT_MS:-10}
+      # producer batching (defaults as in application.properties): a produce request waits up to linger for more records
+      KAFKA_LINGER_MS: ${KAFKA_LINGER_MS:-2}
+      KAFKA_BATCH_SIZE: ${KAFKA_BATCH_SIZE:-65536}
+      KAFKA_COMPRESSION: ${KAFKA_COMPRESSION:-lz4}
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:9090/actuator/health/readiness || exit 1"]
       interval: 5s

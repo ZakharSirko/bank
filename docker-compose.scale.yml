@@ -32,6 +32,10 @@ x-scaled-env: &scaled-env
   # rebalance.
   KAFKA_SESSION_TIMEOUT_MS: ${KAFKA_SESSION_TIMEOUT_MS:-6000}
   KAFKA_HEARTBEAT_INTERVAL_MS: ${KAFKA_HEARTBEAT_INTERVAL_MS:-2000}
+  # N replicas split one service's messages over N producers, so each producer's batches get N times smaller; a
+  # longer linger (5 ms instead of 2) lets them fill again: fewer produce requests for the single broker (~100-120 %
+  # of a core at the ceiling), at most +3 ms per hop. lz4 compression stays on (KAFKA_COMPRESSION).
+  KAFKA_LINGER_MS: ${KAFKA_LINGER_MS:-5}
   KAFKA_PARTITIONS: ${KAFKA_PARTITIONS:-48}
   OUTBOX_LANES: ${OUTBOX_LANES:-4}
   DB_POOL_SIZE: ${DB_POOL_SIZE:-40}
@@ -56,6 +60,7 @@ services:
   transaction-service:
     environment:
       KAFKA_PARTITIONS: ${KAFKA_PARTITIONS:-48}
+      KAFKA_LINGER_MS: ${KAFKA_LINGER_MS:-5}
 
   api-gateway:
     environment:
