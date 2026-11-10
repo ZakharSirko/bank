@@ -25,6 +25,13 @@ x-replicas: &replicas
 
 x-scaled-env: &scaled-env
   KAFKA_GROUP_INSTANCE_ID: $${HOSTNAME}
+  # a dead replica's partitions stall until the broker expires its session: 6 s instead of the default 10 s (the stall
+  # measured with 10 s was 10-12 s). 6 s is the broker's minimum (group.min.session.timeout.ms); heartbeats every 2 s
+  # give three chances before expiry. They come from the consumer's background thread, so a slow batch does not delay
+  # them (that is max.poll.interval.ms). Static membership (above) still lets a restarted replica rejoin without a
+  # rebalance.
+  KAFKA_SESSION_TIMEOUT_MS: ${KAFKA_SESSION_TIMEOUT_MS:-6000}
+  KAFKA_HEARTBEAT_INTERVAL_MS: ${KAFKA_HEARTBEAT_INTERVAL_MS:-2000}
   KAFKA_PARTITIONS: ${KAFKA_PARTITIONS:-48}
   OUTBOX_LANES: ${OUTBOX_LANES:-4}
   DB_POOL_SIZE: ${DB_POOL_SIZE:-40}
