@@ -6,6 +6,10 @@ import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.net.ConnectException;
+import java.sql.SQLException;
+import java.sql.SQLTransientConnectionException;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 
@@ -70,7 +74,7 @@ class ShardsTest {
 
     @Test
     void connectionFailures_openTheShardsBreaker_soCallsAreRefusedAtOnce_andOtherShardsAndBusinessErrorsAreUnaffected() {
-        for (int call = 0; call < 5; call++) {
+        for (int call = 0; call < Shards.DEFAULT_CONSECUTIVE_FAILURES; call++) {
             assertThatThrownBy(() -> two.run(1, () -> {
                 throw new CannotGetJdbcConnectionException("no connection");
             })).isInstanceOf(CannotGetJdbcConnectionException.class);
@@ -85,5 +89,94 @@ class ShardsTest {
         }
         assertThat(two.call(0, () -> "fine")).isEqualTo("fine");
         assertThat(two.breaker(0).getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+    }
+
+    /** An outage after a long healthy run: a few failed calls open the breaker, the earlier successes do not delay it. */
+    @Test
+    void afterManySuccesses_aFewConnectionFailuresInARow_openTheBreaker() {
+        for (int call = 0; call < 1000; call++) {
+            two.run(1, () -> { });
+        }
+        for (int call = 0; call < Shards.DEFAULT_CONSECUTIVE_FAILURES; call++) {
+            assertThatThrownBy(() -> two.run(1, down())).isInstanceOf(CannotGetJdbcConnectionException.class);
+        }
+        assertThat(two.breaker(1).getState()).isEqualTo(CircuitBreaker.State.OPEN);
+        assertThatThrownBy(() -> two.run(1, () -> { })).isInstanceOf(ShardUnavailableException.class);
+        assertThat(two.breaker(0).getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+    }
+
+    /** Without the in-a-row rule the count-based window alone opens it within the window, however many came before. */
+    @Test
+    void countBasedWindow_opensWithinTheWindow_evenAfterManySuccesses() {
+        Shards windowOnly = new Shards(true, List.of("jdbc:a", "jdbc:b"), Duration.ofSeconds(5), 10, 0);
+        for (int call = 0; call < 1000; call++) {
+            windowOnly.run(1, () -> { });
+        }
+        for (int call = 0; call < 5; call++) { // 5 of the last 10 calls failed: 50 %
+            assertThat(windowOnly.breaker(1).getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+            assertThatThrownBy(() -> windowOnly.run(1, down())).isInstanceOf(CannotGetJdbcConnectionException.class);
+        }
+        assertThat(windowOnly.breaker(1).getState()).isEqualTo(CircuitBreaker.State.OPEN);
+    }
+
+    /** Only failures in a row count for the run: a success or a business error in between starts it again. */
+    @Test
+    void aSuccessOrABusinessErrorBetweenFailures_breaksTheRun() {
+        Shards wideWindow = new Shards(true, List.of("jdbc:a", "jdbc:b"), Duration.ofSeconds(5), 100, 3);
+        for (int call = 0; call < 1000; call++) {
+            wideWindow.run(1, () -> { });
+        }
+        for (int round = 0; round < 6; round++) {
+            for (int call = 0; call < 2; call++) {
+                assertThatThrownBy(() -> wideWindow.run(1, down())).isInstanceOf(CannotGetJdbcConnectionException.class);
+            }
+            if (round % 2 == 0) {
+                wideWindow.run(1, () -> { });
+            } else {
+                assertThatThrownBy(() -> wideWindow.run(1, () -> {
+                    throw new IllegalStateException("insufficient funds");
+                })).isInstanceOf(IllegalStateException.class);
+            }
+        }
+        assertThat(wideWindow.breaker(1).getState()).as("12 of the last 100 calls failed, never 3 in a row")
+                .isEqualTo(CircuitBreaker.State.CLOSED);
+        for (int call = 0; call < 3; call++) {
+            assertThatThrownBy(() -> wideWindow.run(1, down())).isInstanceOf(CannotGetJdbcConnectionException.class);
+        }
+        assertThat(wideWindow.breaker(1).getState()).isEqualTo(CircuitBreaker.State.OPEN);
+    }
+
+    /** A pool that only ran out of connections is a live database under load: no breaker, no parking. */
+    @Test
+    void poolExhaustion_isNotAnOutage_butAPoolTimeoutCausedByAConnectionErrorIs() {
+        SQLTransientConnectionException exhausted =
+                new SQLTransientConnectionException("account-shard-1 - Connection is not available, request timed out");
+        for (int call = 0; call < 20; call++) {
+            assertThatThrownBy(() -> two.run(1, () -> {
+                throw new CannotGetJdbcConnectionException("no connection", exhausted);
+            })).isInstanceOf(CannotGetJdbcConnectionException.class);
+        }
+        assertThat(two.breaker(1).getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+        assertThat(Shards.unreachable(new CannotGetJdbcConnectionException("no connection", exhausted))).isFalse();
+
+        SQLTransientConnectionException refused = new SQLTransientConnectionException(
+                "account-shard-1 - Connection is not available", "08001",
+                new SQLException("Connection to account-db-2:5432 refused", "08001", new ConnectException("refused")));
+        assertThat(Shards.unreachable(new CannotGetJdbcConnectionException("no connection", refused))).isTrue();
+    }
+
+    @Test
+    void invalidBreakerSettings_areRefused() {
+        assertThatThrownBy(() -> new Shards(true, List.of("jdbc:a"), Duration.ofSeconds(5), 0, 3))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Shards(true, List.of("jdbc:a"), Duration.ofSeconds(5), 10, -1))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static Runnable down() {
+        return () -> {
+            throw new CannotGetJdbcConnectionException("no connection",
+                    new SQLException("Connection refused", "08001", new ConnectException("refused")));
+        };
     }
 }

@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
@@ -32,9 +33,11 @@ import java.util.stream.IntStream;
  * everything keyed by it: its reservations, bookings and deposits, and the outbox and processed_messages rows of the
  * steps that ran on it. A step that touches one account's shard runs there in one local transaction.
  * <p>
- * Each shard has a fail-fast breaker: after connection failures (half of the calls within 10 s, at least 5) calls to
- * that shard are refused with {@link ShardUnavailableException} for app.sharding.breaker.open-state (5 s; the shards
- * overlay uses 2 s) instead of each waiting for a connection, then a few calls probe it. Other shards are not affected.
+ * Each shard has a fail-fast breaker: after connection failures (half of its last app.sharding.breaker.window calls,
+ * 10, at least 5 of them; or app.sharding.breaker.consecutive-failures, 3, in a row) calls to that shard are refused
+ * with {@link ShardUnavailableException} for app.sharding.breaker.open-state (5 s; the shards overlay uses 2 s) instead
+ * of each waiting for a connection, then a few calls probe it. Other shards are not affected. (A time-based window
+ * opened ~9 s into an outage: the successes from before it kept the failure rate low; results-arch3/shard-outage.)
  * <p>
  * Off by default (app.sharding.enabled=false): one database, K = 1, no shard context is ever set and every code path
  * behaves as without sharding.
@@ -46,16 +49,26 @@ public class Shards {
     private final List<String> urls;
     /** Fail-fast per shard: opens on connection failures, so calls to a database that is down are refused at once. */
     private final List<CircuitBreaker> breakers;
+    /** Connection failures in a row per shard; at consecutiveFailures the breaker opens without waiting for the window. */
+    private final AtomicIntegerArray failuresInARow;
+    private final int consecutiveFailures;
+
+    static final int DEFAULT_WINDOW = 10;
+    static final int DEFAULT_CONSECUTIVE_FAILURES = 3;
 
     @Autowired
     public Shards(@Value("${app.sharding.enabled:false}") boolean enabled, @Value("${app.sharding.urls:}") String urls,
-                  @Value("${app.sharding.breaker.open-state:5s}") Duration breakerOpenState) {
+                  @Value("${app.sharding.breaker.open-state:5s}") Duration breakerOpenState,
+                  @Value("${app.sharding.breaker.window:" + DEFAULT_WINDOW + "}") int window,
+                  @Value("${app.sharding.breaker.consecutive-failures:" + DEFAULT_CONSECUTIVE_FAILURES + "}")
+                  int consecutiveFailures) {
         this(enabled, Arrays.stream(urls.split(",")).map(String::trim).filter(url -> !url.isEmpty()).toList(),
-                breakerOpenState);
+                breakerOpenState, window, consecutiveFailures);
     }
 
     public Shards(boolean enabled, String urls) {
-        this(enabled, urls, Duration.ofSeconds(5));
+        this(enabled, Arrays.stream(urls.split(",")).map(String::trim).filter(url -> !url.isEmpty()).toList(),
+                Duration.ofSeconds(5));
     }
 
     public Shards(boolean enabled, List<String> urls) {
@@ -64,15 +77,28 @@ public class Shards {
 
     /** @param breakerOpenState how long calls to an unreachable shard are refused before a few probe it again */
     public Shards(boolean enabled, List<String> urls, Duration breakerOpenState) {
+        this(enabled, urls, breakerOpenState, DEFAULT_WINDOW, DEFAULT_CONSECUTIVE_FAILURES);
+    }
+
+    /**
+     * @param window              the breaker's sliding window: the last this many calls to the shard (count-based, so
+     *                            successes from before an outage do not dilute the failures for long)
+     * @param consecutiveFailures this many connection failures in a row open the breaker at once (0: off)
+     */
+    public Shards(boolean enabled, List<String> urls, Duration breakerOpenState, int window, int consecutiveFailures) {
         if (enabled && urls.isEmpty()) {
             throw new IllegalStateException("app.sharding.enabled=true needs app.sharding.urls (one JDBC URL per shard)");
         }
+        if (window < 1 || consecutiveFailures < 0) {
+            throw new IllegalArgumentException("app.sharding.breaker: window >= 1, consecutive-failures >= 0");
+        }
         this.enabled = enabled;
         this.urls = enabled ? List.copyOf(urls) : List.of();
+        this.consecutiveFailures = consecutiveFailures;
         CircuitBreakerConfig config = CircuitBreakerConfig.custom()
-                .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.TIME_BASED)
-                .slidingWindowSize(10)                       // seconds
-                .minimumNumberOfCalls(5)
+                .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.COUNT_BASED)
+                .slidingWindowSize(window)
+                .minimumNumberOfCalls(Math.min(5, window))
                 .failureRateThreshold(50)
                 .waitDurationInOpenState(breakerOpenState)
                 .permittedNumberOfCallsInHalfOpenState(2)
@@ -80,6 +106,7 @@ public class Shards {
                 .build();
         this.breakers = IntStream.range(0, this.urls.size())
                 .mapToObj(shard -> CircuitBreaker.of("account-shard-" + shard, config)).toList();
+        this.failuresInARow = new AtomicIntegerArray(this.urls.size());
     }
 
     /** A shard is unavailable: its breaker refused the call, or its database could not be reached. */
@@ -92,8 +119,18 @@ public class Shards {
         return isConnectionFailure(throwable);
     }
 
-    /** The database could not be reached (as opposed to a query or business error). */
+    /**
+     * The database could not be reached (as opposed to a query or business error). A pool that only ran out of
+     * connections (Hikari's timeout without a connection error behind it) is overload of a live database, not an
+     * outage: it neither opens the breaker nor parks records.
+     */
     static boolean isConnectionFailure(Throwable throwable) {
+        for (Throwable cause = throwable; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+            if (cause instanceof SQLTransientConnectionException timeout && timeout.getCause() == null
+                    && timeout.getSQLState() == null) {
+                return false;
+            }
+        }
         for (Throwable cause = throwable; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
             if (cause instanceof CannotGetJdbcConnectionException || cause instanceof CannotCreateTransactionException
                     || cause instanceof SQLTransientConnectionException || cause instanceof ConnectException
@@ -190,10 +227,29 @@ public class Shards {
         try {
             T result = work.get();
             breaker.onSuccess(System.nanoTime() - start, TimeUnit.NANOSECONDS);
+            failuresInARow.set(shard, 0);
             return result;
         } catch (RuntimeException | Error failure) {
             breaker.onError(System.nanoTime() - start, TimeUnit.NANOSECONDS, failure);
+            if (isConnectionFailure(failure)) {
+                openAfterFailuresInARow(shard, breaker);
+            } else {
+                failuresInARow.set(shard, 0);
+            }
             throw failure;
+        }
+    }
+
+    /** A database that is down fails every call: a few in a row open the breaker without waiting for the window. */
+    private void openAfterFailuresInARow(int shard, CircuitBreaker breaker) {
+        if (consecutiveFailures > 0 && failuresInARow.incrementAndGet(shard) >= consecutiveFailures
+                && breaker.getState() == CircuitBreaker.State.CLOSED) {
+            failuresInARow.set(shard, 0);
+            try {
+                breaker.transitionToOpenState();
+            } catch (RuntimeException alreadyMoved) {
+                // another thread opened it meanwhile
+            }
         }
     }
 
