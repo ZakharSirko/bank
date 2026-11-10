@@ -54,30 +54,33 @@ public class CreditTransitListener {
             containerFactory = CreditTransitKafkaConfig.PERSISTENT_BATCH_FACTORY,
             autoStartup = "${app.kafka.saga-listener.enabled:true}")
     public void onCredits(List<ConsumerRecord<String, String>> records) {
-        batch.process(records, this::shardOf, this::accountsOf, this::lockRows, this::onCredit);
+        ParsedRecords<CreditMessage> parsed = new ParsedRecords<>(mapper, CreditMessage.class); // each record once
+        batch.process(records, record -> shardOf(parsed, record), record -> accountsOf(parsed, record),
+                part -> lockRows(parsed, part), record -> onCredit(parsed, record));
     }
 
-    int shardOf(ConsumerRecord<String, String> record) {
-        UUID account = account(record);
+    private int shardOf(ParsedRecords<CreditMessage> parsed, ConsumerRecord<String, String> record) {
+        UUID account = account(parsed, record);
         return account == null ? 0 : shards.of(account);
     }
 
     /** DIRECT credits lock the credited account; DEFERRED ones lock nothing. */
-    Collection<UUID> accountsOf(ConsumerRecord<String, String> record) {
-        UUID account = account(record);
+    private Collection<UUID> accountsOf(ParsedRecords<CreditMessage> parsed, ConsumerRecord<String, String> record) {
+        UUID account = account(parsed, record);
         return creditMode == CreditMode.DIRECT && account != null ? Set.of(account) : List.of();
     }
 
-    void lockRows(List<ConsumerRecord<String, String>> records) {
+    private void lockRows(ParsedRecords<CreditMessage> parsed, List<ConsumerRecord<String, String>> records) {
         List<UUID> ids = new ArrayList<>();
-        records.forEach(record -> ids.addAll(accountsOf(record)));
+        records.forEach(record -> ids.addAll(accountsOf(parsed, record)));
         if (!ids.isEmpty()) {
             accounts.lockAllInIdOrder(ids);
         }
     }
 
-    void onCredit(ConsumerRecord<String, String> record) throws JsonProcessingException {
-        CreditMessage message = mapper.readValue(record.value(), CreditMessage.class);
+    private void onCredit(ParsedRecords<CreditMessage> parsed, ConsumerRecord<String, String> record)
+            throws JsonProcessingException {
+        CreditMessage message = parsed.require(record);
         Set<ConstraintViolation<CreditMessage>> violations = validator.validate(message);
         if (!violations.isEmpty()) {
             throw new ConstraintViolationException(violations); // poison message -> straight to the DLT
@@ -85,11 +88,7 @@ public class CreditTransitListener {
         receiver.receive(message);
     }
 
-    private UUID account(ConsumerRecord<String, String> record) {
-        try {
-            return mapper.readValue(record.value(), CreditMessage.class).accountId();
-        } catch (JsonProcessingException | RuntimeException exception) {
-            return null;
-        }
+    private static UUID account(ParsedRecords<CreditMessage> parsed, ConsumerRecord<String, String> record) {
+        return parsed.get(record).map(CreditMessage::accountId).orElse(null);
     }
 }

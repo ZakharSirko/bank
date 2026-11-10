@@ -59,75 +59,59 @@ public class ChoreographyListener {
     @KafkaListener(topics = "${app.kafka.topics.choreography}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
             autoStartup = "${app.kafka.saga-listener.enabled:true}")
     public void onEvents(List<ConsumerRecord<String, String>> records) {
-        batch.process(records, this::shardOf, this::accountsOf, this::lockRows, this::onEvent, this::onCrossShardCredits,
-                claimWithSenderGroup);
+        ParsedRecords<ChoreographyEvent> parsed = new ParsedRecords<>(mapper, ChoreographyEvent.class); // each record once
+        batch.process(records, record -> shardOf(parsed, record), record -> accountsOf(parsed, record),
+                part -> lockRows(parsed, part), record -> onEvent(parsed, record),
+                (credits, claimed) -> onCrossShardCredits(parsed, credits, claimed), claimWithSenderGroup(parsed));
+    }
+
+    /** The step of a parsed event that is ours and complete; empty otherwise (not ours, incomplete, unparseable). */
+    private static Optional<AccountCommand> step(ParsedRecords<ChoreographyEvent> parsed, ConsumerRecord<String, String> record) {
+        return parsed.get(record).filter(ChoreographyListener::complete).flatMap(ChoreographyListener::command);
     }
 
     /** The shard of the event's step (sharding); shard 0 when it is not ours or does not parse. */
-    int shardOf(ConsumerRecord<String, String> record) {
-        try {
-            ChoreographyEvent event = mapper.readValue(record.value(), ChoreographyEvent.class);
-            return complete(event) ? command(event).map(routing::shardOf).orElse(0) : 0;
-        } catch (JsonProcessingException | RuntimeException exception) {
-            return 0;
-        }
+    private int shardOf(ParsedRecords<ChoreographyEvent> parsed, ConsumerRecord<String, String> record) {
+        return step(parsed, record).map(routing::shardOf).orElse(0);
     }
 
     /** Accounts the event's step will lock (sub-batch budget); empty when the event is not ours or does not parse. */
-    Collection<UUID> accountsOf(ConsumerRecord<String, String> record) {
-        try {
-            ChoreographyEvent event = mapper.readValue(record.value(), ChoreographyEvent.class);
-            return complete(event) ? command(event).<Collection<UUID>>map(locks::accountsOf).orElse(List.of()) : List.of();
-        } catch (JsonProcessingException | RuntimeException exception) {
-            return List.of();
-        }
+    private Collection<UUID> accountsOf(ParsedRecords<ChoreographyEvent> parsed, ConsumerRecord<String, String> record) {
+        return step(parsed, record).<Collection<UUID>>map(locks::accountsOf).orElse(List.of());
     }
 
     /**
      * Rows of the batch's steps, up front; unparseable or incomplete events are skipped here (onEvent rejects them).
      */
-    void lockRows(List<ConsumerRecord<String, String>> records) {
+    private void lockRows(ParsedRecords<ChoreographyEvent> parsed, List<ConsumerRecord<String, String>> records) {
         List<AccountCommand> commands = new ArrayList<>(records.size());
-        for (ConsumerRecord<String, String> record : records) {
-            try {
-                ChoreographyEvent event = mapper.readValue(record.value(), ChoreographyEvent.class);
-                if (complete(event)) {
-                    command(event).ifPresent(commands::add);
-                }
-            } catch (JsonProcessingException | RuntimeException exception) {
-                // poison record: the batch rolls back on it and is retried record by record
-            }
-        }
+        records.forEach(record -> step(parsed, record).ifPresent(commands::add));
         locks.lockFor(commands);
     }
 
     /** The claim of a cross-shard credit commits with the batch's transaction of the sender's shard, if any. */
-    private final BatchProcessing.MultiShardFirstStep claimWithSenderGroup = new BatchProcessing.MultiShardFirstStep() {
-        @Override
-        public int shardOf(ConsumerRecord<String, String> record) {
-            try {
-                ChoreographyEvent event = mapper.readValue(record.value(), ChoreographyEvent.class);
-                return complete(event) ? command(event).map(routing::senderShardOf).orElse(BatchProcessing.MULTI_SHARD)
-                        : BatchProcessing.MULTI_SHARD;
-            } catch (JsonProcessingException | RuntimeException exception) {
-                return BatchProcessing.MULTI_SHARD;
+    private BatchProcessing.MultiShardFirstStep claimWithSenderGroup(ParsedRecords<ChoreographyEvent> parsed) {
+        return new BatchProcessing.MultiShardFirstStep() {
+            @Override
+            public int shardOf(ConsumerRecord<String, String> record) {
+                return step(parsed, record).map(routing::senderShardOf).orElse(BatchProcessing.MULTI_SHARD);
             }
-        }
 
-        @Override
-        public boolean run(ConsumerRecord<String, String> record) throws JsonProcessingException {
-            ChoreographyEvent event = mapper.readValue(record.value(), ChoreographyEvent.class);
-            return complete(event) && crossShardCredit.claimInTransaction(command(event).orElseThrow(),
-                    AccountCommandHandler.Channel.CHOREOGRAPHY);
-        }
-    };
+            @Override
+            public boolean run(ConsumerRecord<String, String> record) {
+                Optional<AccountCommand> credit = step(parsed, record);
+                return credit.isPresent()
+                        && crossShardCredit.claimInTransaction(credit.get(), AccountCommandHandler.Channel.CHOREOGRAPHY);
+            }
+        };
+    }
 
     /** FundsReserved events whose credit spans two shards (sharding), together. */
-    void onCrossShardCredits(List<ConsumerRecord<String, String>> records, List<Boolean> claimed)
-            throws JsonProcessingException {
+    private void onCrossShardCredits(ParsedRecords<ChoreographyEvent> parsed, List<ConsumerRecord<String, String>> records,
+                                     List<Boolean> claimed) throws JsonProcessingException {
         List<AccountCommand> credits = new ArrayList<>(records.size());
         for (ConsumerRecord<String, String> record : records) {
-            ChoreographyEvent event = mapper.readValue(record.value(), ChoreographyEvent.class);
+            ChoreographyEvent event = parsed.require(record);
             if (!complete(event)) {
                 throw new IllegalArgumentException("Incomplete choreography event " + event.eventType());
             }
@@ -137,7 +121,12 @@ public class ChoreographyListener {
     }
 
     void onEvent(ConsumerRecord<String, String> record) throws JsonProcessingException {
-        ChoreographyEvent event = mapper.readValue(record.value(), ChoreographyEvent.class);
+        onEvent(new ParsedRecords<>(mapper, ChoreographyEvent.class), record);
+    }
+
+    private void onEvent(ParsedRecords<ChoreographyEvent> parsed, ConsumerRecord<String, String> record)
+            throws JsonProcessingException {
+        ChoreographyEvent event = parsed.require(record);
         if (commandType(event).isEmpty()) {
             return; // not our step
         }

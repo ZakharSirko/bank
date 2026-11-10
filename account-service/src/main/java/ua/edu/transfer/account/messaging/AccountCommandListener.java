@@ -57,66 +57,63 @@ public class AccountCommandListener {
     @KafkaListener(topics = "${app.kafka.topics.account-commands}", containerFactory = KafkaBatchConfig.BATCH_FACTORY,
             autoStartup = "${app.kafka.saga-listener.enabled:true}")
     public void onCommands(List<ConsumerRecord<String, String>> records) {
-        batch.process(records, this::shardOf, this::accountsOf, this::lockRows, this::onCommand, this::onCrossShardCredits,
-                claimWithSenderGroup);
+        ParsedRecords<AccountCommand> parsed = new ParsedRecords<>(mapper, AccountCommand.class); // each record once
+        batch.process(records, record -> shardOf(parsed, record), record -> accountsOf(parsed, record),
+                part -> lockRows(parsed, part), record -> onCommand(parsed, record),
+                (credits, claimed) -> onCrossShardCredits(parsed, credits, claimed), claimWithSenderGroup(parsed));
     }
 
     /** The shard the command runs in (sharding); shard 0 for a record that does not parse (it is rejected there). */
-    int shardOf(ConsumerRecord<String, String> record) {
-        try {
-            return routing.shardOf(mapper.readValue(record.value(), AccountCommand.class));
-        } catch (JsonProcessingException | RuntimeException exception) {
-            return 0;
-        }
+    private int shardOf(ParsedRecords<AccountCommand> parsed, ConsumerRecord<String, String> record) {
+        return parsed.get(record).map(command -> {
+            try {
+                return routing.shardOf(command);
+            } catch (RuntimeException exception) {
+                return 0;
+            }
+        }).orElse(0);
     }
 
     /** Accounts the record will lock (sub-batch budget); empty for a record that does not parse. */
-    Collection<UUID> accountsOf(ConsumerRecord<String, String> record) {
-        try {
-            return locks.accountsOf(mapper.readValue(record.value(), AccountCommand.class));
-        } catch (JsonProcessingException | RuntimeException exception) {
-            return List.of();
-        }
+    private Collection<UUID> accountsOf(ParsedRecords<AccountCommand> parsed, ConsumerRecord<String, String> record) {
+        return parsed.get(record).<Collection<UUID>>map(locks::accountsOf).orElse(List.of());
+    }
+
+    void lockRows(List<ConsumerRecord<String, String>> records) {
+        lockRows(new ParsedRecords<>(mapper, AccountCommand.class), records);
     }
 
     /** Rows of all commands in the batch, up front; unparseable records are skipped here (onCommand rejects them). */
-    void lockRows(List<ConsumerRecord<String, String>> records) {
+    private void lockRows(ParsedRecords<AccountCommand> parsed, List<ConsumerRecord<String, String>> records) {
         List<AccountCommand> commands = new ArrayList<>(records.size());
-        for (ConsumerRecord<String, String> record : records) {
-            try {
-                commands.add(mapper.readValue(record.value(), AccountCommand.class));
-            } catch (JsonProcessingException | RuntimeException exception) {
-                // poison record: the batch rolls back on it and is retried record by record
-            }
-        }
+        // a poison record is skipped: the batch rolls back on it and is retried record by record
+        records.forEach(record -> parsed.get(record).ifPresent(commands::add));
         locks.lockFor(commands);
     }
 
     /** The claim of a cross-shard credit commits with the batch's transaction of the sender's shard, if any. */
-    private final BatchProcessing.MultiShardFirstStep claimWithSenderGroup = new BatchProcessing.MultiShardFirstStep() {
-        @Override
-        public int shardOf(ConsumerRecord<String, String> record) {
-            try {
-                return routing.senderShardOf(mapper.readValue(record.value(), AccountCommand.class));
-            } catch (JsonProcessingException | RuntimeException exception) {
-                return BatchProcessing.MULTI_SHARD;
+    private BatchProcessing.MultiShardFirstStep claimWithSenderGroup(ParsedRecords<AccountCommand> parsed) {
+        return new BatchProcessing.MultiShardFirstStep() {
+            @Override
+            public int shardOf(ConsumerRecord<String, String> record) {
+                return parsed.get(record).map(routing::senderShardOf).orElse(BatchProcessing.MULTI_SHARD);
             }
-        }
 
-        @Override
-        public boolean run(ConsumerRecord<String, String> record) throws JsonProcessingException {
-            AccountCommand command = mapper.readValue(record.value(), AccountCommand.class);
-            return validator.validate(command).isEmpty()
-                    && crossShardCredit.claimInTransaction(command, AccountCommandHandler.Channel.ORCHESTRATION);
-        }
-    };
+            @Override
+            public boolean run(ConsumerRecord<String, String> record) throws JsonProcessingException {
+                AccountCommand command = parsed.require(record);
+                return validator.validate(command).isEmpty()
+                        && crossShardCredit.claimInTransaction(command, AccountCommandHandler.Channel.ORCHESTRATION);
+            }
+        };
+    }
 
     /** Credits of the batch whose beneficiary is in another shard than the sender, together (sharding). */
-    void onCrossShardCredits(List<ConsumerRecord<String, String>> records, List<Boolean> claimed)
-            throws JsonProcessingException {
+    private void onCrossShardCredits(ParsedRecords<AccountCommand> parsed, List<ConsumerRecord<String, String>> records,
+                                     List<Boolean> claimed) throws JsonProcessingException {
         List<AccountCommand> credits = new ArrayList<>(records.size());
         for (ConsumerRecord<String, String> record : records) {
-            AccountCommand command = mapper.readValue(record.value(), AccountCommand.class);
+            AccountCommand command = parsed.require(record);
             Set<ConstraintViolation<AccountCommand>> violations = validator.validate(command);
             if (!violations.isEmpty()) {
                 throw new ConstraintViolationException(violations); // the group falls back to one by one
@@ -127,7 +124,12 @@ public class AccountCommandListener {
     }
 
     void onCommand(ConsumerRecord<String, String> record) throws JsonProcessingException {
-        AccountCommand command = mapper.readValue(record.value(), AccountCommand.class);
+        onCommand(new ParsedRecords<>(mapper, AccountCommand.class), record);
+    }
+
+    private void onCommand(ParsedRecords<AccountCommand> parsed, ConsumerRecord<String, String> record)
+            throws JsonProcessingException {
+        AccountCommand command = parsed.require(record);
 
         Set<ConstraintViolation<AccountCommand>> violations = validator.validate(command);
         if (!violations.isEmpty()) {

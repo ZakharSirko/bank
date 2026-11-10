@@ -365,7 +365,9 @@ def collect(environment, policy, rep, experiment, rate, t0, t1, tdrain, k6name, 
     num = lambda value: float(value) if value not in ("", None) else None
     comp = int(sql(environment, "transfer-db", f"SELECT count(*) FROM transfer_history h JOIN transfers t ON t.id = h.transfer_id WHERE t.{window} AND h.to_status='COMPENSATING'") or 0)
     wasted = int(sql(environment, "transfer-db", f"SELECT count(*) FROM transfer_history h JOIN transfers t ON t.id = h.transfer_id WHERE t.{window} AND h.to_status='COMPENSATING' AND t.saga_mode='SPECULATIVE' AND t.fraud_outcome IN ('REJECTED','REVIEW')") or 0)
-    saga_topics = ("account.commands", "account.replies", "fraud.commands", "fraud.events", "transfer.choreography")
+    # account.credits: v3 credits settled asynchronously (between shards, SETTLE_MODE=ASYNC_CREDIT); none otherwise
+    saga_topics = ("account.commands", "account.replies", "fraud.commands", "fraud.events", "transfer.choreography",
+                   "account.credits")
     msgs = {}
     for db in ("transfer-db", *ACCOUNT_DBS, "fraud-db"):
         out = sql(environment, db, f"SELECT topic, count(*) FROM outbox_events WHERE created_at >= '{t0}' AND created_at < '{tdrain}' GROUP BY topic")
