@@ -37,7 +37,7 @@ services:
       # the other shards still work); the shards' health stays visible under /actuator/health
       MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState
       # a shard that is down: wait at most 3 s for a connection (instead of 30 s) until its fail-fast breaker opens
-      SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT: "3000"
+      DB_CONNECTION_TIMEOUT_MS: "3000"
     depends_on:
       account-db-2:
         condition: service_healthy
