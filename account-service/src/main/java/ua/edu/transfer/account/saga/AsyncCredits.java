@@ -210,11 +210,12 @@ class AsyncCredits {
                 Boolean.class, transferId));
     }
 
-    /** The beneficiary as seen from the sender's shard: its own row when it lives here, else the directory. */
+    /** The beneficiary as seen from the sender's shard: its own row when it lives here, else the directory (its copy). */
     private Optional<Beneficiary> beneficiary(UUID sourceId, UUID destinationId) {
         if (shards.sameShard(sourceId, destinationId)) {
             return accounts.findById(destinationId).map(account -> new Beneficiary(account.getStatus(), account.getCurrency()));
         }
-        return directory.find(destinationId).map(entry -> new Beneficiary(entry.status(), entry.currency()));
+        // a directory miss (an account opened a moment ago) reads the account in its own shard
+        return directory.findOrReadHome(destinationId).map(entry -> new Beneficiary(entry.status(), entry.currency()));
     }
 }

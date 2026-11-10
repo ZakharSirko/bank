@@ -207,6 +207,30 @@ class ShardingIntegrationTest {
         assertThat(transferState.state(transfer).assessment()).isEqualTo("COMPLETED");
     }
 
+    /** An account opened a moment ago is not in the other shard's directory yet: the settlement reads its home shard. */
+    @Test
+    void settleToAnAccountNotYetInTheDirectory_readsItsHomeShard_andAnUnknownOneIsRefused() {
+        UUID fresh = accountIn(1, CLIENT2); // its AccountOpened event is not applied to the directories
+        assertThat(count(0, "SELECT count(*) FROM account_directory WHERE id = '" + fresh + "'")).isZero();
+        UUID transfer = UUID.randomUUID();
+        send(command("ReserveFunds", transfer, a0, a0, fresh));
+        send(command("SettleTransfer", transfer, a0, a0, fresh));
+        assertThat(lastReply(transfer)).isEqualTo("Settled");
+        assertThat(count(0, "SELECT count(*) FROM account_directory WHERE id = '" + fresh + "'"))
+                .as("kept in the sender's shard's copy").isOne();
+
+        UUID unknown;
+        do {
+            unknown = UUID.randomUUID();
+        } while (shards.of(unknown) != 1);
+        UUID refused = UUID.randomUUID();
+        send(command("ReserveFunds", refused, a0, a0, unknown));
+        send(command("SettleTransfer", refused, a0, a0, unknown));
+        assertThat(lastReply(refused)).isEqualTo("SettleFailed");
+        assertThat(db.get(0).queryForObject("SELECT payload FROM outbox_events WHERE aggregate_id = ? "
+                + "AND event_type = 'SettleFailed'", String.class, refused.toString())).contains("BENEFICIARY_NOT_FOUND");
+    }
+
     @Test
     void settleInOneShard_staysAtomic() {
         UUID transfer = UUID.randomUUID();
