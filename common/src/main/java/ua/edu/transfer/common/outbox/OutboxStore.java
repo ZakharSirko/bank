@@ -25,5 +25,6 @@ public interface OutboxStore {
     /** Marks these messages published: one UPDATE for the acknowledged prefix of a batch, not one per entity. */
     int markPublished(Collection<Long> ids, Instant at);
 
-    int deletePublishedBefore(Instant before);
+    /** Deletes at most limit messages published before the given time, oldest first; returns how many. */
+    int deletePublishedBefore(Instant before, int limit);
 }

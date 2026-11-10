@@ -38,7 +38,10 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long>,
     int markPublished(@Param("ids") Collection<Long> ids, @Param("at") Instant at);
 
     @Modifying
-    @Query("delete from OutboxEvent e where e.publishedAt is not null and e.publishedAt < :before")
+    @Query(value = """
+            DELETE FROM outbox_events WHERE id IN (
+                SELECT id FROM outbox_events WHERE published_at < :before ORDER BY id LIMIT :limit)
+            """, nativeQuery = true)
     @Override
-    int deletePublishedBefore(@Param("before") Instant before);
+    int deletePublishedBefore(@Param("before") Instant before, @Param("limit") int limit);
 }

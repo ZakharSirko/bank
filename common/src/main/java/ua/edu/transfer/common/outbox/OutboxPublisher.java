@@ -12,7 +12,6 @@ import org.springframework.kafka.support.SendResult;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -63,6 +62,8 @@ public class OutboxPublisher {
     /** First delay before looking at a lane again that another instance was publishing; doubles while it stays busy. */
     private final Duration busyRetry;
     private final Duration retention;
+    /** Rows per purge statement: the hourly purge runs as short transactions instead of one long DELETE. */
+    private final int purgeBatch;
     private final List<Lane> lanes = new ArrayList<>();
     private static final int LANE_BUSY = -1;
     private static final int MAX_BUSY_DOUBLINGS = 5;
@@ -99,7 +100,8 @@ public class OutboxPublisher {
                            @Value("${outbox.publisher.ack-timeout:10s}") Duration ackTimeout,
                            @Value("${outbox.publisher.lanes:4}") int lanes,
                            @Value("${outbox.publisher.retention:7d}") Duration retention,
-                           @Value("${outbox.publisher.busy-retry:20ms}") Duration busyRetry) {
+                           @Value("${outbox.publisher.busy-retry:20ms}") Duration busyRetry,
+                           @Value("${outbox.publisher.purge-batch-size:10000}") int purgeBatch) {
         this.store = store;
         this.kafka = kafka;
         this.tracing = tracing;
@@ -109,9 +111,17 @@ public class OutboxPublisher {
         this.ackTimeout = ackTimeout;
         this.retention = retention;
         this.busyRetry = busyRetry;
+        this.purgeBatch = Math.max(1, purgeBatch);
         for (int lane = 0; lane < Math.max(1, lanes); lane++) {
             this.lanes.add(new Lane(lane));
         }
+    }
+
+    public OutboxPublisher(OutboxStore store, KafkaTemplate<String, String> kafka, OutboxTracing tracing,
+                           PlatformTransactionManager transactionManager, int batchSize, int maxBatchesPerRun,
+                           Duration ackTimeout, int lanes, Duration retention, Duration busyRetry) {
+        this(store, kafka, tracing, transactionManager, batchSize, maxBatchesPerRun, ackTimeout, lanes, retention,
+                busyRetry, 10_000);
     }
 
     public OutboxPublisher(OutboxStore store, KafkaTemplate<String, String> kafka, OutboxTracing tracing,
@@ -256,13 +266,21 @@ public class OutboxPublisher {
         return acknowledged;
     }
 
+    /** Deletes published messages older than the retention, purgeBatch rows per statement, each in its own transaction. */
     @Scheduled(cron = "${outbox.publisher.purge-cron:0 0 * * * *}")
-    @Transactional
-    public void purgePublished() {
-        int deleted = store.deletePublishedBefore(Instant.now().minus(retention));
-        if (deleted > 0) {
-            log.info("Purged {} published outbox events", deleted);
+    public int purgePublished() {
+        Instant cutoff = Instant.now().minus(retention);
+        int total = 0;
+        int deleted;
+        do {
+            Integer chunk = tx.execute(status -> store.deletePublishedBefore(cutoff, purgeBatch));
+            deleted = chunk == null ? 0 : chunk;
+            total += deleted;
+        } while (deleted == purgeBatch);
+        if (total > 0) {
+            log.info("Purged {} published outbox events", total);
         }
+        return total;
     }
 
     @PreDestroy

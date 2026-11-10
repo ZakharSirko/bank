@@ -76,6 +76,8 @@ class TransferFlowIntegrationTest {
     @Autowired TransferCommandService commands;
     @Autowired TransferSagaService saga;
     @Autowired ProcessedMessageCleanup cleanup;
+    @Autowired ua.edu.transfer.common.outbox.OutboxStore outboxStore;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     @Autowired io.micrometer.core.instrument.MeterRegistry meters;
 
     @BeforeEach
@@ -538,6 +540,42 @@ class TransferFlowIntegrationTest {
         assertFalse(outboxTypes().contains("ReleaseFunds"), "the credit outcome is unknown: the reservation is not released");
         assertEquals("TransferActionRequired", outboxTypes().get(outboxTypes().size() - 1));
         assertNull(transfer.getNextRetryAt());
+    }
+
+    /** Many old rows: removed in chunks (default 10 000 per statement), newer ones stay. */
+    @Test
+    void manyOldRows_arePurgedInChunks_newerOnesStay() throws InterruptedException {
+        jdbc.update("""
+                INSERT INTO processed_messages (consumer, message_id, processed_at)
+                SELECT 'bulk', gen_random_uuid(), now() - interval '8 days' FROM generate_series(1, 25000)""");
+        jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('bulk', gen_random_uuid(), now())");
+        assertEquals(25_000, cleanup.purge());
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM processed_messages WHERE consumer = 'bulk'", Integer.class));
+
+        jdbc.update("""
+                INSERT INTO outbox_events (event_id, message_key, event_type, topic, payload, created_at, published_at)
+                SELECT gen_random_uuid(), 'purge-test', 'Test', 't', '{}', now() - interval '9 days', now() - interval '8 days'
+                FROM generate_series(1, 25000)""");
+        jdbc.update("""
+                INSERT INTO outbox_events (event_id, message_key, event_type, topic, payload, created_at, published_at)
+                VALUES (gen_random_uuid(), 'purge-test', 'Test', 't', '{}', now(), now()),
+                       (gen_random_uuid(), 'purge-test', 'Test', 't', '{}', now() - interval '9 days', NULL)""");
+        org.springframework.beans.factory.support.DefaultListableBeanFactory beans =
+                new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+        ua.edu.transfer.common.outbox.OutboxPublisher publisher = new ua.edu.transfer.common.outbox.OutboxPublisher(
+                outboxStore, org.mockito.Mockito.mock(org.springframework.kafka.core.KafkaTemplate.class),
+                new ua.edu.transfer.common.outbox.OutboxTracing(beans.getBeanProvider(io.micrometer.tracing.Tracer.class),
+                        beans.getBeanProvider(io.micrometer.tracing.propagation.Propagator.class)),
+                transactionManager, 100, 10, java.time.Duration.ofSeconds(1), 1, java.time.Duration.ofDays(7));
+        try {
+            assertEquals(25_000, publisher.purgePublished());
+            // the recent published row and the old unpublished one (never purged) stay
+            assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE message_key = 'purge-test'",
+                    Integer.class));
+        } finally {
+            publisher.stop();
+            jdbc.update("DELETE FROM outbox_events WHERE message_key = 'purge-test'");
+        }
     }
 
     @Test

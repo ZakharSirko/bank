@@ -8,7 +8,6 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.event.TransactionalEventListener;
-import org.springframework.transaction.support.TransactionTemplate;
 import ua.edu.transfer.common.messaging.ProcessedMessageCleanup;
 import ua.edu.transfer.common.outbox.OutboxEnqueued;
 import ua.edu.transfer.common.outbox.OutboxPublisher;
@@ -33,7 +32,6 @@ public class ShardedOutboxPublishers {
 
     private final Shards shards;
     private final List<OutboxPublisher> publishers = new ArrayList<>();
-    private final List<TransactionTemplate> transactions = new ArrayList<>();
     private final ProcessedMessageCleanup processedCleanup;
 
     public ShardedOutboxPublishers(Shards shards, OutboxStore store, KafkaTemplate<String, String> kafka, OutboxTracing tracing,
@@ -43,7 +41,6 @@ public class ShardedOutboxPublishers {
             PlatformTransactionManager bound = new ShardBoundTransactionManager(transactionManager, shard);
             publishers.add(new OutboxPublisher(store, kafka, tracing, bound, settings.batchSize(), settings.maxBatchesPerRun(),
                     settings.ackTimeout(), settings.lanes(), settings.retention(), settings.busyRetry()));
-            transactions.add(new TransactionTemplate(bound));
         }
         this.processedCleanup = new ProcessedMessageCleanup(jdbc, settings.processedRetention(), settings.processedBatch(),
                 Clock.systemUTC());
@@ -72,9 +69,8 @@ public class ShardedOutboxPublishers {
     public void purgePublished() {
         for (int shard = 0; shard < publishers.size(); shard++) {
             OutboxPublisher publisher = publishers.get(shard);
-            TransactionTemplate transaction = transactions.get(shard);
-            eachShard(shard, "published outbox purge",
-                    () -> transaction.executeWithoutResult(status -> publisher.purgePublished()));
+            // the publisher purges in short transactions of its shard (its transaction manager is bound to it)
+            eachShard(shard, "published outbox purge", publisher::purgePublished);
         }
     }
 

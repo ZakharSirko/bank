@@ -185,13 +185,24 @@ class OutboxPublisherTest {
 
     @Test
     void purgeDeletesRowsPublishedBeforeTheRetention() {
-        when(store.deletePublishedBefore(any())).thenReturn(5);
+        when(store.deletePublishedBefore(any(), anyInt())).thenReturn(5);
         Instant before = Instant.now().minus(Duration.ofDays(7));
 
-        publisher.purgePublished();
+        assertThat(publisher.purgePublished()).isEqualTo(5);
 
         verify(store).deletePublishedBefore(org.mockito.ArgumentMatchers.argThat(
-                cutoff -> !cutoff.isBefore(before) && cutoff.isBefore(before.plusSeconds(5))));
+                cutoff -> !cutoff.isBefore(before) && cutoff.isBefore(before.plusSeconds(5))), eq(10_000));
+    }
+
+    /** Many old rows: chunk after chunk, each its own transaction, until a chunk comes back short. */
+    @Test
+    void purgeRunsInChunks_eachInItsOwnTransaction() {
+        when(store.deletePublishedBefore(any(), eq(10_000))).thenReturn(10_000, 10_000, 4_321);
+
+        assertThat(publisher.purgePublished()).isEqualTo(24_321);
+
+        verify(store, times(3)).deletePublishedBefore(any(), eq(10_000));
+        verify(txManager, times(3)).getTransaction(any());
     }
 
     private List<Message> messages(int count) {
