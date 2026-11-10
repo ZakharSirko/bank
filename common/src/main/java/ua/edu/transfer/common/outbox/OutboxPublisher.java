@@ -43,6 +43,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *       share a lane, so they reach Kafka in id order, and the idempotent producer keeps that order in the partition.
  *       Only the contiguous acknowledged prefix is marked published: after the first failure the rest of the batch is
  *       sent again (a duplicate, never a reordering).</li>
+ *   <li><b>Changing the lane count</b> (outbox.publisher.lanes, OUTBOX_LANES) is safe for rows already pending when
+ *       every publisher uses the same new value: all pending rows of a key move to the same new lane together and are
+ *       still published there in id order. It is not safe while instances with different values run at once (a rolling
+ *       restart): one key can then sit in two lanes under two different locks and two instances may publish its rows
+ *       concurrently, out of order. So: stop every replica of the service (or let its outbox drain), change the value
+ *       everywhere, start them again. More lanes raise the publishing parallelism per database (each lane is one
+ *       thread per instance holding its lane lock); the per-key order does not depend on the count.</li>
  * </ul>
  */
 @Component
