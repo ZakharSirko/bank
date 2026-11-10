@@ -1,0 +1,11 @@
+policy,rep,experiment,rate,transfers,account.commands,account.replies,fraud.commands,fraud.events,transfer.choreography,account.credits,transfer.events,transaction.events,account.events
+v2,1,load,100,2001,0,0,0,0,10005,0,4002,4002,0
+v2,1,load,300,4006,0,0,0,0,20030,0,8012,8012,0
+v2,1,load,500,4711,0,0,0,0,23555,0,9422,9422,0
+v2,1,load,600,5225,0,0,0,0,26125,0,10450,10450,0
+v2,1,load,700,6074,0,0,0,0,30370,0,12148,12148,0
+v3-adaptive-thompson,1,load,100,2001,4002,4002,2001,2001,0,1003,4002,4002,0
+v3-adaptive-thompson,1,load,300,4146,8292,8292,4146,4146,0,1989,8292,8292,0
+v3-adaptive-thompson,1,load,500,4559,9118,9118,4559,4559,0,2282,9118,9118,0
+v3-adaptive-thompson,1,load,600,4965,9930,9930,4965,4965,0,2414,9930,9930,0
+v3-adaptive-thompson,1,load,700,5522,11044,11044,5522,5522,0,2765,11044,11044,0

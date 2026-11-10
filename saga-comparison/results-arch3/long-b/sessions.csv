@@ -1,0 +1,2 @@
+policy,rep,money_balance_minus_deposits,reservations_left,money_in_transit,errors
+v3-adaptive-thompson,1,0.0000,0,0.0000,"{""api-gateway"": 5, ""account-service"": 54, ""transfer-service"": 340, ""transaction-service"": 0, ""fraud-service"": 44}"
