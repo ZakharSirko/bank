@@ -2,6 +2,9 @@ package ua.edu.transfer.account.service;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
+import ua.edu.transfer.account.dto.ScrollCursor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.edu.transfer.account.domain.Account;
@@ -22,6 +25,7 @@ import org.springframework.cache.annotation.Cacheable;
 
 import java.math.BigDecimal;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -65,10 +69,7 @@ public class AccountService {
     }
 
     public Page<Account> search(AccountFilter filter, Pageable pageable) {
-        if (filter.minBalance() != null && filter.maxBalance() != null
-                && filter.minBalance().compareTo(filter.maxBalance()) > 0) {
-            throw new InvalidRequestException("minBalance must not be greater than maxBalance");
-        }
+        checkBalanceRange(filter);
         pageable.getSort().forEach(order -> {
             if (!SORTABLE.contains(order.getProperty())) {
                 throw new InvalidRequestException("Sorting by '" + order.getProperty()
@@ -76,14 +77,44 @@ public class AccountService {
             }
         });
         Page<Account> page = repository.findAll(AccountSpecifications.from(filter), pageable);
-        if (page.hasContent()) {
-            Map<UUID, BigDecimal> pending = new HashMap<>();
-            for (Object[] row : ledger.sumPendingByAccount(page.map(Account::getId).getContent())) {
-                pending.put((UUID) row[0], (BigDecimal) row[1]);
-            }
-            page.forEach(account -> account.setPendingCredits(pending.getOrDefault(account.getId(), BigDecimal.ZERO)));
-        }
+        withPendingCredits(page.getContent());
         return page;
+    }
+
+    /** Keyset order of {@link #scroll}: newest first, id as the tie-breaker. */
+    public static final Sort SCROLL_ORDER = Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"));
+
+    /**
+     * Keyset listing: up to limit accounts after the cursor (null: from the start) in {@link #SCROLL_ORDER}. The cost does
+     * not grow with the position, unlike an offset page (index on (created_at, id)).
+     */
+    public List<Account> scroll(AccountFilter filter, ScrollCursor after, int limit) {
+        checkBalanceRange(filter);
+        Specification<Account> spec = AccountSpecifications.from(filter);
+        if (after != null) {
+            spec = spec.and(AccountSpecifications.before(after.createdAt(), after.id()));
+        }
+        List<Account> accounts = repository.findBy(spec, query -> query.sortBy(SCROLL_ORDER).limit(limit).all());
+        withPendingCredits(accounts);
+        return accounts;
+    }
+
+    private static void checkBalanceRange(AccountFilter filter) {
+        if (filter.minBalance() != null && filter.maxBalance() != null
+                && filter.minBalance().compareTo(filter.maxBalance()) > 0) {
+            throw new InvalidRequestException("minBalance must not be greater than maxBalance");
+        }
+    }
+
+    private void withPendingCredits(List<Account> accounts) {
+        if (accounts.isEmpty()) {
+            return;
+        }
+        Map<UUID, BigDecimal> pending = new HashMap<>();
+        for (Object[] row : ledger.sumPendingByAccount(accounts.stream().map(Account::getId).toList())) {
+            pending.put((UUID) row[0], (BigDecimal) row[1]);
+        }
+        accounts.forEach(account -> account.setPendingCredits(pending.getOrDefault(account.getId(), BigDecimal.ZERO)));
     }
 
     @CachePut(cacheNames = "accounts", key = "#p0")

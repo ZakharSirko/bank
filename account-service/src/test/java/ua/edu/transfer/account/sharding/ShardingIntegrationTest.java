@@ -167,6 +167,43 @@ class ShardingIntegrationTest {
                         (int) (count(0, ownedBy(CLIENT2)) + count(1, ownedBy(CLIENT2)))));
     }
 
+    /** Keyset listing over both shards: every account once, newest first, page after page. */
+    @Test
+    void scroll_walksTheAccountsOfBothShards_newestFirst_withoutGapsOrRepeats() throws Exception {
+        for (int extra = 0; extra < 5; extra++) {
+            opening.open(new CreateAccountRequest(CLIENT1, CurrencyCode.UAH, "more", null));
+        }
+        List<String> expected = new ArrayList<>();
+        for (JdbcTemplate jdbc : db) {
+            expected.addAll(jdbc.queryForList("SELECT id::text FROM accounts", String.class));
+        }
+        List<String> seen = new ArrayList<>();
+        List<String> createdAt = new ArrayList<>();
+        String cursor = null;
+        int pages = 0;
+        do {
+            var request = get("/api/v1/accounts/scroll").param("size", "3").with(operator());
+            if (cursor != null) {
+                request = request.param("cursor", cursor);
+            }
+            String body = mvc.perform(request).andExpect(status().isOk()).andExpect(jsonPath("$.partial").value(false))
+                    .andReturn().getResponse().getContentAsString();
+            com.fasterxml.jackson.databind.JsonNode page = mapper.readTree(body);
+            page.get("content").forEach(account -> {
+                seen.add(account.get("id").asText());
+                createdAt.add(account.get("createdAt").asText());
+            });
+            cursor = page.get("nextCursor").isNull() ? null : page.get("nextCursor").asText();
+            pages++;
+        } while (cursor != null && pages < 20);
+
+        assertThat(seen).containsExactlyInAnyOrderElementsOf(expected).doesNotHaveDuplicates();
+        assertThat(createdAt.stream().map(Instant::parse).toList())
+                .isSortedAccordingTo(java.util.Comparator.reverseOrder());
+        mvc.perform(get("/api/v1/accounts/scroll").param("cursor", "not-a-cursor").with(operator()))
+                .andExpect(status().isBadRequest());
+    }
+
     @Test
     void settleAcrossShards_debitsTheSender_andTheCreditArrivesOnceInTheOtherShard() throws Exception {
         UUID transfer = UUID.randomUUID();

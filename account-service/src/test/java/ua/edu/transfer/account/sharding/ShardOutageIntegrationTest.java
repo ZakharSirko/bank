@@ -47,7 +47,13 @@ import static ua.edu.transfer.account.TestJwt.CLIENT2;
 import static ua.edu.transfer.account.TestJwt.OPERATOR;
 import static ua.edu.transfer.account.TestJwt.operator;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.hasItems;
+import static org.hamcrest.Matchers.not;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -164,6 +170,17 @@ class ShardOutageIntegrationTest {
         assertThat(status).isEqualTo(503);
         assertThat(lastMillis).as("refused without waiting for a connection").isLessThan(1_000);
         mvc.perform(deposit(a0, "outage-ok")).andExpect(status().isCreated());
+
+        // lists: shard 0's accounts with an explicit marker that shard 1 is missing
+        mvc.perform(get("/api/v1/accounts").with(operator()))
+                .andExpect(status().isOk())
+                .andExpect(header().string("X-Partial-Results", "shards=1"))
+                .andExpect(jsonPath("$.content[*].id", hasItems(a0.toString(), c0.toString())))
+                .andExpect(jsonPath("$.content[*].id", not(hasItem(a1.toString()))));
+        mvc.perform(get("/api/v1/accounts/scroll").with(operator()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.partial").value(true))
+                .andExpect(jsonPath("$.unavailableShards[0]").value(1));
 
         // per-shard outbox gauges: the paused shard reports no data instead of a misleading zero
         assertThat(meters.get("bank.outbox.pending").tag("shard", "0").gauge().value()).isNotNaN();

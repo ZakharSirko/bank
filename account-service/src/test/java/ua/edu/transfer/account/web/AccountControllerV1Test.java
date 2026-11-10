@@ -124,8 +124,8 @@ class AccountControllerV1Test {
 
     @Test
     void list_returnsPageEnvelope() throws Exception {
-        when(search.search(any(), any()))
-                .thenReturn(new PageImpl<>(List.of(sample()), PageRequest.of(0, 20), 1));
+        when(search.list(any(), any())).thenReturn(new AccountSearch.Listing<>(
+                new PageImpl<>(List.of(sample()), PageRequest.of(0, 20), 1), List.of()));
 
         mvc.perform(get("/api/v1/accounts"))
                 .andExpect(status().isOk())

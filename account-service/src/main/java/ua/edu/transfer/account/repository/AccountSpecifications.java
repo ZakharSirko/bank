@@ -5,12 +5,20 @@ import org.springframework.data.jpa.domain.Specification;
 import ua.edu.transfer.account.domain.Account;
 import ua.edu.transfer.account.dto.AccountFilter;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 public final class AccountSpecifications {
 
     private AccountSpecifications() {
+    }
+
+    /** Keyset position: accounts after (createdAt, id) in descending order. */
+    public static Specification<Account> before(Instant createdAt, UUID id) {
+        return (root, query, cb) -> cb.or(cb.lessThan(root.get("createdAt"), createdAt),
+                cb.and(cb.equal(root.get("createdAt"), createdAt), cb.lessThan(root.<UUID>get("id"), id)));
     }
 
     public static Specification<Account> from(AccountFilter filter) {

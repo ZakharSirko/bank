@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springdoc.core.annotations.ParameterObject;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
@@ -22,9 +23,11 @@ import ua.edu.transfer.account.security.AccountAccess;
 import ua.edu.transfer.account.service.AccountOpening;
 import ua.edu.transfer.account.service.AccountSearch;
 import ua.edu.transfer.account.service.AccountService;
+import ua.edu.transfer.common.web.error.InvalidRequestException;
 
 import java.net.URI;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Access: CLIENT only its own accounts (ownerId = token sub); OPERATOR/ADMIN all accounts, and only they change the
@@ -73,13 +76,41 @@ public class AccountControllerV1 {
     @Operation(summary = "List of accounts with filtering, pagination, and sorting",
             description = "Sorting: sort=<field>,<asc|desc>. \n" + "Allowed fields: createdAt, name, balance, currency, status. "
                     + "Max size = 100.")
-    public PageResponse<AccountResponse> list(
+    @ApiResponse(responseCode = "200", description = "X-Partial-Results: shards=N,... when some account database shard "
+            + "could not be read (its accounts are missing)")
+    public ResponseEntity<PageResponse<AccountResponse>> list(
             @ParameterObject AccountFilter filter,
             @ParameterObject @PageableDefault(size = 20, sort = "createdAt",
                     direction = Sort.Direction.DESC) Pageable pageable,
             Authentication authentication) {
         AccountFilter visible = access.restrict(filter, authentication); // a client sees only its own
-        return PageResponse.from(search.search(visible, pageable).map(AccountMapper::toV1));
+        AccountSearch.Listing<Page<Account>> listing = search.list(visible, pageable);
+        return partial(ResponseEntity.ok(), listing).body(PageResponse.from(listing.result().map(AccountMapper::toV1)));
+    }
+
+    @GetMapping("/scroll")
+    @Operation(summary = "Accounts page by page with a cursor (newest first); the cost does not grow with the position",
+            description = "First page without cursor; then cursor = nextCursor of the previous page. Max size = 100.")
+    public AccountScrollResponse<AccountResponse> scroll(@ParameterObject AccountFilter filter,
+                                                        @RequestParam(required = false) String cursor,
+                                                        @RequestParam(defaultValue = "20") int size,
+                                                        Authentication authentication) {
+        if (size < 1 || size > PageResponse.MAX_PAGE_SIZE) {
+            throw new InvalidRequestException("size must be 1.." + PageResponse.MAX_PAGE_SIZE);
+        }
+        AccountSearch.Listing<AccountSearch.Scroll> listing = search.scroll(access.restrict(filter, authentication), cursor,
+                size);
+        return new AccountScrollResponse<>(listing.result().content().stream().map(AccountMapper::toV1).toList(),
+                listing.result().nextCursor(), listing.partial(), listing.unavailableShards());
+    }
+
+    /** Marks a list that misses the accounts of a shard that could not be read. */
+    public static ResponseEntity.BodyBuilder partial(ResponseEntity.BodyBuilder response, AccountSearch.Listing<?> listing) {
+        if (listing.partial()) {
+            response.header("X-Partial-Results", "shards=" + listing.unavailableShards().stream().map(String::valueOf)
+                    .collect(Collectors.joining(",")));
+        }
+        return response;
     }
 
     @PutMapping("/{id}")
