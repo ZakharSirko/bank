@@ -18,6 +18,7 @@ import gzip
 import json
 import os
 import random
+import socket
 import subprocess
 import sys
 import threading
@@ -212,6 +213,42 @@ def http(method, path, token=None, body=None, headers=None, base=GW):
         return status, json.loads(raw) if raw else None
     except ValueError:
         return status, raw
+
+
+# setup requests (accounts, deposits) on a saturated stand (CPU caps): attempts with backoff 0.5 s doubling up to 5 s
+SETUP_ATTEMPTS = int(os.environ.get("SETUP_ATTEMPTS", 8))
+RETRYABLE = (429, 500, 502, 503, 504)
+
+
+def setup_call(method, path, auth, body=None, headers=None, expect=(200, 201)):
+    """A setup request that survives a stand slow to answer: retried on 429/5xx and timeouts, then a clear error
+    instead of a KeyError on a missing field. A retried account creation may leave an extra unused account (harmless);
+    a deposit keeps its Idempotency-Key across attempts, so it is applied once."""
+    delay = 0.5
+    for attempt in range(1, SETUP_ATTEMPTS + 1):
+        try:
+            status, answer = http(method, path, auth, body, headers)
+            if status in expect:
+                return answer
+            if status not in RETRYABLE:
+                raise RuntimeError(f"{method} {path}: HTTP {status} {answer}")
+            reason = f"HTTP {status}"
+        except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as error:
+            reason = repr(error)
+        if attempt == SETUP_ATTEMPTS:
+            raise RuntimeError(f"{method} {path}: no success after {attempt} attempts (last: {reason})")
+        time.sleep(delay)
+        delay = min(delay * 2, 5.0)
+
+
+def create_account(auth, owner, name):
+    return setup_call("POST", "/api/v1/accounts", auth, {"ownerId": owner, "currency": "UAH", "name": name})["id"]
+
+
+def deposit(auth, account, amount=5000000):
+    key = str(uuid.uuid4())  # the same key on every attempt
+    setup_call("POST", f"/api/v1/accounts/{account}/deposits", auth, {"amount": amount, "currency": "UAH"},
+               {"Idempotency-Key": key})
 
 
 def token(user):
@@ -482,16 +519,13 @@ def session(policy, version, policy_env, rep):
 def legacy_setup(environment, version, c1, c2, op):
     """Previous profile: all senders are client1's accounts, recipients are client2's accounts."""
     with ThreadPoolExecutor(16) as pool:   # hundreds of accounts: in parallel (list order kept)
-        sources = list(pool.map(lambda index: http("POST", "/api/v1/accounts", c1, {"ownerId": U1, "currency": "UAH",
-                                                                                 "name": f"src{index}"})[1]["id"], range(SOURCES)))
-        empty = http("POST", "/api/v1/accounts", c1, {"ownerId": U1, "currency": "UAH", "name": "empty"})[1]["id"]
-        dests = [http("POST", "/api/v1/accounts", c2, {"ownerId": U2, "currency": "UAH", "name": f"dst{index}"})[1]["id"] for index in range(DESTINATIONS)]
+        sources = list(pool.map(lambda index: create_account(c1, U1, f"src{index}"), range(SOURCES)))
+        empty = create_account(c1, U1, "empty")
+        dests = [create_account(c2, U2, f"dst{index}") for index in range(DESTINATIONS)]
         # 5 million on each: funds never run out with any number of senders (a transfer is 1.00)
-        codes = list(pool.map(lambda account: http("POST", f"/api/v1/accounts/{account}/deposits", op, {"amount": 5000000, "currency": "UAH"},
-                                             {"Idempotency-Key": str(uuid.uuid4())})[0], sources))
-    assert all(code == 201 for code in codes), codes
+        list(pool.map(lambda account: deposit(op, account), sources))
     # mixed: each "large" transfer goes to a new recipient (no successful incoming transfer yet), so the bucket stays new
-    fresh = [http("POST", "/api/v1/accounts", c2, {"ownerId": U2, "currency": "UAH", "name": f"new{index}"})[1]["id"]
+    fresh = [create_account(c2, U2, f"new{index}")
              for index in range(int(MIXED_RATE * MIXED_S * MIXED_NEW_SHARE * 1.2) if "mixed" in EXPERIMENTS else 0)]
     os.makedirs(WORK, exist_ok=True)
     with open(os.path.join(WORK, "accounts.json"), "w", encoding="utf-8") as file:
@@ -516,14 +550,10 @@ def realistic_setup(environment, version, c2, op):
     with ThreadPoolExecutor(16) as pool:
         tokens = list(pool.map(lambda client: token(client[1]), clients))
         owners = [(cid, tok) for (cid, _), tok in zip(clients, tokens) for _ in range(SOURCES_PER_CLIENT)]
-        sources = list(pool.map(lambda owner: http("POST", "/api/v1/accounts", op, {"ownerId": owner[0], "currency": "UAH",
-                                                                                "name": "src"})[1]["id"], owners))
-        empty = http("POST", "/api/v1/accounts", op, {"ownerId": clients[0][0], "currency": "UAH", "name": "empty"})[1]["id"]
-        dests = list(pool.map(lambda index: http("POST", "/api/v1/accounts", op, {"ownerId": U2, "currency": "UAH",
-                                                                              "name": f"dst{index}"})[1]["id"], range(DESTINATIONS)))
-        codes = list(pool.map(lambda account: http("POST", f"/api/v1/accounts/{account}/deposits", op, {"amount": 5000000, "currency": "UAH"},
-                                             {"Idempotency-Key": str(uuid.uuid4())})[0], sources))
-    assert all(code == 201 for code in codes), codes
+        sources = list(pool.map(lambda owner: create_account(op, owner[0], "src"), owners))
+        empty = create_account(op, clients[0][0], "empty")
+        dests = list(pool.map(lambda index: create_account(op, U2, f"dst{index}"), range(DESTINATIONS)))
+        list(pool.map(lambda account: deposit(op, account), sources))
     cdf = zipf_cdf(DESTINATIONS, ZIPF_S) if DEST_DIST == "zipf" else None
     rng = random.Random(42)
 

@@ -58,6 +58,15 @@ jobs:
       # unit and integration tests; Testcontainers (PostgreSQL, Kafka, MongoDB, Redis) uses the runner's Docker
       - name: Test
         run: mvn -pl ${{ matrix.module }} verify
+      # account-service's tests include the sharding ones (two PostgreSQL shards; a shard outage by pausing one
+      # container): fail if they did not run or did not pass
+      - name: Sharding tests ran
+        if: matrix.module == 'account-service'
+        run: |
+          for test in ShardsTest ShardingIntegrationTest ShardOutageIntegrationTest; do
+            report=$(ls account-service/target/surefire-reports/*."$test".txt 2>/dev/null) || { echo "$test did not run"; exit 1; }
+            grep -q "Failures: 0, Errors: 0" "$report" || { echo "$test failed"; exit 1; }
+          done
       - name: Test summary
         if: always()
         run: python3 .github/scripts/test_summary.py "${{ matrix.module }}" >> "$GITHUB_STEP_SUMMARY"
@@ -110,6 +119,11 @@ jobs:
           docker compose --profile apps --profile observability --profile tools config --quiet
           IMAGE_REGISTRY=ghcr.io/example IMAGE_TAG=sha-0000000 docker compose --profile apps config --quiet
           docker compose -f docker-compose.yml -f account-service/docker-compose.perf.yml config --quiet
+          # scale-out and sharding overlays, alone and together (two shards x two replicas)
+          docker compose -f docker-compose.yml -f docker-compose.scale.yml --profile apps config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.shards.yml --profile apps config --quiet
+          SCALE_REPLICAS=2 docker compose -f docker-compose.yml -f docker-compose.scale.yml -f docker-compose.shards.yml \
+            --profile apps config --quiet
       - name: JSON files are valid
         run: |
           for f in observability/grafana/dashboards/*.json contracts/kafka/*.json infra/keycloak/*.json; do
