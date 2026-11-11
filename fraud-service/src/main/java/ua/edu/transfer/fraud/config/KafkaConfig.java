@@ -1,16 +1,13 @@
 package ua.edu.transfer.fraud.config;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import jakarta.validation.ConstraintViolationException;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
-import org.springframework.kafka.support.ExponentialBackOffWithMaxRetries;
+import ua.edu.transfer.common.messaging.KafkaErrorHandling;
 
 @Configuration
 public class KafkaConfig {
@@ -64,14 +61,8 @@ public class KafkaConfig {
      */
     @Bean
     DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<Object, Object> template) {
-        ExponentialBackOffWithMaxRetries backOff = new ExponentialBackOffWithMaxRetries(4);
-        backOff.setInitialInterval(500);
-        backOff.setMultiplier(2.0);
-        backOff.setMaxInterval(5_000);
-
-        DefaultErrorHandler handler = new DefaultErrorHandler(new DeadLetterPublishingRecoverer(template), backOff);
-        handler.addNotRetryableExceptions(JsonProcessingException.class, ConstraintViolationException.class);
-        return handler;
+        // database unavailable: retried without limit; poison: straight to the DLT; else 4 retries (common)
+        return KafkaErrorHandling.errorHandler(template);
     }
 
     private NewTopic topic(String name) {

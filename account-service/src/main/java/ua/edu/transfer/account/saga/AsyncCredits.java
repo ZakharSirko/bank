@@ -7,6 +7,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ua.edu.transfer.common.messaging.PoisonRecordException;
 import ua.edu.transfer.account.config.TopicProperties;
 import ua.edu.transfer.account.domain.Account;
 import ua.edu.transfer.account.domain.AccountStatus;
@@ -167,7 +168,9 @@ class AsyncCredits {
             log.warn("Transfer {}: return of a credit that is not in transit, ignored", message.transferId());
             return;
         }
-        Account account = lockForCredit(message.accountId()).orElseThrow(() -> new IllegalStateException(
+        // accounts are never deleted: a missing sender is a record that cannot be applied, retrying would block the
+        // partition for good; it goes to the DLT (and the claim above rolls back with the transaction)
+        Account account = lockForCredit(message.accountId()).orElseThrow(() -> new PoisonRecordException(
                 "Sender account " + message.accountId() + " of transfer " + message.transferId() + " not found"));
         if (account.getStatus() != AccountStatus.ACTIVE) {
             // the money must go somewhere: back to the sender's account even when it is no longer active

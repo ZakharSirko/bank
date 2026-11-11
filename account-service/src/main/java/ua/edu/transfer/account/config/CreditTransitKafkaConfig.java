@@ -17,6 +17,7 @@ import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.util.backoff.ExponentialBackOff;
+import ua.edu.transfer.common.messaging.PoisonRecordException;
 import ua.edu.transfer.account.outbox.OutboxService;
 
 /**
@@ -49,7 +50,8 @@ public class CreditTransitKafkaConfig {
         ExponentialBackOff backOff = new ExponentialBackOff(500, 2.0);
         backOff.setMaxInterval(5_000); // max elapsed time: unlimited (default)
         DefaultErrorHandler handler = new DefaultErrorHandler(new DeadLetterPublishingRecoverer(template), backOff);
-        handler.addNotRetryableExceptions(JsonProcessingException.class, ConstraintViolationException.class);
+        handler.addNotRetryableExceptions(JsonProcessingException.class, ConstraintViolationException.class,
+                PoisonRecordException.class);
         factory.setCommonErrorHandler(handler);
         return factory;
     }

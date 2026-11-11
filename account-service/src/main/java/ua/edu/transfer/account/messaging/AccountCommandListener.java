@@ -12,6 +12,7 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 import ua.edu.transfer.account.config.CreditTransitKafkaConfig;
 import ua.edu.transfer.common.messaging.KafkaBatchConfig;
+import ua.edu.transfer.common.messaging.PoisonRecordException;
 import ua.edu.transfer.account.saga.AccountCommand;
 import ua.edu.transfer.account.saga.AccountCommandHandler;
 import ua.edu.transfer.account.saga.BatchRowLocks;
@@ -21,7 +22,9 @@ import ua.edu.transfer.account.saga.CrossShardCredit;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -75,18 +78,31 @@ public class AccountCommandListener {
 
     private void process(List<ConsumerRecord<String, String>> records, BatchProcessing.Parking parkUnreachable) {
         ParsedRecords<AccountCommand> parsed = new ParsedRecords<>(mapper, AccountCommand.class); // each record once
-        batch.process(records, record -> shardOf(parsed, record), record -> accountsOf(parsed, record),
-                part -> lockRows(parsed, part), record -> onCommand(parsed, record),
+        Map<ConsumerRecord<String, String>, RuntimeException> unroutable = new IdentityHashMap<>();
+        batch.process(records, record -> shardOf(parsed, record, unroutable), record -> accountsOf(parsed, record),
+                part -> lockRows(parsed, part), record -> {
+                    RuntimeException routing = unroutable.get(record);
+                    if (routing != null) {
+                        throw new PoisonRecordException("Command cannot be routed to a shard", routing);
+                    }
+                    onCommand(parsed, record);
+                },
                 (credits, claimed) -> onCrossShardCredits(parsed, credits, claimed), claimWithSenderGroup(parsed),
                 parkUnreachable);
     }
 
-    /** The shard the command runs in (sharding); shard 0 for a record that does not parse (it is rejected there). */
-    private int shardOf(ParsedRecords<AccountCommand> parsed, ConsumerRecord<String, String> record) {
+    /**
+     * The shard the command runs in (sharding). A record that does not parse goes to shard 0, where it is rejected as
+     * poison; so does one that parses but cannot be routed (e.g. no account id): remembered here, it is then refused
+     * as a {@link PoisonRecordException} instead of being run against shard 0's data.
+     */
+    private int shardOf(ParsedRecords<AccountCommand> parsed, ConsumerRecord<String, String> record,
+                        Map<ConsumerRecord<String, String>, RuntimeException> unroutable) {
         return parsed.get(record).map(command -> {
             try {
                 return routing.shardOf(command);
             } catch (RuntimeException exception) {
+                unroutable.put(record, exception);
                 return 0;
             }
         }).orElse(0);
