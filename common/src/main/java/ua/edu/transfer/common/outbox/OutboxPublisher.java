@@ -4,6 +4,7 @@ import jakarta.annotation.PreDestroy;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
@@ -15,7 +16,13 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import javax.sql.DataSource;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -50,6 +57,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *       concurrently, out of order. So: stop every replica of the service (or let its outbox drain), change the value
  *       everywhere, start them again. More lanes raise the publishing parallelism per database (each lane is one
  *       thread per instance holding its lane lock); the per-key order does not depend on the count.</li>
+ *   <li><b>Session lane lock</b> (outbox.publisher.session-lane-lock, {@link #withSessionLaneLock}): the lane is held by
+ *       a session-level advisory lock on a connection of its own (autocommit) instead of the batch transaction's lock, so
+ *       no transaction stays open while acks are awaited: the batch is read in one short transaction, sent and awaited
+ *       outside any, and its acknowledged prefix marked in another short one before the lane is unlocked. Same lock key
+ *       as the transaction-scoped lock, so instances in either mode exclude each other. An instance that dies ends its
+ *       session, which releases the lane.</li>
  * </ul>
  */
 @Component
@@ -72,6 +85,10 @@ public class OutboxPublisher {
     /** Rows per purge statement: the hourly purge runs as short transactions instead of one long DELETE. */
     private final int purgeBatch;
     private final List<Lane> lanes = new ArrayList<>();
+    /** Session lane locks are taken on connections of this pool; null: the batch transaction holds the lane. */
+    private volatile DataSource laneLockSource;
+    /** Key space of the lane lock, shared with the transaction-scoped pg_try_advisory_xact_lock(7957555, lane). */
+    static final int LANE_LOCK_SPACE = 7957555;
     private static final int LANE_BUSY = -1;
     private static final int MAX_BUSY_DOUBLINGS = 5;
     /** Delayed wake-ups for messages that only become publishable after not_before. */
@@ -108,7 +125,19 @@ public class OutboxPublisher {
                            @Value("${outbox.publisher.lanes:4}") int lanes,
                            @Value("${outbox.publisher.retention:7d}") Duration retention,
                            @Value("${outbox.publisher.busy-retry:20ms}") Duration busyRetry,
-                           @Value("${outbox.publisher.purge-batch-size:10000}") int purgeBatch) {
+                           @Value("${outbox.publisher.purge-batch-size:10000}") int purgeBatch,
+                           @Value("${outbox.publisher.session-lane-lock:false}") boolean sessionLaneLock,
+                           ObjectProvider<DataSource> dataSource) {
+        this(store, kafka, tracing, transactionManager, batchSize, maxBatchesPerRun, ackTimeout, lanes, retention,
+                busyRetry, purgeBatch);
+        if (sessionLaneLock) {
+            withSessionLaneLock(dataSource.getObject());
+        }
+    }
+
+    public OutboxPublisher(OutboxStore store, KafkaTemplate<String, String> kafka, OutboxTracing tracing,
+                           PlatformTransactionManager transactionManager, int batchSize, int maxBatchesPerRun,
+                           Duration ackTimeout, int lanes, Duration retention, Duration busyRetry, int purgeBatch) {
         this.store = store;
         this.kafka = kafka;
         this.tracing = tracing;
@@ -142,6 +171,12 @@ public class OutboxPublisher {
                            PlatformTransactionManager transactionManager, int batchSize, int maxBatchesPerRun,
                            Duration ackTimeout, int lanes) {
         this(store, kafka, tracing, transactionManager, batchSize, maxBatchesPerRun, ackTimeout, lanes, Duration.ofDays(7));
+    }
+
+    /** Lanes are held by session advisory locks on connections of this pool (no transaction while acks are awaited). */
+    public OutboxPublisher withSessionLaneLock(DataSource dataSource) {
+        this.laneLockSource = dataSource;
+        return this;
     }
 
     /** Wakes every lane; wake-ups that arrive while a pass is pending collapse into that pass. */
@@ -221,6 +256,10 @@ public class OutboxPublisher {
 
     /** Like {@link #publishBatch}, but {@link #LANE_BUSY} when another instance holds the lane. */
     private int tryPublishBatch(int lane) {
+        DataSource lockSource = laneLockSource;
+        if (lockSource != null) {
+            return tryPublishBatchUnderSessionLock(lockSource, lane);
+        }
         Integer published = tx.execute(status -> {
             if (!store.tryPublisherLock(lane)) {
                 return LANE_BUSY;
@@ -233,6 +272,81 @@ public class OutboxPublisher {
             return markAcknowledgedPrefix(batch, acks);
         });
         return published == null ? 0 : published;
+    }
+
+    /**
+     * The lane under a session advisory lock: read the batch (short transaction), send and await the acks (no
+     * transaction), mark the acknowledged prefix (short transaction), unlock. The lock connection goes back to the pool
+     * only once the lock is released; if that cannot be confirmed, the connection is aborted (its session ends, which
+     * releases the lock).
+     */
+    private int tryPublishBatchUnderSessionLock(DataSource lockSource, int lane) {
+        Connection connection;
+        try {
+            connection = lockSource.getConnection();
+        } catch (SQLException exception) {
+            throw new IllegalStateException("No connection for the outbox lane lock", exception);
+        }
+        boolean released = false;
+        try {
+            connection.setAutoCommit(true);
+            if (!advisory(connection, "SELECT pg_try_advisory_lock(?, ?)", lane)) {
+                released = true; // nothing taken
+                return LANE_BUSY;
+            }
+            try {
+                List<? extends OutboxMessage> batch = tx.execute(status -> store.lockNextBatch(batchSize, lanes.size(), lane));
+                if (batch == null || batch.isEmpty()) {
+                    return 0;
+                }
+                List<CompletableFuture<SendResult<String, String>>> acks = new ArrayList<>(batch.size());
+                for (OutboxMessage message : batch) {
+                    acks.add(send(message));
+                }
+                int acknowledged = awaitAcknowledgedPrefix(batch, acks);
+                if (acknowledged > 0) {
+                    List<Long> ids = idsOfPrefix(batch, acknowledged);
+                    tx.executeWithoutResult(status -> store.markPublished(ids, Instant.now()));
+                }
+                return acknowledged;
+            } finally {
+                released = advisory(connection, "SELECT pg_advisory_unlock(?, ?)", lane);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Outbox lane lock " + lane + " failed", exception);
+        } finally {
+            closeLockConnection(connection, released, lane);
+        }
+    }
+
+    private static boolean advisory(Connection connection, String sql, int lane) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setInt(1, LANE_LOCK_SPACE);
+            statement.setInt(2, lane);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() && result.getBoolean(1);
+            }
+        }
+    }
+
+    /** Back to the pool when the lock is released; otherwise the session is ended (abort), and the lock with it. */
+    private static void closeLockConnection(Connection connection, boolean released, int lane) {
+        if (!released) {
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("SELECT pg_advisory_unlock_all()");
+                released = true;
+            } catch (SQLException exception) {
+                log.warn("Outbox lane {}: lock not confirmed released, ending its session: {}", lane, exception.toString());
+            }
+        }
+        try {
+            if (!released) {
+                connection.abort(Runnable::run);
+            }
+            connection.close();
+        } catch (SQLException exception) {
+            log.warn("Outbox lane {}: closing the lock connection failed: {}", lane, exception.toString());
+        }
     }
 
     private CompletableFuture<SendResult<String, String>> send(OutboxMessage message) {
@@ -252,6 +366,24 @@ public class OutboxPublisher {
      */
     private int markAcknowledgedPrefix(List<? extends OutboxMessage> batch,
                                        List<CompletableFuture<SendResult<String, String>>> acks) {
+        int acknowledged = awaitAcknowledgedPrefix(batch, acks);
+        if (acknowledged > 0) {
+            store.markPublished(idsOfPrefix(batch, acknowledged), Instant.now());
+        }
+        return acknowledged;
+    }
+
+    private static List<Long> idsOfPrefix(List<? extends OutboxMessage> batch, int count) {
+        List<Long> ids = new ArrayList<>(count);
+        for (int index = 0; index < count; index++) {
+            ids.add(batch.get(index).getId());
+        }
+        return ids;
+    }
+
+    /** Waits for the acks in order; the length of the acknowledged prefix (after a failure, every send has finished). */
+    private int awaitAcknowledgedPrefix(List<? extends OutboxMessage> batch,
+                                        List<CompletableFuture<SendResult<String, String>>> acks) {
         long deadline = System.nanoTime() + ackTimeout.toNanos();
         int acknowledged = 0;
         try {
@@ -265,13 +397,6 @@ public class OutboxPublisher {
         }
         if (acknowledged < batch.size()) {
             settleRest(acks, acknowledged);
-        }
-        if (acknowledged > 0) {
-            List<Long> ids = new ArrayList<>(acknowledged);
-            for (int index = 0; index < acknowledged; index++) {
-                ids.add(batch.get(index).getId());
-            }
-            store.markPublished(ids, Instant.now());
         }
         return acknowledged;
     }

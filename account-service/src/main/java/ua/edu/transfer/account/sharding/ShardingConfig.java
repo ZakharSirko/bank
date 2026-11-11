@@ -5,6 +5,7 @@ import org.apache.kafka.clients.admin.NewTopic;
 import org.flywaydb.core.Flyway;
 import org.springframework.aop.Advisor;
 import org.springframework.aop.support.DefaultPointcutAdvisor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -118,9 +119,13 @@ public class ShardingConfig {
                                                     @Value("${outbox.publisher.retention:7d}") Duration retention,
                                                     @Value("${outbox.publisher.busy-retry:20ms}") Duration busyRetry,
                                                     @Value("${app.processed-messages.retention:8d}") Duration processedRetention,
-                                                    @Value("${app.processed-messages.cleanup.batch-size:5000}") int processedBatch) {
+                                                    @Value("${app.processed-messages.cleanup.batch-size:5000}") int processedBatch,
+                                                    @Value("${outbox.publisher.session-lane-lock:false}") boolean sessionLaneLock,
+                                                    ObjectProvider<ShardRoutingDataSource> routing) {
+        // session lane locks are taken in each shard's own pool (the shard of the publisher's transactions)
+        List<DataSource> lockShards = sessionLaneLock ? routing.getObject().shards() : List.of();
         return new ShardedOutboxPublishers(shards, store, kafka, tracing, transactionManager, jdbc,
                 new ShardedOutboxPublishers.Settings(batchSize, maxBatchesPerRun, ackTimeout, lanes, retention, busyRetry,
-                        processedRetention, processedBatch));
+                        processedRetention, processedBatch), lockShards);
     }
 }
