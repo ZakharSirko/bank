@@ -182,9 +182,9 @@ class AsyncCredits {
         // the transfer stays COMPLETED for the orchestrator, which records that its credit came back (once: the
         // SENT -> RETURNED update above happens once; the id is deterministic). Same key as the transfer's replies.
         UUID eventId = UUID.nameUUIDFromBytes(("credit-returned:" + message.transferId()).getBytes(StandardCharsets.UTF_8));
-        outbox.enqueue(eventId, "Transfer", message.transferId().toString(), "CreditReturned", topics.accountReplies(),
-                new SagaReply(eventId, "CreditReturned", message.transferId(), account.getId(), message.reason(),
-                        Instant.now()));
+        String type = SagaReplyType.CREDIT_RETURNED.wireName();
+        outbox.enqueue(eventId, "Transfer", message.transferId().toString(), type, topics.accountReplies(),
+                new SagaReply(eventId, type, message.transferId(), account.getId(), message.reason(), Instant.now()));
     }
 
     private Optional<Account> lockForCredit(UUID accountId) {

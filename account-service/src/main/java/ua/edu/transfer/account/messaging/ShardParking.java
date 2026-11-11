@@ -94,7 +94,7 @@ public class ShardParking {
             }
             ObjectNode hint = mapper.createObjectNode();
             hint.put("eventId", UUID.randomUUID().toString());
-            hint.put("eventType", "StepDelayed");
+            hint.put("eventType", ua.edu.transfer.account.saga.SagaReplyType.STEP_DELAYED.wireName());
             hint.put("transferId", transferId);
             hint.put("reason", "SHARD_UNAVAILABLE");
             hint.put("occurredAt", Instant.now().toString());
