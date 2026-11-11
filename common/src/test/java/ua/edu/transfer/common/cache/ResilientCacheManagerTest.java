@@ -121,6 +121,40 @@ class ResilientCacheManagerTest {
         assertThat(redis.calls.get()).as("stale balance must not survive in cache").isEqualTo(before + 1);
     }
 
+    /** evictAll (one bulk call) follows evict's rules: attempted with the breaker open, a failure is logged, not thrown. */
+    @Test
+    void evictAll_isAlwaysAttempted_andAFailureDoesNotEscape() {
+        FlakyCache redis = new FlakyCache(0);
+        ResilientCacheManager manager = new ResilientCacheManager(managerOf(redis), breaker(Duration.ofMinutes(1)));
+        Cache cache = manager.getCache("accounts");
+        for (int attempt = 0; attempt < 5; attempt++) {
+            cache.get("k");
+        }
+        assertThat(manager.breaker().getState()).isEqualTo(CircuitBreaker.State.OPEN);
+        AtomicInteger bulkCalls = new AtomicInteger();
+
+        manager.evictAll("accounts", List.of("a", "b"), () -> {
+            bulkCalls.incrementAndGet();
+            throw new IllegalStateException("Redis command timed out");
+        });
+
+        assertThat(bulkCalls).as("attempted although the breaker is open").hasValue(1);
+    }
+
+    @Test
+    void evictAll_successAndFailure_areRecordedInTheBreaker() {
+        CircuitBreaker breaker = breaker(Duration.ofMinutes(1));
+        ResilientCacheManager manager = new ResilientCacheManager(managerOf(new FlakyCache(0)), breaker);
+
+        manager.evictAll("accounts", List.of("a"), () -> { });
+        manager.evictAll("accounts", List.of("a"), () -> {
+            throw new IllegalStateException("down");
+        });
+
+        assertThat(breaker.getMetrics().getNumberOfSuccessfulCalls()).isEqualTo(1);
+        assertThat(breaker.getMetrics().getNumberOfFailedCalls()).isEqualTo(1);
+    }
+
     @Test
     void breakerCloses_whenRedisRecovers() throws InterruptedException {
         FlakyCache redis = new FlakyCache(0);

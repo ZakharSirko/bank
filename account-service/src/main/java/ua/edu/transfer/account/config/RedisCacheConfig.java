@@ -17,13 +17,16 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.cache.RedisCacheConfiguration;
 import org.springframework.data.redis.cache.RedisCacheManager;
+import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.serializer.Jackson2JsonRedisSerializer;
 import org.springframework.data.redis.serializer.RedisSerializationContext;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
 import ua.edu.transfer.account.domain.Account;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Collection;
 
 /**
  * Account cache (cache-aside, key = account id, value = the Account entity as JSON).
@@ -68,7 +71,37 @@ public class RedisCacheConfig {
         RedisCacheManager redisCacheManager = RedisCacheManager.builder(connectionFactory)
                 .cacheDefaults(config)
                 .build();
-        return new TransactionAwareCacheManagerProxy(new ResilientCacheManager(redisCacheManager,
-                ResilientCacheManager.breaker(slowCall, openStateWait), registry.getIfAvailable()));
+        return new AccountCacheManager(new ResilientCacheManager(redisCacheManager,
+                ResilientCacheManager.breaker(slowCall, openStateWait), registry.getIfAvailable()), connectionFactory);
+    }
+
+    /** The transaction-aware cache manager, plus eviction of several keys with one Redis DEL. */
+    public static final class AccountCacheManager extends TransactionAwareCacheManagerProxy {
+
+        private final ResilientCacheManager resilient;
+        private final RedisConnectionFactory connectionFactory;
+
+        AccountCacheManager(ResilientCacheManager resilient, RedisConnectionFactory connectionFactory) {
+            super(resilient);
+            this.resilient = resilient;
+            this.connectionFactory = connectionFactory;
+        }
+
+        /**
+         * Evicts the keys at once (one DEL), right away: callers run it after the commit. The keys are the ones
+         * RedisCache writes for this configuration (prefix + cache name + "::" + key as a string, UTF-8).
+         */
+        public void evictAll(String cacheName, Collection<?> keys) {
+            if (keys.isEmpty()) {
+                return;
+            }
+            byte[][] redisKeys = keys.stream().map(key -> (KEY_PREFIX + cacheName + "::" + key)
+                    .getBytes(StandardCharsets.UTF_8)).toArray(byte[][]::new);
+            resilient.evictAll(cacheName, keys, () -> {
+                try (RedisConnection connection = connectionFactory.getConnection()) {
+                    connection.keyCommands().del(redisKeys);
+                }
+            });
+        }
     }
 }

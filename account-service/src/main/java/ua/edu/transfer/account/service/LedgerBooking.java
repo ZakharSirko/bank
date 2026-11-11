@@ -1,46 +1,56 @@
 package ua.edu.transfer.account.service;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import ua.edu.transfer.account.config.RedisCacheConfig;
 import ua.edu.transfer.account.config.TopicProperties;
 import ua.edu.transfer.account.domain.Account;
 import ua.edu.transfer.account.domain.LedgerEntry;
 import ua.edu.transfer.account.outbox.OutboxService;
-import ua.edu.transfer.account.repository.AccountRepository;
 import ua.edu.transfer.account.repository.LedgerEntryRepository;
 import ua.edu.transfer.account.saga.TransactionBookedEvent;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
  * Ledger booking + transaction.events event (via the outbox) in the same transaction as the balance change, plus cache
  * eviction. Shared by the transfer saga and deposits.
+ * <p>
+ * app.cache.batched-evictions=true: the accounts evicted in a transaction are evicted after its commit with one Redis
+ * DEL instead of one per booking; same rules otherwise (after the commit only, nothing on a rollback, a Redis failure is
+ * logged).
  */
 @Component
 public class LedgerBooking {
 
     public static final String ACCOUNTS_CACHE = "accounts";
 
-    private final AccountRepository accounts;
     private final LedgerEntryRepository ledger;
     private final OutboxService outbox;
     private final TopicProperties topics;
     private final CacheManager cacheManager;
-    private final AccountDirectory directory;
+    private final Counterparties counterparties;
+    private final boolean batchedEvictions;
 
-    public LedgerBooking(AccountRepository accounts, LedgerEntryRepository ledger, OutboxService outbox,
-                         TopicProperties topics, CacheManager cacheManager, AccountDirectory directory) {
-        this.accounts = accounts;
+    public LedgerBooking(LedgerEntryRepository ledger, OutboxService outbox, TopicProperties topics,
+                         CacheManager cacheManager, Counterparties counterparties,
+                         @Value("${app.cache.batched-evictions:false}") boolean batchedEvictions) {
         this.ledger = ledger;
         this.outbox = outbox;
         this.topics = topics;
         this.cacheManager = cacheManager;
-        this.directory = directory;
+        this.counterparties = counterparties;
+        this.batchedEvictions = batchedEvictions;
     }
 
     /**
@@ -72,13 +82,7 @@ public class LedgerBooking {
 
         // a counterparty in another shard: from the account directory
         TransactionBookedEvent.Counterparty counterparty = counterpartyAccountId == null ? null
-                : accounts.findById(counterpartyAccountId)
-                        .map(counterpartyAccount -> new TransactionBookedEvent.Counterparty(
-                                counterpartyAccount.getName(), counterpartyAccount.getIban(), null))
-                        .or(() -> directory.find(counterpartyAccountId)
-                                .map(directoryEntry -> new TransactionBookedEvent.Counterparty(directoryEntry.name(),
-                                        directoryEntry.iban(), null)))
-                        .orElse(null);
+                : counterparties.of(counterpartyAccountId);
         UUID eventId = UUID.nameUUIDFromBytes(("booking:" + reference + ":" + account.getId() + ":" + direction)
                 .getBytes(StandardCharsets.UTF_8));
         TransactionBookedEvent event = new TransactionBookedEvent(eventId, reference, account.getId(), account.getOwnerId(),
@@ -96,9 +100,42 @@ public class LedgerBooking {
      * request could cache the old balance again), and ResilientCacheManager keeps a Redis failure from breaking the step.
      */
     public void evict(UUID accountId) {
+        if (batchedEvictions && cacheManager instanceof RedisCacheConfig.AccountCacheManager accountCache
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            pendingEvictions(accountCache).accountIds.add(accountId);
+            return;
+        }
         Cache cache = cacheManager.getCache(ACCOUNTS_CACHE);
         if (cache != null) {
             cache.evict(accountId);
+        }
+    }
+
+    private PendingEvictions pendingEvictions(RedisCacheConfig.AccountCacheManager accountCache) {
+        for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
+            if (synchronization instanceof PendingEvictions pending && pending.owner == this) {
+                return pending;
+            }
+        }
+        PendingEvictions pending = new PendingEvictions(this, accountCache);
+        TransactionSynchronizationManager.registerSynchronization(pending);
+        return pending;
+    }
+
+    /** The accounts evicted in one transaction; one DEL after its commit (a rollback drops them, as it drops evictions). */
+    private static final class PendingEvictions implements TransactionSynchronization {
+        final Object owner;
+        final RedisCacheConfig.AccountCacheManager accountCache;
+        final Set<UUID> accountIds = new LinkedHashSet<>();
+
+        PendingEvictions(Object owner, RedisCacheConfig.AccountCacheManager accountCache) {
+            this.owner = owner;
+            this.accountCache = accountCache;
+        }
+
+        @Override
+        public void afterCommit() {
+            accountCache.evictAll(ACCOUNTS_CACHE, accountIds);
         }
     }
 }
