@@ -34,11 +34,16 @@ public class AccountCommandHandler {
     private final ProcessedMessageStore processed;
     private final ReservationSteps reservationSteps;
     private final CreditSteps creditSteps;
+    private final SagaReplies replies;
+    private final StateReplies stateReplies;
 
-    public AccountCommandHandler(ProcessedMessageStore processed, ReservationSteps reservationSteps, CreditSteps creditSteps) {
+    public AccountCommandHandler(ProcessedMessageStore processed, ReservationSteps reservationSteps, CreditSteps creditSteps,
+                                 SagaReplies replies, StateReplies stateReplies) {
         this.processed = processed;
         this.reservationSteps = reservationSteps;
         this.creditSteps = creditSteps;
+        this.replies = replies;
+        this.stateReplies = stateReplies;
     }
 
     @Transactional
@@ -55,7 +60,10 @@ public class AccountCommandHandler {
             return CommandResult.of(CommandResult.Status.IGNORED);
         }
         if (!processed.markProcessed(CONSUMER, command.commandId())) {
-            // the reply to the first copy is already in the outbox and will be delivered (at-least-once)
+            // an orchestrator retry: the first reply may have been lost downstream, so it is sent again (or derived)
+            SagaCommandType commandType = type.get();
+            boolean resent = replies.resend(command, channel, () -> stateReplies.of(commandType, command));
+            log.debug("Duplicate command {}: reply {}", command.commandId(), resent ? "sent again" : "not determined");
             log.debug("Duplicate command {} ({}) for transfer {} skipped", command.commandId(), command.commandType(), command.transferId());
             return CommandResult.of(CommandResult.Status.DUPLICATE);
         }

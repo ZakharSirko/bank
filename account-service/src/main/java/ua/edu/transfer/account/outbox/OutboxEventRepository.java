@@ -8,6 +8,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
 import java.util.Collection;
+import java.util.UUID;
 import java.util.List;
 
 public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long>, OutboxStore {
@@ -31,6 +32,15 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long>,
             """, nativeQuery = true)
     @Override
     List<OutboxEvent> lockNextBatch(@Param("limit") int limit, @Param("lanes") int lanes, @Param("lane") int lane);
+
+    /** When a message was published: empty when it is not in the outbox (any more), null value while pending. */
+    @Query(value = "SELECT published_at FROM outbox_events WHERE event_id = :eventId", nativeQuery = true)
+    java.util.List<Instant> publishedAt(@Param("eventId") UUID eventId);
+
+    /** Publishes a message again (a duplicate command whose reply was lost downstream). */
+    @Modifying
+    @Query(value = "UPDATE outbox_events SET published_at = NULL WHERE event_id = :eventId", nativeQuery = true)
+    int republish(@Param("eventId") UUID eventId);
 
     @Modifying
     @Query("update OutboxEvent e set e.publishedAt = :at where e.id in :ids")

@@ -24,7 +24,7 @@ class SagaRepliesTest {
     private final SagaReplies replies = new SagaReplies(outbox,
             new TopicProperties("account.commands", "account.replies", "transaction.events", "transfer.choreography",
                     "account.credits"),
-            Duration.ofMillis(300));
+            Duration.ofMillis(300), Duration.ofSeconds(5));
 
     private static AccountCommand command(UUID commandId, UUID transferId) {
         return new AccountCommand(commandId, "ReserveFunds", transferId, UUID.randomUUID(), UUID.randomUUID(),
@@ -67,5 +67,33 @@ class SagaRepliesTest {
 
         verify(outbox).enqueue(any(), any(), any(), eq("FundsReserved"), any(), any(), eq(Duration.ofMillis(300)));
         verify(outbox).enqueue(any(), any(), any(), eq("ReserveFailed"), any(), any(), eq(Duration.ofMillis(300)));
+    }
+
+    /** A duplicate command: the original reply is published again if it is still in the outbox, nothing is derived. */
+    @Test
+    void duplicate_republishesTheOriginalReply_whenStillInTheOutbox() {
+        AccountCommand command = command(UUID.randomUUID(), UUID.randomUUID());
+        org.mockito.Mockito.when(outbox.republishIfOlder(eq(SagaReplies.replyId(command)), any(Instant.class)))
+                .thenReturn(OutboxService.Presence.PUBLISHED);
+
+        assertThat(replies.resend(command, Channel.ORCHESTRATION, () -> {
+            throw new AssertionError("state not needed");
+        })).isTrue();
+        verify(outbox, org.mockito.Mockito.never()).enqueue(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    /** Purged from the outbox: the reply the state determines, under the same id; none when the state does not tell. */
+    @Test
+    void duplicate_derivesTheReplyFromState_onlyWhenItIsDetermined() {
+        AccountCommand command = command(UUID.randomUUID(), UUID.randomUUID());
+        org.mockito.Mockito.when(outbox.republishIfOlder(any(), any())).thenReturn(OutboxService.Presence.GONE);
+
+        assertThat(replies.resend(command, Channel.ORCHESTRATION, java.util.Optional::empty)).isFalse();
+        verify(outbox, org.mockito.Mockito.never()).enqueue(any(), any(), any(), any(), any(), any(), any());
+
+        assertThat(replies.resend(command, Channel.ORCHESTRATION,
+                () -> java.util.Optional.of(SagaReplyType.FUNDS_RESERVED))).isTrue();
+        verify(outbox).enqueue(eq(SagaReplies.replyId(command)), eq("Transfer"), eq(command.transferId().toString()),
+                eq("FundsReserved"), eq("account.replies"), any(SagaReply.class), any(Duration.class));
     }
 }

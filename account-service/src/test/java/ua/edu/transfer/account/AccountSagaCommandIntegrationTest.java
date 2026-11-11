@@ -161,6 +161,29 @@ class AccountSagaCommandIntegrationTest {
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM processed_messages", Integer.class));
     }
 
+    /**
+     * An orchestrator retry (the same command, after its step timeout) whose first reply was lost downstream: the
+     * original reply is published again, under the same id; the command is still applied once.
+     */
+    @Test
+    void retriedCommand_afterTheReplyWentOut_isAnsweredAgain_withTheSameReply() throws Exception {
+        Account source = account(CurrencyCode.UAH, "1000.00", null);
+        Account destination = account(CurrencyCode.UAH, "0", null);
+        UUID transfer = UUID.randomUUID();
+        String reserve = command(transfer, "ReserveFunds", source.getId(), source, destination, "250.00", "UAH");
+
+        send(reserve);
+        String firstId = JsonPath.read(awaitReplies(transfer, 1).get(0).value(), "$.eventId");
+        // the reply went out a while ago (older than app.saga.resend-reply-after)
+        jdbc.update("UPDATE outbox_events SET published_at = now() - interval '1 minute' WHERE event_id = ?::uuid", firstId);
+        send(reserve); // the retry
+
+        List<ConsumerRecord<String, String>> replies = awaitReplies(transfer, 2);
+        assertEquals(2, replies.size());
+        assertEquals(firstId, JsonPath.read(replies.get(1).value(), "$.eventId"));
+        assertBalance(source.getId(), "1000.00", "250.00");
+    }
+
     // ---------- business rules (handler called directly) ----------
 
     @Test
