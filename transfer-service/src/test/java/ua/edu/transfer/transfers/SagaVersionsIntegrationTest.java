@@ -166,6 +166,24 @@ class SagaVersionsIntegrationTest {
                 () -> saga.resolve(id, TransferResolution.Action.COMPLETE, "x", TestJwt.OPERATOR));
     }
 
+    /** A stalled v2 transfer with the funds reserved: the operator's ROLLBACK asks account-service to release them. */
+    @Test
+    void v2_stalledTransfer_rollbackPublishesReleaseRequested_andTheProjectionFinishesIt() {
+        UUID id = create(SagaVersion.CHOREOGRAPHY, "300.00");
+        event(id, FRAUD_APPROVED, null);
+        event(id, FUNDS_RESERVED, null);
+        jdbc.update("UPDATE transfers SET next_retry_at = now() - interval '1 second' WHERE id = ?", id);
+        assertEquals(1, saga.retryDueTransfers());
+        assertEquals("STALLED_IN_CREDITING", get(id).getReason());
+
+        saga.resolve(id, TransferResolution.Action.ROLLBACK, "funds held too long", TestJwt.OPERATOR);
+        assertEquals(TransferStatus.COMPENSATING, get(id).getStatus());
+        assertEquals("ReleaseRequested", outbox("transfer.choreography").get(outbox("transfer.choreography").size() - 1));
+
+        event(id, FUNDS_RELEASED, null);
+        assertEquals(TransferStatus.FAILED, get(id).getStatus());
+    }
+
     // ============================== v3: RASS ==============================
 
     @Test

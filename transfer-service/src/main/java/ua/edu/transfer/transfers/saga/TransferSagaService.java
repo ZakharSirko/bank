@@ -141,16 +141,18 @@ public class TransferSagaService {
             throw new ConflictException("Transfer is in status " + transfer.getStatus()
                     + "; manual resolution is possible only in ACTION_REQUIRED");
         }
-        if (transfer.getSagaVersion() == SagaVersion.CHOREOGRAPHY) {
-            // choreography has no coordinator to repeat steps: only manual reconciliation and correction
-            throw new ConflictException("Manual resolution is not available for v2 (choreography) transfers");
+        if (transfer.getSagaVersion() == SagaVersion.CHOREOGRAPHY && action != TransferResolution.Action.ROLLBACK) {
+            // choreography has no coordinator to repeat steps forward; a rollback is one event (ReleaseRequested)
+            throw new ConflictException("Only ROLLBACK is available for v2 (choreography) transfers");
         }
         SagaMessageType type = action == TransferResolution.Action.COMPLETE
                 ? SagaMessageType.MANUAL_COMPLETE : SagaMessageType.MANUAL_ROLLBACK;
         resolutions.save(new TransferResolution(transfer.getId(), action, operatorId, comment, transfer.getReason(), Instant.now()));
         audit.info("Transfer {} {} by {} (was {}): {}", transfer.getId(), action, operatorId, transfer.getReason(), comment);
         transfer.startNewCommandRound();
-        if (transfer.getSagaVersion() == SagaVersion.PARALLEL) {
+        if (transfer.getSagaVersion() == SagaVersion.CHOREOGRAPHY) {
+            choreography.rollback(transfer, comment);
+        } else if (transfer.getSagaVersion() == SagaVersion.PARALLEL) {
             rass.operator(transfer, type, null);
         } else {
             transition(transfer, SagaTransitions.next(transfer.getStatus(), type).orElseThrow(), type.name());

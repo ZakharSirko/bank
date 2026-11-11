@@ -18,6 +18,9 @@ import ua.edu.transfer.account.service.MoneyInvariant;
 import ua.edu.transfer.account.service.TransferStateService;
 
 import java.util.UUID;
+import ua.edu.transfer.common.web.error.InvalidRequestException;
+import java.util.List;
+import ua.edu.transfer.account.service.StaleReservations;
 
 /** Staff operations: deposits and a transfer's state on the account side (reconciliation). */
 @RestController
@@ -29,12 +32,14 @@ public class AccountOperationsController {
     private final DepositService deposits;
     private final TransferStateService transferState;
     private final MoneyInvariant moneyInvariant;
+    private final StaleReservations staleReservations;
 
     public AccountOperationsController(DepositService deposits, TransferStateService transferState,
-                                       MoneyInvariant moneyInvariant) {
+                                       MoneyInvariant moneyInvariant, StaleReservations staleReservations) {
         this.deposits = deposits;
         this.transferState = transferState;
         this.moneyInvariant = moneyInvariant;
+        this.staleReservations = staleReservations;
     }
 
     @PostMapping("/{id}/deposits")
@@ -57,6 +62,16 @@ public class AccountOperationsController {
     @Operation(summary = "Money movements of a transfer on the account side (reconciliation of ACTION_REQUIRED)")
     public TransferStateResponse transferState(@PathVariable UUID transferId) {
         return transferState.state(transferId);
+    }
+
+    @GetMapping("/stale-reservations")
+    @Operation(summary = "Reservations held longer than app.reservations.stale-after (oldest first, all shards)",
+            description = "For reconciliation: each row's transfer is resolved by an operator; nothing is released here.")
+    public List<StaleReservations.Stale> staleReservations(@RequestParam(defaultValue = "100") int limit) {
+        if (limit < 1 || limit > 1000) {
+            throw new InvalidRequestException("limit must be 1..1000");
+        }
+        return staleReservations.list(limit);
     }
 
     @GetMapping("/money-invariant")

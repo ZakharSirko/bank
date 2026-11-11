@@ -63,6 +63,17 @@ public class ChoreographySaga {
                 ? ChoreographyEvent.REVIEW_APPROVED : ChoreographyEvent.REVIEW_REJECTED, comment);
     }
 
+    /**
+     * Operator rollback of a v2 transfer in ACTION_REQUIRED (e.g. stalled with the funds reserved): ReleaseRequested for
+     * account-service, which releases the reservation with its usual safeguards (refused if the beneficiary is already
+     * credited or the debit confirmed). The projection then goes on as for a compensation: FundsReleased -> FAILED,
+     * ReleaseFailed -> ACTION_REQUIRED again.
+     */
+    void rollback(Transfer transfer, String comment) {
+        recorder.move(transfer, TransferStatus.COMPENSATING, "MANUAL_ROLLBACK", deadline(TransferStatus.COMPENSATING));
+        messenger.publishChoreography(transfer, ChoreographyEvent.RELEASE_REQUESTED, comment);
+    }
+
     /** Watchdog: no events for too long. Only marks the transfer for an operator; it does not steer any step. */
     void stall(Transfer transfer) {
         log.warn("Transfer {} [v2] has had no events in {} for {}", transfer.getId(), transfer.getStatus(),

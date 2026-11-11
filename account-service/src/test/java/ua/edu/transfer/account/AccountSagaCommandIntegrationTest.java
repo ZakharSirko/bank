@@ -83,6 +83,8 @@ class AccountSagaCommandIntegrationTest {
 
     @Autowired KafkaTemplate<String, String> kafkaTemplate;
     @Autowired KafkaListenerEndpointRegistry listeners;
+    @Autowired ua.edu.transfer.account.service.StaleReservations staleReservations;
+    @Autowired io.micrometer.core.instrument.MeterRegistry meters;
     @Autowired TopicProperties topics;
     @Autowired JdbcTemplate jdbc;
     @Autowired AccountRepository accounts;
@@ -182,6 +184,20 @@ class AccountSagaCommandIntegrationTest {
         assertEquals(2, replies.size());
         assertEquals(firstId, JsonPath.read(replies.get(1).value(), "$.eventId"));
         assertBalance(source.getId(), "1000.00", "250.00");
+    }
+
+    /** A reservation held past app.reservations.stale-after is counted and listed for the operator, not released. */
+    @Test
+    void staleReservation_isCountedAndListed_notReleased() {
+        Account source = account(CurrencyCode.UAH, "1000.00", null);
+        UUID transfer = UUID.randomUUID();
+        handler.handle(cmd(transfer, "ReserveFunds", source.getId(), "100.00", "UAH"));
+        jdbc.update("UPDATE fund_reservations SET created_at = now() - interval '2 hours' WHERE transfer_id = ?", transfer);
+
+        staleReservations.refresh();
+        assertTrue(staleReservations.list(1000).stream().anyMatch(stale -> stale.transferId().equals(transfer)));
+        assertTrue(meters.get("bank.reservations.stale").gauge().value() >= 1);
+        assertBalance(source.getId(), "1000.00", "100.00");
     }
 
     // ---------- business rules (handler called directly) ----------

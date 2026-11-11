@@ -164,7 +164,7 @@ public class ChoreographyListener {
             case "FraudApproved", "ReviewApproved" -> "ReserveFunds";
             case "FundsReserved" -> "CreditBeneficiary";
             case "Credited" -> "ConfirmDebit";
-            case "CreditFailed" -> "ReleaseFunds";
+            case "CreditFailed", "ReleaseRequested" -> "ReleaseFunds"; // ReleaseRequested: operator rollback (v2)
             default -> null;
         });
     }

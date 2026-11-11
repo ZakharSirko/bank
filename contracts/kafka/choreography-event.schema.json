@@ -34,7 +34,8 @@
         "Debited",
         "DebitFailed",
         "FundsReleased",
-        "ReleaseFailed"
+        "ReleaseFailed",
+        "ReleaseRequested"
       ]
     },
     "transferId": {

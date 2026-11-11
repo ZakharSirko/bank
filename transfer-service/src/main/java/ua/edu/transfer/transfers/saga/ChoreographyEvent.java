@@ -25,4 +25,6 @@ public record ChoreographyEvent(
     public static final String TRANSFER_REQUESTED = "TransferRequested";
     public static final String REVIEW_APPROVED = "ReviewApproved";
     public static final String REVIEW_REJECTED = "ReviewRejected";
+    /** Operator rollback of a stalled v2 transfer: account-service releases the reservation (FundsReleased/ReleaseFailed). */
+    public static final String RELEASE_REQUESTED = "ReleaseRequested";
 }
