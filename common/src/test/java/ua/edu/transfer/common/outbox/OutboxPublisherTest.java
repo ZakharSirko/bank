@@ -205,6 +205,30 @@ class OutboxPublisherTest {
         verify(txManager, times(3)).getTransaction(any());
     }
 
+    /** After a failed send the batch's later sends are waited for, so the retry cannot overtake one still in flight. */
+    @Test
+    void afterAFailedSend_theRestOfTheBatchIsWaitedFor_beforeReturning() {
+        List<Message> batch = messages(3);
+        doReturn(batch).when(store).lockNextBatch(3, 1, 0);
+        CompletableFuture<SendResult<String, String>> late = new CompletableFuture<>();
+        when(kafka.send(any(ProducerRecord.class)))
+                .thenReturn(CompletableFuture.completedFuture(null))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("broker down")))
+                .thenReturn(late);
+        CompletableFuture.runAsync(() -> {
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+            }
+            late.complete(null);                          // the third send still lands after the second failed
+        });
+
+        assertThat(publisher.publishBatch(0)).isEqualTo(1);
+        assertThat(late).as("returned only after every send of the batch finished").isDone();
+        verify(store, times(1)).markPublished(eq(List.of(batch.get(0).id)), any());
+    }
+
     private List<Message> messages(int count) {
         List<Message> messages = new ArrayList<>();
         for (int index = 0; index < count; index++) {

@@ -41,8 +41,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   <li><b>Ordering:</b> messages are split into lanes by hash(key) mod lanes (PostgreSQL hashtext). Lanes publish in
  *       parallel, each by one thread per instance and under its own cross-instance advisory lock. All messages of a key
  *       share a lane, so they reach Kafka in id order, and the idempotent producer keeps that order in the partition.
- *       Only the contiguous acknowledged prefix is marked published: after the first failure the rest of the batch is
- *       sent again (a duplicate, never a reordering).</li>
+ *       Only the contiguous acknowledged prefix is marked published; after the first failure the publisher waits until
+ *       every send of the batch has finished, then the rest is sent again (a duplicate, never a reordering).</li>
  *   <li><b>Changing the lane count</b> (outbox.publisher.lanes, OUTBOX_LANES) is safe for rows already pending when
  *       every publisher uses the same new value: all pending rows of a key move to the same new lane together and are
  *       still published there in id order. It is not safe while instances with different values run at once (a rolling
@@ -263,6 +263,9 @@ public class OutboxPublisher {
         } catch (ExecutionException | TimeoutException exception) {
             log.warn("Outbox event {} not published, will retry: {}", batch.get(acknowledged).getEventId(), exception.toString());
         }
+        if (acknowledged < batch.size()) {
+            settleRest(acks, acknowledged);
+        }
         if (acknowledged > 0) {
             List<Long> ids = new ArrayList<>(acknowledged);
             for (int index = 0; index < acknowledged; index++) {
@@ -272,6 +275,29 @@ public class OutboxPublisher {
         }
         return acknowledged;
     }
+
+    /**
+     * After a failed or unacknowledged send the rest of the batch is sent again by the next pass; before that, every
+     * send of this batch must have finished, or a later message of the same key still in flight could reach its
+     * partition after the retried earlier one. The idempotent producer fails the later in-flight batches of a partition
+     * whose earlier batch failed, so once all have finished nothing of the key is ahead of the retry. Bounded by the
+     * producer's delivery timeout (each send completes, successfully or not, within it).
+     */
+    private void settleRest(List<CompletableFuture<SendResult<String, String>>> acks, int from) {
+        CompletableFuture<?>[] rest = acks.subList(from, acks.size()).toArray(CompletableFuture[]::new);
+        try {
+            CompletableFuture.allOf(rest).get(SETTLE_REST_MAX.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException exception) {
+            // a later send failed too: all have finished, which is what is waited for
+        } catch (TimeoutException exception) {
+            log.warn("Outbox: {} sends still pending after {}; the retry may overtake them", rest.length, SETTLE_REST_MAX);
+        }
+    }
+
+    /** Longer than the producer's delivery.timeout.ms (120 s by default), after which every send has completed. */
+    private static final Duration SETTLE_REST_MAX = Duration.ofMinutes(3);
 
     /** Deletes published messages older than the retention, purgeBatch rows per statement, each in its own transaction. */
     @Scheduled(cron = "${outbox.publisher.purge-cron:0 0 * * * *}")
