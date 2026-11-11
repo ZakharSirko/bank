@@ -2,6 +2,7 @@ package ua.edu.transfer.account.saga;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,9 +37,16 @@ class ReservationSteps {
     private final LedgerEntryRepository ledger;
     private final LedgerBooking booking;
     private final SagaReplies replies;
+    /**
+     * Refuse a reserve without the initiator (INITIATOR_REQUIRED) instead of skipping the ownership check. Every producer
+     * sets it (orchestrator commands, v2 events); off by default because older tests build commands without it.
+     */
+    private final boolean requireInitiator;
 
     ReservationSteps(AccountRepository accounts, FundReservationRepository reservations, LedgerEntryRepository ledger,
-                     LedgerBooking booking, SagaReplies replies) {
+                     LedgerBooking booking, SagaReplies replies,
+                     @Value("${app.saga.require-initiator:false}") boolean requireInitiator) {
+        this.requireInitiator = requireInitiator;
         this.accounts = accounts;
         this.reservations = reservations;
         this.ledger = ledger;
@@ -73,6 +81,9 @@ class ReservationSteps {
 
     private String rejection(Account account, AccountCommand command, BigDecimal amount) {
         // ownership is checked by the data owner: transfer-service does not know whose account it is
+        if (command.initiatorId() == null && requireInitiator) {
+            return "INITIATOR_REQUIRED";
+        }
         if (command.initiatorId() != null && !command.initiatorId().equals(account.getOwnerId())) {
             return "NOT_ACCOUNT_OWNER";
         }

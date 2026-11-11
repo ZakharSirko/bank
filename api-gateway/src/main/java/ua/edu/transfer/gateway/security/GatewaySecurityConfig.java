@@ -88,8 +88,10 @@ public class GatewaySecurityConfig {
                 .authorizeExchange(ex -> ex
                         .pathMatchers(HttpMethod.OPTIONS).permitAll()
                         .pathMatchers(PUBLIC).permitAll()
-                        // management port (docker): reachable only inside the network (Prometheus), not published
-                        .matchers(exchange -> onPort(exchange, managementPort)).permitAll()
+                        // management port (docker): reachable only inside the network (Prometheus), not published;
+                        // reads only - writes (e.g. POST /actuator/gateway/routes) need ADMIN like on the main port
+                        .matchers(exchange -> HttpMethod.GET.equals(exchange.getRequest().getMethod())
+                                ? onPort(exchange, managementPort) : MatchResult.notMatch()).permitAll()
                         .pathMatchers("/actuator/**").hasRole("ADMIN")
                         .anyExchange().authenticated())
                 .oauth2ResourceServer(rs -> rs

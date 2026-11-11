@@ -20,7 +20,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${DB_PASSWORD:-boomlog123321}
     ports:
-      - "${ACCOUNT_DB_2_PORT:-5436}:5432"
+      - "127.0.0.1:${ACCOUNT_DB_2_PORT:-5436}:5432"
     volumes:
       - account-db-2-data:/var/lib/postgresql/data
     healthcheck:
