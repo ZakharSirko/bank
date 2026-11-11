@@ -445,6 +445,15 @@ services:
       - "${PROMETHEUS_PORT:-9091}:9090"
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+
+  # consumer-group lag and topic offsets (DLT size) for Prometheus; optional, with the observability profile
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.8.0
+    profiles: ["observability"]
+    command: ["--kafka.server=kafka:29092"]
+    depends_on: [kafka]
+    restart: on-failure  # the exporter exits while the broker is not up yet
 
   grafana:
     image: grafana/grafana:11.2.2

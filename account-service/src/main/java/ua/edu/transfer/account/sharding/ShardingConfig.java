@@ -91,6 +91,16 @@ public class ShardingConfig {
         return new KafkaAdmin.NewTopics(retryTopics.toArray(NewTopic[]::new));
     }
 
+    /** The shard breakers' state and calls as metrics (resilience4j_circuitbreaker_*{name="account-shard-N"}), for alerts. */
+    @Bean
+    io.github.resilience4j.micrometer.tagged.TaggedCircuitBreakerMetrics shardBreakerMetrics(
+            Shards shards, io.micrometer.core.instrument.MeterRegistry registry) {
+        var metrics = io.github.resilience4j.micrometer.tagged.TaggedCircuitBreakerMetrics.ofCircuitBreakerRegistry(
+                shards.breakerRegistry());
+        metrics.bindTo(registry);
+        return metrics;
+    }
+
     @Bean
     ShardedOutboxMetrics shardedOutboxMetrics(Shards shards, JdbcTemplate jdbc) {
         return new ShardedOutboxMetrics(shards, jdbc);

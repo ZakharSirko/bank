@@ -2,6 +2,7 @@ package ua.edu.transfer.account.sharding;
 
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -44,6 +45,8 @@ public class Shards {
     private final List<String> urls;
     /** Fail-fast per shard: opens on connection failures, so calls to a database that is down are refused at once. */
     private final List<CircuitBreaker> breakers;
+    /** The shard breakers, for their metrics (ShardingConfig). */
+    private final CircuitBreakerRegistry breakerRegistry;
     /** Connection failures in a row per shard; at consecutiveFailures the breaker opens without waiting for the window. */
     private final AtomicIntegerArray failuresInARow;
     private final int consecutiveFailures;
@@ -99,8 +102,9 @@ public class Shards {
                 .permittedNumberOfCallsInHalfOpenState(2)
                 .recordException(Shards::isConnectionFailure) // business errors count as successful calls
                 .build();
+        this.breakerRegistry = CircuitBreakerRegistry.of(config);
         this.breakers = IntStream.range(0, this.urls.size())
-                .mapToObj(shard -> CircuitBreaker.of("account-shard-" + shard, config)).toList();
+                .mapToObj(shard -> breakerRegistry.circuitBreaker("account-shard-" + shard)).toList();
         this.failuresInARow = new AtomicIntegerArray(this.urls.size());
     }
 
@@ -121,6 +125,11 @@ public class Shards {
      */
     static boolean isConnectionFailure(Throwable throwable) {
         return KafkaErrorHandling.isConnectionFailure(throwable);
+    }
+
+    /** All shard breakers (one per shard), for metrics. */
+    public CircuitBreakerRegistry breakerRegistry() {
+        return breakerRegistry;
     }
 
     /** The shard's fail-fast breaker (metrics, tests). */
