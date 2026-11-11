@@ -53,7 +53,7 @@ class KafkaContractTest {
     @Test
     void consumesChoreographyEvents() {
         assertThat(consume("choreography-event", ChoreographyEvent.class)).extracting(ChoreographyEvent::eventType)
-                .contains("FundsReserved");
+                .contains("FundsReserved", "ReleaseRequested");
     }
 
     @Test

@@ -123,6 +123,20 @@
       "initiatorId": "11111111-1111-1111-1111-111111111111",
       "reason": null,
       "occurredAt": "2026-10-25T09:00:00.9Z"
+    },
+    {
+      "eventId": "0d1e2f3a-4b5c-3d6e-9f70-91a2b3c4d5e6",
+      "eventType": "ReleaseRequested",
+      "transferId": "6f1c2e0a-1b2c-4d5e-8f90-1a2b3c4d5e6f",
+      "sourceAccountId": "8c799240-72f4-437f-999a-8530777356ca",
+      "destinationAccountId": "98beaa76-027f-443c-b0ed-30e79fb4e2f1",
+      "amount": {
+        "value": 300.0,
+        "currency": "UAH"
+      },
+      "initiatorId": "11111111-1111-1111-1111-111111111111",
+      "reason": "funds held too long",
+      "occurredAt": "2026-10-25T10:00:00Z"
     }
   ]
 }

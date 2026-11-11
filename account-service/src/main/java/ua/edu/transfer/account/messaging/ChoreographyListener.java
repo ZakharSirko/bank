@@ -159,7 +159,8 @@ public class ChoreographyListener {
         log.debug("Choreography {} -> {} for transfer {}: {}", event.eventType(), command.commandType(), event.transferId(), result);
     }
 
-    private static Optional<String> commandType(ChoreographyEvent event) {
+    /** The account step an event asks for, or empty when it is not account-service's (package-private: contract test). */
+    static Optional<String> commandType(ChoreographyEvent event) {
         return Optional.ofNullable(switch (String.valueOf(event.eventType())) {
             case "FraudApproved", "ReviewApproved" -> "ReserveFunds";
             case "FundsReserved" -> "CreditBeneficiary";

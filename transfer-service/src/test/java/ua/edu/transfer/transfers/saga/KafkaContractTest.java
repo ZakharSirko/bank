@@ -44,10 +44,13 @@ class KafkaContractTest {
         }
     }
 
+    /** Choreography events transfer-service publishes itself (ReleaseRequested: operator rollback of a v2 transfer). */
+    private static final List<String> OWN_EVENTS = List.of(ChoreographyEvent.TRANSFER_REQUESTED,
+            ChoreographyEvent.REVIEW_APPROVED, ChoreographyEvent.REVIEW_REJECTED, ChoreographyEvent.RELEASE_REQUESTED);
+
     @Test
     void producesChoreographyEvents_ofTheTransferService() {
-        for (String type : List.of(ChoreographyEvent.TRANSFER_REQUESTED, ChoreographyEvent.REVIEW_APPROVED,
-                ChoreographyEvent.REVIEW_REJECTED)) {
+        for (String type : OWN_EVENTS) {
             assertProduces("choreography-event", new ChoreographyEvent(UUID.randomUUID(), type, transfer, source,
                     destination, amount, UUID.randomUUID(), null, Instant.now()));
         }
@@ -57,9 +60,10 @@ class KafkaContractTest {
     void consumesChoreographyEvents_andRecognisesEveryParticipantType() {
         assertThat(consume("choreography-event", ChoreographyEvent.class)).isNotEmpty();
         for (String type : enumOf("choreography-event", "eventType")) {
-            if (List.of(ChoreographyEvent.TRANSFER_REQUESTED, ChoreographyEvent.REVIEW_APPROVED,
-                    ChoreographyEvent.REVIEW_REJECTED).contains(type)) {
-                continue; // transfer-service's own events
+            if (OWN_EVENTS.contains(type)) {
+                // transfer-service's own events: never taken for a participant's (that would let anyone fake them)
+                assertThat(SagaMessageType.fromParticipantWire(type)).as(type).isEmpty();
+                continue;
             }
             assertThat(SagaMessageType.fromParticipantWire(type)).as(type).isPresent();
         }
