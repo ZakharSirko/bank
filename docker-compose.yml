@@ -172,6 +172,7 @@ services:
   # so every request passes the gateway's token check, CORS, rate limiting and circuit breaker.
   account-service:
     profiles: ["apps"]
+    stop_grace_period: 30s  # graceful shutdown: 20 s per phase in the service
     # CPU limit per container (0 = none; scale-out experiments cap each replica, docker-compose.scale.yml)
     cpus: ${ACCOUNT_SERVICE_CPUS:-0}
     # image name: local builds get bank/<service>:local; CD deploys pull ghcr.io/<owner>/<service>:<tag>
@@ -230,6 +231,7 @@ services:
 
   transfer-service:
     profiles: ["apps"]
+    stop_grace_period: 30s  # graceful shutdown: 20 s per phase in the service
     cpus: ${TRANSFER_SERVICE_CPUS:-0}
     image: ${IMAGE_REGISTRY:-bank}/transfer-service:${IMAGE_TAG:-local}
     build: ./transfer-service
@@ -291,6 +293,7 @@ services:
 
   transaction-service:
     profiles: ["apps"]
+    stop_grace_period: 30s  # graceful shutdown: 20 s per phase in the service
     cpus: ${TRANSACTION_SERVICE_CPUS:-0}
     image: ${IMAGE_REGISTRY:-bank}/transaction-service:${IMAGE_TAG:-local}
     build: ./transaction-service
@@ -332,6 +335,7 @@ services:
 
   fraud-service:
     profiles: ["apps"]
+    stop_grace_period: 30s  # graceful shutdown: 20 s per phase in the service
     cpus: ${FRAUD_SERVICE_CPUS:-0}
     image: ${IMAGE_REGISTRY:-bank}/fraud-service:${IMAGE_TAG:-local}
     build: ./fraud-service
@@ -375,6 +379,7 @@ services:
 
   api-gateway:
     profiles: ["apps"]
+    stop_grace_period: 30s  # graceful shutdown: 20 s per phase in the service
     image: ${IMAGE_REGISTRY:-bank}/api-gateway:${IMAGE_TAG:-local}
     build: ./api-gateway
     ports:
