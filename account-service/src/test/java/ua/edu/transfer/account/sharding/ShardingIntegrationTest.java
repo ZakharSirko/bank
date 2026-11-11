@@ -299,10 +299,14 @@ class ShardingIntegrationTest {
         folder.foldAll();
         assertThat(balance(0, a0)).isEqualByComparingTo("1000.00");
         assertThat(transferState.state(transfer).assessment()).isEqualTo("CREDIT_RETURNED");
+        // the orchestrator learns it: the transfer stays COMPLETED with a returned-credit marker
+        assertThat(lastReply(transfer)).isEqualTo("CreditReturned");
 
         redeliverCredits();
         folder.foldAll();
         assertThat(balance(0, a0)).as("the return is applied once").isEqualByComparingTo("1000.00");
+        assertThat(count(0, "SELECT count(*) FROM outbox_events WHERE event_type = 'CreditReturned' AND aggregate_id = '"
+                + transfer + "'")).as("reported once").isOne();
     }
 
     @Test

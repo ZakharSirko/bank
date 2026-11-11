@@ -20,6 +20,8 @@ public enum SagaMessageType {
     SETTLE_FAILED("SettleFailed", true),
     // a participant's step waits for its database (shard down): the step timeout moves back, no attempt is counted
     STEP_DELAYED("StepDelayed", true),
+    // v3 asynchronous credit returned to the sender: recorded on the transfer, which stays COMPLETED
+    CREDIT_RETURNED("CreditReturned", true),
     REVIEW_APPROVED("ReviewApproved", false),
     REVIEW_REJECTED("ReviewRejected", false),
     // manual resolution of ACTION_REQUIRED by an operator (REST only, like REVIEW_*)

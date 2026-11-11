@@ -33,6 +33,22 @@ public class SagaRecorder {
         this.backlog = backlog;
     }
 
+    /**
+     * The credit of a completed transfer came back to the sender: the marker on the transfer and a history entry (same
+     * status on both sides); no transition, so no outcome event and no transition metric. Once per transfer.
+     */
+    boolean creditReturned(Transfer transfer, String reason) {
+        Instant now = Instant.now();
+        if (!transfer.markCreditReturned(reason, now)) {
+            return false;
+        }
+        history.save(new TransferHistory(transfer.getId(), transfer.getStatus(), transfer.getStatus(),
+                "CREDIT_RETURNED" + (reason == null ? "" : ":" + reason), now));
+        log.warn("Transfer {}: credit returned to the sender ({}), status stays {}", transfer.getId(), reason,
+                transfer.getStatus());
+        return true;
+    }
+
     void move(Transfer transfer, TransferStatus to, String reason, Instant nextRetryAt) {
         TransferStatus from = transfer.getStatus();
         Instant now = Instant.now();

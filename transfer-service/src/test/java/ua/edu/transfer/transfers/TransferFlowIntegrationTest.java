@@ -441,6 +441,25 @@ class TransferFlowIntegrationTest {
         jdbc.update("UPDATE transfers SET next_retry_at = now() - interval '1 second' WHERE id = ?", id);
     }
 
+    /** A returned credit is recorded on the transfer and in its history; the status is not touched; recorded once. */
+    @Test
+    void creditReturned_marksTheTransfer_keepsItsStatus_once() {
+        UUID id = newTransfer();
+        TransferStatus before = transfers.findById(id).orElseThrow().getStatus();
+
+        assertEquals(HandleResult.APPLIED, saga.handle(UUID.randomUUID(), id, SagaMessageType.CREDIT_RETURNED,
+                "BENEFICIARY_NOT_ACTIVE"));
+        assertEquals(HandleResult.DUPLICATE, saga.handle(UUID.randomUUID(), id, SagaMessageType.CREDIT_RETURNED,
+                "BENEFICIARY_NOT_ACTIVE"));
+
+        Transfer transfer = transfers.findById(id).orElseThrow();
+        assertEquals(before, transfer.getStatus());
+        assertNotNull(transfer.getCreditReturnedAt());
+        assertEquals("BENEFICIARY_NOT_ACTIVE", transfer.getCreditReturnReason());
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM transfer_history WHERE transfer_id = ? "
+                + "AND reason = 'CREDIT_RETURNED:BENEFICIARY_NOT_ACTIVE'", Integer.class, id));
+    }
+
     /** A participant reports its step waits for a database that is down: the deadline moves, no attempt is counted. */
     @Test
     void stepDelayed_postponesTheDeadline_withoutCountingAnAttempt() {

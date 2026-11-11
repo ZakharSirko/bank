@@ -14,7 +14,8 @@ public final class TransferMapper {
                         transfer.getStatus(), transfer.getReason(),
                 transfer.getCreatedAt(), transfer.getUpdatedAt(), transfer.getInitiatorId(),
                         transfer.getSagaVersion().api(), transfer.getCompletedAt(),
-                transfer.getSagaMode() == null ? null : transfer.getSagaMode().toLowerCase());
+                transfer.getSagaMode() == null ? null : transfer.getSagaMode().toLowerCase(),
+                transfer.getCreditReturnedAt(), transfer.getCreditReturnReason());
     }
 
     public static HistoryEntryResponse toResponse(TransferHistory history) {

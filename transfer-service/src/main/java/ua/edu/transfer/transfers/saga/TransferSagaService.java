@@ -78,6 +78,10 @@ public class TransferSagaService {
             log.debug("Duplicate message {} ({}) for transfer {} skipped", messageId, type, transferId);
             return HandleResult.DUPLICATE;
         }
+        if (type == SagaMessageType.CREDIT_RETURNED) {
+            // not a step: the status is not touched (COMPLETED stays COMPLETED), only the marker and the history
+            return recorder.creditReturned(transfer, reason) ? HandleResult.APPLIED : HandleResult.DUPLICATE;
+        }
         if (type == SagaMessageType.STEP_DELAYED) {
             // the step waits for a database that is down (account-service parked it): no escalation meanwhile
             Duration wait = transfer.getSagaVersion() == SagaVersion.CHOREOGRAPHY

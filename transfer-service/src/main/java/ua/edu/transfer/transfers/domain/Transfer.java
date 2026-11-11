@@ -94,6 +94,13 @@ public class Transfer {
     @Column(name = "completed_at")
     private Instant completedAt;
 
+    /** v3 asynchronous credit returned to the sender (the status stays COMPLETED); null when it was not. */
+    @Column(name = "credit_returned_at")
+    private Instant creditReturnedAt;
+
+    @Column(name = "credit_return_reason", length = 100)
+    private String creditReturnReason;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
@@ -173,6 +180,20 @@ public class Transfer {
     public void startNewCommandRound() {
         this.commandRound++;
     }
+
+    /** Records that the credit came back to the sender; false when it was already recorded (idempotent). */
+    public boolean markCreditReturned(String reason, Instant at) {
+        if (creditReturnedAt != null) {
+            return false;
+        }
+        creditReturnedAt = at;
+        creditReturnReason = reason == null ? "RETURNED" : reason.length() > 100 ? reason.substring(0, 100) : reason;
+        return true;
+    }
+
+    public Instant getCreditReturnedAt() { return creditReturnedAt; }
+
+    public String getCreditReturnReason() { return creditReturnReason; }
 
     /** Moves a pending step deadline later without counting an attempt (the participant reported a delay). */
     public void postponeRetry(Instant nextRetryAt) {
