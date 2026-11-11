@@ -31,7 +31,8 @@ import java.util.Map;
  * can add latency or "cut the cable" in the middle of a saga:
  * <pre>
  *   services --toxiproxy:19093--> Kafka (advertised listener PROXIED = toxiproxy:19093, so all traffic goes through the proxy)
- *   account-service --toxiproxy:15432--> Postgres (account_db);  transfer/fraud --> Postgres directly
+ *   account-service --toxiproxy:15432--> Postgres (account_db);  transfer-service --toxiproxy:15433--> Postgres
+ *   (transfer_db);  fraud --> Postgres directly
  *   account-service --toxiproxy:6380--> Redis (cache)
  * </pre>
  * The test issues the JWTs itself ({@link Tokens}); transaction-service and the gateway are not needed here.
@@ -49,6 +50,7 @@ final class BankStack implements AutoCloseable {
     final GenericContainer<?> fraud;
     Proxy kafkaProxy;
     Proxy accountDbProxy;
+    Proxy transferDbProxy;
     Proxy redisProxy;
 
     BankStack() throws Exception {
@@ -87,6 +89,7 @@ final class BankStack implements AutoCloseable {
         ToxiproxyClient client = new ToxiproxyClient(toxiproxy.getHost(), toxiproxy.getControlPort());
         kafkaProxy = client.createProxy("kafka", "0.0.0.0:19093", "kafka:19093");
         accountDbProxy = client.createProxy("account-db", "0.0.0.0:15432", "postgres:5432");
+        transferDbProxy = client.createProxy("transfer-db", "0.0.0.0:15433", "postgres:5432");
         redisProxy = client.createProxy("redis", "0.0.0.0:6380", "redis:6379");
 
         String jwks = "http://host.testcontainers.internal:" + tokens.port() + "/jwks";
@@ -105,7 +108,7 @@ final class BankStack implements AutoCloseable {
                 "CREDITS_MODE", System.getProperty("systest.creditsMode", "DEFERRED"),
                 "BATCH_MAX_DISTINCT_ACCOUNTS", System.getProperty("systest.batchBudget", "8")));
         transfer = service("transfer-service", common, Map.of(
-                "DB_URL", "jdbc:postgresql://postgres:5432/transfer_db",
+                "DB_URL", "jdbc:postgresql://toxiproxy:15433/transfer_db",
                 // a shorter step and more attempts: a failure of a few seconds must end in a retry, not an escalation
                 "TRANSFER_SAGA_STEPTIMEOUT", "3s", "TRANSFER_SAGA_MAXATTEMPTS", "6", "TRANSFER_SAGA_MAXBACKOFF", "20s"));
         fraud = service("fraud-service", common, Map.of(
@@ -146,12 +149,17 @@ final class BankStack implements AutoCloseable {
 
     /** Removes all toxics and enables the proxies (between scenarios). */
     void heal() throws IOException {
-        for (Proxy proxy : new Proxy[]{kafkaProxy, accountDbProxy, redisProxy}) {
+        for (Proxy proxy : new Proxy[]{kafkaProxy, accountDbProxy, transferDbProxy, redisProxy}) {
             proxy.enable();
             for (Toxic toxic : proxy.toxics().getAll()) {
                 toxic.remove();
             }
         }
+    }
+
+    /** The Kafka broker restarts (its data stays in the container): producers and consumers reconnect. */
+    void restartKafka() {
+        kafka.getDockerClient().restartContainerCmd(kafka.getContainerId()).withTimeout(10).exec();
     }
 
     /** A crash of account-service: kill (no graceful shutdown) and a fresh start of the same container. */

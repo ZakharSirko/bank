@@ -201,8 +201,42 @@ abstract class SagaResilienceTest {
         assertThat(statuses.values()).containsOnly("COMPLETED");
     }
 
+    /**
+     * transfer-db unreachable for 15 s mid-saga: replies wait (retried while the database is down, not dead-lettered)
+     * and are applied once it is back; no transfer needs an operator.
+     */
     @Test
-    @Order(6) // last: after a container restart its host port changes
+    @Order(6)
+    void transferDatabaseOutage_15s_noTransferNeedsAnOperator() throws Exception {
+        Pair pair = pair();
+        slowKafka();
+        List<UUID> ids = transfers(pair, 12);
+        Thread.sleep(300);
+        stack.transferDbProxy.disable();
+        Thread.sleep(15_000);
+        stack.heal();
+
+        Map<UUID, String> statuses = settleAndCheck("transfer-db outage 15s", ids, Duration.ofMinutes(4));
+        assertThat(statuses.values()).doesNotContain("ACTION_REQUIRED", "FAILED", "REJECTED");
+    }
+
+    /** The Kafka broker restarts mid-saga: every transfer still settles, no money lost, no operator work. */
+    @Test
+    @Order(7)
+    void kafkaBrokerRestart_midSaga_transfersSettle() throws Exception {
+        Pair pair = pair();
+        slowKafka();
+        List<UUID> ids = transfers(pair, 12);
+        Thread.sleep(300);
+        stack.heal();                              // the latency toxic goes; the restart is the failure
+        stack.restartKafka();
+
+        Map<UUID, String> statuses = settleAndCheck("kafka broker restart", ids, Duration.ofMinutes(4));
+        assertThat(statuses.values()).doesNotContain("ACTION_REQUIRED", "FAILED", "REJECTED");
+    }
+
+    @Test
+    @Order(9) // last: after a container restart its host port changes
     void accountServiceCrash_betweenCreditAndDebit_transferStillCompletes() throws Exception {
         Pair pair = pair();
         // the account-service database answers slowly: handling the next step (ConfirmDebit / SettleTransfer; in v2 the
