@@ -1,0 +1,2 @@
+version,scenario,transfers,completed,manual_review,action_required,rejected,failed,settle_seconds_after_fault,invariant_violations
+v2,account-db outage 40s (v2, 2 s pool timeout),12,12,0,0,0,0,0.7,0

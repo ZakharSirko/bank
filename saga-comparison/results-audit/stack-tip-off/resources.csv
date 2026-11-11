@@ -1,0 +1,14 @@
+policy,rep,experiment,rate,container,cpu_avg_pct,cpu_max_pct,mem_avg_mb,mem_max_mb
+v1,1,load,100,account-db,81.12,129.1,153.2,169.0
+v1,1,load,100,account-service,148.73,286.59,1013.3,1082.4
+v1,1,load,100,api-gateway,49.26,92.5,681.7,696.8
+v1,1,load,100,fraud-db,30.33,40.63,116.1,119.7
+v1,1,load,100,fraud-service,122.64,234.34,797.1,840.1
+v1,1,load,100,history-db,20.75,71.25,106.4,249.8
+v1,1,load,100,jaeger,0.62,3.36,57.8,87.3
+v1,1,load,100,kafka,119.64,160.2,964.8,973.2
+v1,1,load,100,keycloak,0.84,3.14,2575.0,2578.4
+v1,1,load,100,redis,5.64,8.75,6.7,7.2
+v1,1,load,100,transaction-service,49.82,128.96,560.7,589.9
+v1,1,load,100,transfer-db,150.42,264.14,171.5,196.4
+v1,1,load,100,transfer-service,191.86,348.35,1032.0,1069.1

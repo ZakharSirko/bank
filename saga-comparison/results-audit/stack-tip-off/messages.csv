@@ -1,0 +1,2 @@
+policy,rep,experiment,rate,transfers,account.commands,account.replies,fraud.commands,fraud.events,transfer.choreography,account.credits,transfer.events,transaction.events,account.events
+v1,1,load,100,6001,18003,18003,6001,6001,0,0,12002,12002,0
