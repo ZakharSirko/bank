@@ -583,7 +583,7 @@ class TransferFlowIntegrationTest {
     void manyOldRows_arePurgedInChunks_newerOnesStay() throws InterruptedException {
         jdbc.update("""
                 INSERT INTO processed_messages (consumer, message_id, processed_at)
-                SELECT 'bulk', gen_random_uuid(), now() - interval '8 days' FROM generate_series(1, 25000)""");
+                SELECT 'bulk', gen_random_uuid(), now() - interval '9 days' FROM generate_series(1, 25000)""");
         jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('bulk', gen_random_uuid(), now())");
         assertEquals(25_000, cleanup.purge());
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM processed_messages WHERE consumer = 'bulk'", Integer.class));
@@ -618,12 +618,15 @@ class TransferFlowIntegrationTest {
     void processedMessages_olderThanRetention_arePurged() {
         UUID old = UUID.randomUUID();
         UUID fresh = UUID.randomUUID();
-        jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '8 days')", old);
+        jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '9 days')", old);
         jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '1 day')", fresh);
+        // within Kafka's 7-day retention plus a day: a late duplicate must still be recognised
+        UUID late = UUID.randomUUID();
+        jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '7 days 12 hours')", late);
 
-        assertEquals(1, cleanup.purge()); // default retention: 7 days
-        assertEquals(List.of(fresh), jdbc.queryForList(
-                "SELECT message_id FROM processed_messages WHERE consumer = 'test'", UUID.class));
+        assertEquals(1, cleanup.purge()); // default retention: 8 days
+        assertEquals(Set.of(fresh, late), new HashSet<>(jdbc.queryForList(
+                "SELECT message_id FROM processed_messages WHERE consumer = 'test'", UUID.class)));
     }
 
     /**

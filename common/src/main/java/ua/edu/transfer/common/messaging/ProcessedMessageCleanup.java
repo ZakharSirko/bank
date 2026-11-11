@@ -18,8 +18,8 @@ import java.time.Instant;
  * TTL cleanup of processed_messages, which otherwise grows with every message.
  * <p>
  * A row is needed only while a duplicate can still arrive. Orchestrator retries come within minutes, but re-reading a
- * topic (a consumer-group offset reset) can redeliver anything Kafka still retains, hence the 7-day default, matching
- * topic retention. Deletes in chunks so no long transaction holds locks on a big table; processed_at is indexed.
+ * topic (a consumer-group offset reset) can redeliver anything Kafka still retains, hence the 8-day default: topic
+ * retention (7 days) plus a day. Deletes in chunks so no long transaction holds locks on a big table; processed_at is indexed.
  */
 @Component
 // a sharded service (app.sharding.enabled) cleans every shard database itself
@@ -35,7 +35,7 @@ public class ProcessedMessageCleanup {
 
     @Autowired
     public ProcessedMessageCleanup(JdbcTemplate jdbc,
-                                   @Value("${app.processed-messages.retention:7d}") Duration retention,
+                                   @Value("${app.processed-messages.retention:8d}") Duration retention,
                                    @Value("${app.processed-messages.cleanup.batch-size:5000}") int batchSize) {
         this(jdbc, retention, batchSize, Clock.systemUTC());
     }

@@ -256,10 +256,10 @@ class FraudKafkaIntegrationTest {
     void processedMessages_olderThanRetention_arePurged() {
         UUID old = UUID.randomUUID();
         UUID fresh = UUID.randomUUID();
-        jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '8 days')", old);
+        jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '9 days')", old);
         jdbc.update("INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ('test', ?, now() - interval '1 day')", fresh);
 
-        assertThat(cleanup.purge()).isEqualTo(1); // default retention: 7 days
+        assertThat(cleanup.purge()).isEqualTo(1); // default retention: 8 days
         assertThat(jdbc.queryForList("SELECT message_id FROM processed_messages WHERE consumer = 'test'", UUID.class))
                 .containsExactly(fresh);
     }
