@@ -57,8 +57,22 @@ public final class KafkaErrorHandling {
         if (isConnectionFailure(throwable)) {
             return true;
         }
+        if (poolExhausted(throwable)) {
+            return false; // CannotGetJdbcConnectionException is a DataAccessResourceFailureException too
+        }
         for (Throwable cause = throwable; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
             if (cause instanceof DataAccessResourceFailureException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Hikari's timeout with no connection error behind it: the pool ran out of connections (a live database). */
+    private static boolean poolExhausted(Throwable throwable) {
+        for (Throwable cause = throwable; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+            if (cause instanceof SQLTransientConnectionException timeout && timeout.getCause() == null
+                    && timeout.getSQLState() == null) {
                 return true;
             }
         }
@@ -71,11 +85,8 @@ public final class KafkaErrorHandling {
      * outage.
      */
     public static boolean isConnectionFailure(Throwable throwable) {
-        for (Throwable cause = throwable; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
-            if (cause instanceof SQLTransientConnectionException timeout && timeout.getCause() == null
-                    && timeout.getSQLState() == null) {
-                return false;
-            }
+        if (poolExhausted(throwable)) {
+            return false;
         }
         for (Throwable cause = throwable; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
             if (cause instanceof CannotGetJdbcConnectionException || cause instanceof CannotCreateTransactionException
