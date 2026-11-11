@@ -117,19 +117,34 @@ class OutboxLaneOrderingIntegrationTest {
      * Two instances of the service publish the same outbox (one publisher each, 4 lanes each): a lane is taken by one
      * instance at a time under its advisory lock, so every event is sent exactly once, each key in write order, and the
      * work is shared between the instances.
+     * <p>
+     * The events arrive while both instances are already polling (one transaction per round of all keys, 10 ms apart),
+     * as in service: with all 600 written up front, the first instance woken could drain them before the second one's
+     * first poll on a busy machine (seen in full suite runs; measured alone, the second instance's share then varied
+     * from 8 to 73 %, with continuous writes 48-58 %).
      */
     @Test
     void twoInstances_shareTheLanes_eachEventIsSentOnce_inWriteOrder() throws Exception {
         int keys = 24;
         int perKey = 25;
-        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        Thread writer = new Thread(() -> {
             for (int seq = 0; seq < perKey; seq++) {
-                for (int keyIndex = 0; keyIndex < keys; keyIndex++) {
-                    repository.save(new OutboxEvent(UUID.randomUUID(), "key-" + keyIndex, "Test", "t", String.valueOf(seq),
-                            Instant.now()));
+                int round = seq;
+                tx.executeWithoutResult(status -> {
+                    for (int keyIndex = 0; keyIndex < keys; keyIndex++) {
+                        repository.save(new OutboxEvent(UUID.randomUUID(), "key-" + keyIndex, "Test", "t",
+                                String.valueOf(round), Instant.now()));
+                    }
+                });
+                try {
+                    Thread.sleep(10);
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    return;
                 }
             }
-        });
+        }, "outbox-writer");
 
         Map<String, List<Integer>> sent = new ConcurrentHashMap<>();
         Map<String, Integer> sentByInstance = new ConcurrentHashMap<>();
@@ -148,13 +163,15 @@ class OutboxLaneOrderingIntegrationTest {
             publishers.add(new OutboxPublisher(repository, kafka, tracing, transactionManager, 20, 1,
                     Duration.ofSeconds(5), 4));
         }
+        writer.start(); // both publishers exist and are woken below while the events arrive
         try {
             Instant deadline = Instant.now().plusSeconds(30);
-            while (unpublished() > 0 && Instant.now().isBefore(deadline)) {
+            while ((writer.isAlive() || unpublished() > 0) && Instant.now().isBefore(deadline)) {
                 publishers.forEach(OutboxPublisher::wakeUp);
                 Thread.sleep(20);
             }
         } finally {
+            writer.join(5_000);
             for (OutboxPublisher publisher : publishers) {
                 publisher.stop();
             }
