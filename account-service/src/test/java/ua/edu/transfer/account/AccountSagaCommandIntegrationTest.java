@@ -314,6 +314,21 @@ class AccountSagaCommandIntegrationTest {
         assertBalance(source.getId(), "500.00", "0");
     }
 
+    /** A credit command with another amount than the reservation credits the reserved amount: both sides stay equal. */
+    @Test
+    void credit_takesTheReservedAmount_notTheCommands() {
+        Account source = account(CurrencyCode.UAH, "500.00", null);
+        Account destination = account(CurrencyCode.UAH, "0", null);
+        UUID transfer = UUID.randomUUID();
+        handler.handle(cmd(transfer, "ReserveFunds", source.getId(), "100.00", "UAH"));
+
+        assertEquals("Credited", handler.handle(cmd(transfer, "CreditBeneficiary", destination.getId(), "999.00", "UAH")).reply());
+        handler.handle(cmd(transfer, "ConfirmDebit", source.getId(), "100.00", "UAH"));
+
+        assertBalance(destination.getId(), "100.00", "0");
+        assertBalance(source.getId(), "400.00", "0");
+    }
+
     @Test
     void release_afterConfirmedDebit_isAnsweredWithReleaseFailed_andDoesNotReturnMoney() {
         Account source = account(CurrencyCode.UAH, "500.00", null);

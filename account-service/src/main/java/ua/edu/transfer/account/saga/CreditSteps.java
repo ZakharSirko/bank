@@ -18,6 +18,7 @@ import ua.edu.transfer.account.service.LedgerBooking;
 import ua.edu.transfer.account.sharding.Shards;
 import ua.edu.transfer.common.messaging.ProcessedMessageStore;
 
+import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
@@ -80,9 +81,10 @@ class CreditSteps {
         if (reservation.isEmpty() || reservation.get().getStatus() == FundReservation.Status.RELEASED) {
             return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "NO_ACTIVE_RESERVATION");
         }
-        account.credit(command.amount().value());
-        booking.book(account, command.transferId(), LedgerEntry.Direction.CREDIT, command.amount().value(),
-                command.sourceAccountId(), "TRANSFER");
+        BigDecimal amount = reservedAmount(reservation.get(), command);
+        account.credit(amount);
+        booking.book(account, command.transferId(), LedgerEntry.Direction.CREDIT, amount, command.sourceAccountId(),
+                "TRANSFER");
         return replies.reply(command, channel, SagaReplyType.CREDITED, null);
     }
 
@@ -106,7 +108,8 @@ class CreditSteps {
         if (reservation.isEmpty() || reservation.get().getStatus() == FundReservation.Status.RELEASED) {
             return replies.reply(command, channel, SagaReplyType.CREDIT_FAILED, "NO_ACTIVE_RESERVATION");
         }
-        booking.bookPendingCredit(account, command.transferId(), command.amount().value(), command.sourceAccountId(), "TRANSFER");
+        booking.bookPendingCredit(account, command.transferId(), reservedAmount(reservation.get(), command),
+                command.sourceAccountId(), "TRANSFER");
         return replies.reply(command, channel, SagaReplyType.CREDITED, null);
     }
 
@@ -253,7 +256,7 @@ class CreditSteps {
      * and answered by the sender's shard, which clears the claim in the same commit (so several credits can share this
      * transaction).
      */
-    DestinationOutcome creditClaimed(AccountCommand command, Channel channel) {
+    DestinationOutcome creditClaimed(AccountCommand command, Channel channel, BigDecimal amount) {
         if (processed.isProcessed(AccountCommandHandler.CONSUMER, command.commandId())) {
             return new DestinationOutcome(CommandResult.of(CommandResult.Status.DUPLICATE), null);
         }
@@ -278,14 +281,27 @@ class CreditSteps {
         }
         Account account = found.get();
         if (creditMode == CreditMode.DEFERRED) {
-            booking.bookPendingCredit(account, command.transferId(), command.amount().value(), command.sourceAccountId(),
-                    "TRANSFER");
+            booking.bookPendingCredit(account, command.transferId(), amount, command.sourceAccountId(), "TRANSFER");
         } else {
-            account.credit(command.amount().value());
-            booking.book(account, command.transferId(), LedgerEntry.Direction.CREDIT, command.amount().value(),
-                    command.sourceAccountId(), "TRANSFER");
+            account.credit(amount);
+            booking.book(account, command.transferId(), LedgerEntry.Direction.CREDIT, amount, command.sourceAccountId(),
+                    "TRANSFER");
         }
         return new DestinationOutcome(replies.reply(command, channel, SagaReplyType.CREDITED, null), null);
+    }
+
+    /**
+     * The credit is the reserved amount, the one the debit takes: a command that says otherwise (a bug, a manual
+     * resend with another amount) cannot make the two sides of a transfer differ.
+     */
+    static BigDecimal reservedAmount(FundReservation reservation, AccountCommand command) {
+        BigDecimal reserved = reservation.getAmount();
+        if (command.amount() != null && command.amount().value().compareTo(reserved) != 0) {
+            org.slf4j.LoggerFactory.getLogger(CreditSteps.class).warn(
+                    "Transfer {}: credit command for {} but {} reserved; the reserved amount is credited",
+                    command.transferId(), command.amount().value(), reserved);
+        }
+        return reserved;
     }
 
     /** Beneficiaries of several credits in one transaction: DIRECT locks their rows up front in id order (no deadlocks). */

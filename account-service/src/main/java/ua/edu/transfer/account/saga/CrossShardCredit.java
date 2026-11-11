@@ -126,7 +126,7 @@ public class CrossShardCredit {
                 steps.lockBeneficiaries(locked.keySet().stream().map(index -> commands.get(index).accountId()).toList());
                 Map<Integer, String> refusals = new LinkedHashMap<>();
                 for (int index : locked.keySet()) {
-                    CreditSteps.DestinationOutcome outcome = steps.creditClaimed(commands.get(index), channel);
+                    CreditSteps.DestinationOutcome outcome = steps.creditClaimed(commands.get(index), channel, locked.get(index).getAmount());
                     if (outcome.refusal() != null) {
                         refusals.put(index, outcome.refusal());
                     } else {
