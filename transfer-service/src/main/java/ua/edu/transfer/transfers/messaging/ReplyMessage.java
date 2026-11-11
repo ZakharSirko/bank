@@ -10,6 +10,8 @@ public record ReplyMessage(
         @NotNull UUID eventId,
         @NotBlank String eventType,
         @NotNull UUID transferId,
-        String reason
+        String reason,
+        // the commandId this reply answers, when the participant sends it (app.saga.causation-dedup)
+        UUID causationId
 ) {
 }

@@ -3,6 +3,7 @@ package ua.edu.transfer.fraud.messaging;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 /**
  * Reply on fraud.events. transfer-service (ReplyMessage) reads {eventId, eventType, transferId, reason}; decision, score
@@ -17,6 +18,12 @@ public record FraudReply(
         String decision,
         int score,
         List<String> rules,
-        Instant occurredAt
+        Instant occurredAt,
+        // the commandId this reply answers (app.saga.causation-dedup); absent from the JSON when null
+        @JsonInclude(JsonInclude.Include.NON_NULL) UUID causationId
 ) {
+    public FraudReply(UUID eventId, String eventType, UUID transferId, String reason, String decision, int score,
+                      List<String> rules, Instant occurredAt) {
+        this(eventId, eventType, transferId, reason, decision, score, rules, occurredAt, null);
+    }
 }

@@ -37,16 +37,19 @@ public class SagaMessenger {
         String topic = toFraud ? topics.fraudCommands() : topics.accountCommands();
         // key = account: operations on one account stay ordered within a partition
         String key = toFraud ? transfer.getId().toString() : accountId.toString();
-        // the same commandId for retries of one step (the participant deduplicates); a new round gets new ids
-        String round = transfer.getCommandRound() == 0 ? "" : ":r" + transfer.getCommandRound();
-        UUID commandId = UUID.nameUUIDFromBytes(
-                (transfer.getId() + ":" + command.wireName() + round).getBytes(StandardCharsets.UTF_8));
+        UUID commandId = commandId(transfer, command);
 
         CommandMessage payload = new CommandMessage(commandId, command.wireName(), transfer.getId(), accountId,
                 transfer.getSourceAccountId(), transfer.getDestinationAccountId(),
                 new MoneyDto(transfer.getAmount(), transfer.getCurrency()), attempt, Instant.now(), transfer.getInitiatorId());
         outbox.enqueue(UUID.randomUUID(), topic, key, command.wireName(), payload);
         metrics.message(transfer, command.wireName());
+    }
+
+    /** The same commandId for retries of one step (the participant deduplicates); a new round gets new ids. */
+    static UUID commandId(Transfer transfer, SagaCommand command) {
+        String round = transfer.getCommandRound() == 0 ? "" : ":r" + transfer.getCommandRound();
+        return UUID.nameUUIDFromBytes((transfer.getId() + ":" + command.wireName() + round).getBytes(StandardCharsets.UTF_8));
     }
 
     /** v2: a choreography event with the whole transfer (each participant has everything for its step). */

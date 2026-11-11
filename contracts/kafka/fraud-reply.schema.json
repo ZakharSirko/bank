@@ -26,6 +26,11 @@
         "FraudRejected"
       ]
     },
+    "causationId": {
+      "description": "The commandId this reply answers; optional (app.saga.causation-dedup). With it transfer-service accepts the reply by the saga state, without it by processed_messages.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
     "transferId": {
       "type": "string",
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
@@ -83,6 +88,17 @@
       "score": 0,
       "rules": [],
       "occurredAt": "2026-10-25T09:00:00Z"
+    },
+    {
+      "eventId": "6c7d8e9f-0a1b-3c2d-9e3f-4a5b6c7d8e9f",
+      "eventType": "FraudApproved",
+      "transferId": "6f1c2e0a-1b2c-4d5e-8f90-1a2b3c4d5e6f",
+      "reason": null,
+      "decision": "APPROVE",
+      "score": 0,
+      "rules": [],
+      "occurredAt": "2026-10-25T09:00:01Z",
+      "causationId": "2f3a4b5c-6d7e-3f8a-9b0c-1d2e3f4a5b6c"
     }
   ]
 }

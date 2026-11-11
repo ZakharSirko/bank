@@ -71,7 +71,8 @@ class KafkaContractTest {
 
     @Test
     void consumesAccountReplies_andRecognisesEveryType() {
-        assertThat(consume("account-reply", ReplyMessage.class)).isNotEmpty();
+        assertThat(consume("account-reply", ReplyMessage.class)).isNotEmpty()
+                .as("a reply may carry the commandId it answers").anyMatch(reply -> reply.causationId() != null);
         for (String type : enumOf("account-reply", "eventType")) {
             assertThat(SagaMessageType.fromParticipantWire(type)).as(type).isPresent();
         }
@@ -81,6 +82,7 @@ class KafkaContractTest {
     void consumesFraudReplies_andRecognisesEveryType() {
         assertThat(consume("fraud-reply", ReplyMessage.class)).extracting(ReplyMessage::reason)
                 .contains("FRAUD_REVIEW:LARGE_AMOUNT;score=60");
+        assertThat(consume("fraud-reply", ReplyMessage.class)).anyMatch(reply -> reply.causationId() != null);
         for (String type : enumOf("fraud-reply", "eventType")) {
             assertThat(SagaMessageType.fromParticipantWire(type)).as(type).isPresent();
         }

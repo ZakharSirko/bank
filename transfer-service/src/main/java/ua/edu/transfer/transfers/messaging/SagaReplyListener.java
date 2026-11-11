@@ -91,7 +91,8 @@ public class SagaReplyListener {
             return;
         }
 
-        HandleResult result = saga.handle(message.eventId(), message.transferId(), type.get(), message.reason());
+        HandleResult result = saga.handle(message.eventId(), message.transferId(), type.get(), message.reason(),
+                message.causationId());
         log.debug("{} {} for transfer {} -> {}", record.topic(), message.eventType(), message.transferId(), result);
     }
 }

@@ -24,7 +24,23 @@ class SagaRepliesTest {
     private final SagaReplies replies = new SagaReplies(outbox,
             new TopicProperties("account.commands", "account.replies", "transaction.events", "transfer.choreography",
                     "account.credits"),
-            Duration.ofMillis(300), Duration.ofSeconds(5));
+            Duration.ofMillis(300), Duration.ofSeconds(5), false);
+
+    /** app.saga.causation-dedup on: the reply carries the commandId it answers; off (above): it carries none. */
+    @Test
+    void withCausationDedup_theReplyCarriesTheCommandId() {
+        SagaReplies withCausation = new SagaReplies(outbox, new TopicProperties("account.commands", "account.replies",
+                "transaction.events", "transfer.choreography", "account.credits"), Duration.ZERO, Duration.ofSeconds(5), true);
+        AccountCommand command = command(UUID.randomUUID(), UUID.randomUUID());
+        org.mockito.ArgumentCaptor<Object> payload = org.mockito.ArgumentCaptor.forClass(Object.class);
+
+        withCausation.reply(command, Channel.ORCHESTRATION, SagaReplyType.FUNDS_RESERVED, null);
+        replies.reply(command, Channel.ORCHESTRATION, SagaReplyType.FUNDS_RESERVED, null);
+
+        verify(outbox, org.mockito.Mockito.times(2)).enqueue(any(), any(), any(), any(), any(), payload.capture(), any());
+        assertThat(((SagaReply) payload.getAllValues().get(0)).causationId()).isEqualTo(command.commandId());
+        assertThat(((SagaReply) payload.getAllValues().get(1)).causationId()).isNull();
+    }
 
     private static AccountCommand command(UUID commandId, UUID transferId) {
         return new AccountCommand(commandId, "ReserveFunds", transferId, UUID.randomUUID(), UUID.randomUUID(),

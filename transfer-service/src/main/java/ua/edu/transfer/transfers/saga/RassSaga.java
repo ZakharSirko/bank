@@ -210,7 +210,8 @@ public class RassSaga {
         }
     }
 
-    private static List<SagaCommand> pendingCommands(Transfer transfer) {
+    /** The commands a v3 transfer waits for in its state (package-private: reply acceptance by state). */
+    static List<SagaCommand> pendingCommands(Transfer transfer) {
         List<SagaCommand> commands = new ArrayList<>();
         switch (transfer.getStatus()) {
             case SCREENING -> {

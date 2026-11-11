@@ -44,6 +44,8 @@ class KafkaContractTest {
             assertProduces("fraud-reply", new FraudReply(UUID.randomUUID(), decision.eventType(), UUID.randomUUID(),
                     decision == Decision.APPROVE ? null : "FRAUD_" + decision + ":LARGE_AMOUNT;score=60",
                     decision.name(), 60, List.of("LARGE_AMOUNT"), Instant.now()));
+            assertProduces("fraud-reply", new FraudReply(UUID.randomUUID(), decision.eventType(), UUID.randomUUID(),
+                    null, decision.name(), 60, List.of("LARGE_AMOUNT"), Instant.now(), UUID.randomUUID()));
         }
         assertThat(enumOf("fraud-reply", "eventType"))
                 .containsExactlyInAnyOrderElementsOf(List.of(Decision.values()).stream().map(Decision::eventType).toList());

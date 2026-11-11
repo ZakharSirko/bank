@@ -49,11 +49,16 @@ public class TransferSagaService {
     private final ChoreographySaga choreography;
     private final RassSaga rass;
     private final SagaBacklog backlog;
+    /** Replies with a causationId are accepted by the saga state (app.saga.causation-dedup). */
+    private final boolean causationDedup;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public TransferSagaService(TransferRepository transfers, ProcessedMessageStore processed, SagaMessenger messenger,
                                SagaRecorder recorder, SagaProperties props, TransferResolutionRepository resolutions,
-                               ChoreographySaga choreography, RassSaga rass, SagaBacklog backlog) {
+                               ChoreographySaga choreography, RassSaga rass, SagaBacklog backlog,
+                               @org.springframework.beans.factory.annotation.Value("${app.saga.causation-dedup:false}") boolean causationDedup) {
         this.transfers = transfers;
+        this.causationDedup = causationDedup;
         this.processed = processed;
         this.messenger = messenger;
         this.recorder = recorder;
@@ -67,6 +72,18 @@ public class TransferSagaService {
     /** Handles a participant reply (from Kafka). Safe against redelivery and late replies. */
     @Transactional
     public HandleResult handle(UUID messageId, UUID transferId, SagaMessageType type, String reason) {
+        return handle(messageId, transferId, type, reason, null);
+    }
+
+    /**
+     * @param causationId the commandId the reply answers, or null. With app.saga.causation-dedup and a causationId the
+     *                    reply is accepted only while the transfer waits for exactly that command (its current step and
+     *                    command round): a duplicate, a late reply of an earlier step or round, a re-sent reply - all
+     *                    answer a command no longer awaited - are dropped without a processed_messages row (the
+     *                    transfer row lock serialises them). Without a causationId: processed_messages, as before.
+     */
+    @Transactional
+    public HandleResult handle(UUID messageId, UUID transferId, SagaMessageType type, String reason, UUID causationId) {
         Optional<Transfer> found = transfers.lockById(transferId);
         if (found.isEmpty()) {
             log.warn("Message {} ({}) refers to unknown transfer {}", messageId, type, transferId);
@@ -74,7 +91,12 @@ public class TransferSagaService {
         }
         Transfer transfer = found.get();
 
-        if (!processed.markProcessed(CONSUMER, messageId)) {
+        if (causationDedup && causationId != null && type.transition()) {
+            if (!awaited(transfer).contains(causationId)) {
+                log.debug("Reply {} ({}) for transfer {} answers no awaited command: dropped", messageId, type, transferId);
+                return HandleResult.DUPLICATE;
+            }
+        } else if (!processed.markProcessed(CONSUMER, messageId)) {
             log.debug("Duplicate message {} ({}) for transfer {} skipped", messageId, type, transferId);
             return HandleResult.DUPLICATE;
         }
@@ -105,6 +127,19 @@ public class TransferSagaService {
         }
         transition(transfer, next.get(), effectiveReason(transfer, type, next.get(), reason));
         return HandleResult.APPLIED;
+    }
+
+    /** The commandIds the transfer waits for now: v3 its pending commands, v1 the command of its status; v2 none. */
+    private static java.util.Set<UUID> awaited(Transfer transfer) {
+        java.util.Set<UUID> ids = new java.util.HashSet<>();
+        switch (transfer.getSagaVersion()) {
+            case PARALLEL -> RassSaga.pendingCommands(transfer).forEach(command ->
+                    ids.add(SagaMessenger.commandId(transfer, command)));
+            case CHOREOGRAPHY -> { }
+            default -> SagaCommand.forStatus(transfer.getStatus()).ifPresent(command ->
+                    ids.add(SagaMessenger.commandId(transfer, command)));
+        }
+        return ids;
     }
 
     /** Operator decision for a transfer in MANUAL_REVIEW. */

@@ -33,10 +33,14 @@ class SagaReplies {
      * retry comes after its step timeout (10 s), so its reply is published again.
      */
     private final Duration resendAfter;
+    /** Replies carry the commandId they answer (app.saga.causation-dedup). */
+    private final boolean causationDedup;
 
     SagaReplies(OutboxService outbox, TopicProperties topics,
                 @Value("${app.saga.reserve-extra-latency:0ms}") Duration reserveExtraLatency,
-                @Value("${app.saga.resend-reply-after:5s}") Duration resendAfter) {
+                @Value("${app.saga.resend-reply-after:5s}") Duration resendAfter,
+                @Value("${app.saga.causation-dedup:false}") boolean causationDedup) {
+        this.causationDedup = causationDedup;
         this.outbox = outbox;
         this.topics = topics;
         this.reserveExtraLatency = reserveExtraLatency;
@@ -54,7 +58,8 @@ class SagaReplies {
                     reason, Instant.now());
             outbox.enqueue(eventId, "Transfer", command.transferId().toString(), type.wireName(), topics.choreography(), event, delay);
         } else {
-            SagaReply payload = new SagaReply(eventId, type.wireName(), command.transferId(), command.accountId(), reason, Instant.now());
+            SagaReply payload = new SagaReply(eventId, type.wireName(), command.transferId(), command.accountId(), reason, Instant.now(),
+                    causationDedup ? command.commandId() : null);
             outbox.enqueue(eventId, "Transfer", command.transferId().toString(), type.wireName(), topics.accountReplies(), payload, delay);
         }
         return CommandResult.replied(type, reason);

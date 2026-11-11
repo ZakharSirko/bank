@@ -32,6 +32,11 @@
         "CreditReturned"
       ]
     },
+    "causationId": {
+      "description": "The commandId this reply answers; optional (app.saga.causation-dedup). With it transfer-service accepts the reply by the saga state, without it by processed_messages.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
     "transferId": {
       "type": "string",
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
@@ -75,6 +80,15 @@
       "accountId": "8c799240-72f4-437f-999a-8530777356ca",
       "reason": "NO_RESERVATION",
       "occurredAt": "2026-10-25T09:00:01Z"
+    },
+    {
+      "eventId": "5b6c7d8e-9f0a-3b1c-8d2e-3f4a5b6c7d8e",
+      "eventType": "FundsReserved",
+      "transferId": "6f1c2e0a-1b2c-4d5e-8f90-1a2b3c4d5e6f",
+      "accountId": "8c799240-72f4-437f-999a-8530777356ca",
+      "reason": null,
+      "occurredAt": "2026-10-25T09:00:01Z",
+      "causationId": "1e2f3a4b-5c6d-3e7f-8a9b-0c1d2e3f4a5b"
     }
   ]
 }

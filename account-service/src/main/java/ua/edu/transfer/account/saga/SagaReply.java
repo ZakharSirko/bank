@@ -2,6 +2,7 @@ package ua.edu.transfer.account.saga;
 
 import java.time.Instant;
 import java.util.UUID;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 /**
  * Contract of account.replies. transfer-service reads {eventId, eventType, transferId, reason}; accountId and occurredAt
@@ -13,6 +14,11 @@ public record SagaReply(
         UUID transferId,
         UUID accountId,
         String reason,
-        Instant occurredAt
+        Instant occurredAt,
+        // the commandId this reply answers (app.saga.causation-dedup); absent from the JSON when null
+        @JsonInclude(JsonInclude.Include.NON_NULL) UUID causationId
 ) {
+    public SagaReply(UUID eventId, String eventType, UUID transferId, UUID accountId, String reason, Instant occurredAt) {
+        this(eventId, eventType, transferId, accountId, reason, occurredAt, null);
+    }
 }
