@@ -27,7 +27,8 @@
         "FundsReleased",
         "ReleaseFailed",
         "Settled",
-        "SettleFailed"
+        "SettleFailed",
+        "StepDelayed"
       ]
     },
     "transferId": {

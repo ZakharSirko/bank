@@ -18,6 +18,8 @@ public enum SagaMessageType {
     RELEASE_FAILED("ReleaseFailed", true),
     SETTLED("Settled", true),
     SETTLE_FAILED("SettleFailed", true),
+    // a participant's step waits for its database (shard down): the step timeout moves back, no attempt is counted
+    STEP_DELAYED("StepDelayed", true),
     REVIEW_APPROVED("ReviewApproved", false),
     REVIEW_REJECTED("ReviewRejected", false),
     // manual resolution of ACTION_REQUIRED by an operator (REST only, like REVIEW_*)

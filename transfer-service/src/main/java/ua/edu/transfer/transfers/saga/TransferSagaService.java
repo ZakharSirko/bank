@@ -78,6 +78,14 @@ public class TransferSagaService {
             log.debug("Duplicate message {} ({}) for transfer {} skipped", messageId, type, transferId);
             return HandleResult.DUPLICATE;
         }
+        if (type == SagaMessageType.STEP_DELAYED) {
+            // the step waits for a database that is down (account-service parked it): no escalation meanwhile
+            Duration wait = transfer.getSagaVersion() == SagaVersion.CHOREOGRAPHY
+                    ? props.choreographyStallTimeout() : backlog.stepTimeout();
+            transfer.postponeRetry(Instant.now().plus(wait));
+            log.debug("Transfer {}: step delayed ({}), deadline moved to {}", transferId, reason, transfer.getNextRetryAt());
+            return HandleResult.APPLIED;
+        }
         if (transfer.getSagaVersion() == SagaVersion.PARALLEL) {
             return rass.handle(transfer, type, reason);
         }

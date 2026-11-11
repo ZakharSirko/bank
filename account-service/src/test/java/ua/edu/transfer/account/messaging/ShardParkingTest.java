@@ -61,4 +61,26 @@ class ShardParkingTest {
         assertThatThrownBy(() -> parking.park(new ConsumerRecord<>("account.commands", 0, 0, "k", "{}")))
                 .hasRootCauseMessage("broker down");
     }
+
+    /** A parked saga step tells the orchestrator it is delayed (account.replies, keyed by transfer); a credit does not. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aParkedSagaStep_sendsAStepDelayedHint() throws Exception {
+        when(kafka.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.completedFuture(mock(SendResult.class)));
+        ua.edu.transfer.account.config.TopicProperties topics = new ua.edu.transfer.account.config.TopicProperties(
+                "account.commands", "account.replies", "transaction.events", "transfer.choreography", "account.credits");
+        BatchProcessing.Parking parking = new ShardParking(kafka, sharded, true, Duration.ofSeconds(1),
+                new com.fasterxml.jackson.databind.ObjectMapper(), topics).parking();
+
+        parking.park(new ConsumerRecord<>("account.commands", 0, 0, "t-1", "{\"transferId\":\"t-1\"}"));
+        parking.park(new ConsumerRecord<>("account.credits", 0, 0, "a-1", "{\"transferId\":\"t-2\"}"));
+
+        ArgumentCaptor<ProducerRecord<String, String>> sent = ArgumentCaptor.forClass(ProducerRecord.class);
+        verify(kafka, org.mockito.Mockito.times(3)).send(sent.capture());
+        List<ProducerRecord<String, String>> hints = sent.getAllValues().stream()
+                .filter(record -> record.topic().equals("account.replies")).toList();
+        assertThat(hints).hasSize(1);
+        assertThat(hints.get(0).key()).isEqualTo("t-1");
+        assertThat(hints.get(0).value()).contains("\"eventType\":\"StepDelayed\"").contains("SHARD_UNAVAILABLE");
+    }
 }
