@@ -13,6 +13,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import ua.edu.transfer.common.persistence.DeferredInserts;
+import java.sql.Timestamp;
+import java.util.List;
 
 @Service
 public class OutboxService {
@@ -21,6 +24,8 @@ public class OutboxService {
     private final ObjectMapper mapper;
     private final OutboxTracing tracing;
     private final ApplicationEventPublisher events;
+    /** On (app.persistence.deferred-inserts): messages inserted together before the commit. */
+    private final DeferredInserts deferred;
     private final Duration extraLatency;
 
     /**
@@ -30,7 +35,9 @@ public class OutboxService {
      *                     number of consumers. 0: no delay.
      */
     public OutboxService(OutboxEventRepository repository, ObjectMapper mapper, OutboxTracing tracing,
-                         ApplicationEventPublisher events, @Value("${fraud.extra-latency:0ms}") Duration extraLatency) {
+                         ApplicationEventPublisher events, @Value("${fraud.extra-latency:0ms}") Duration extraLatency,
+                         DeferredInserts deferred) {
+        this.deferred = deferred;
         this.repository = repository;
         this.mapper = mapper;
         this.tracing = tracing;
@@ -42,16 +49,26 @@ public class OutboxService {
      * MANDATORY: calling this outside the transaction of the state change throws. That is the outbox guarantee: the check
      * result and the reply about it commit or roll back together.
      */
+    private static final List<String> COLUMNS = List.of("event_id", "message_key", "event_type", "topic", "payload",
+            "created_at", "traceparent", "not_before");
+
     @Transactional(propagation = Propagation.MANDATORY)
     public void enqueue(UUID eventId, String topic, String key, String eventType, Object payload) {
         try {
             Instant now = Instant.now();
-            OutboxEvent event = new OutboxEvent(eventId, key, eventType, topic, mapper.writeValueAsString(payload), now);
-            event.setTraceparent(tracing.currentTraceparent());
-            if (!extraLatency.isZero()) {
-                event.setNotBefore(now.plus(extraLatency));
+            String json = mapper.writeValueAsString(payload);
+            Instant notBefore = extraLatency.isZero() ? null : now.plus(extraLatency);
+            if (deferred.enabled()) {
+                deferred.add("outbox_events", COLUMNS, eventId, key, eventType, topic, json, Timestamp.from(now),
+                        tracing.currentTraceparent(), notBefore == null ? null : Timestamp.from(notBefore));
+            } else {
+                OutboxEvent event = new OutboxEvent(eventId, key, eventType, topic, json, now);
+                event.setTraceparent(tracing.currentTraceparent());
+                if (notBefore != null) {
+                    event.setNotBefore(notBefore);
+                }
+                repository.save(event);
             }
-            repository.save(event);
             // the publisher wakes up after the commit (or when the event becomes available)
             events.publishEvent(extraLatency.isZero() ? OutboxEnqueued.INSTANCE : new OutboxEnqueued(extraLatency));
         } catch (JsonProcessingException exception) {

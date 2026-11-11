@@ -10,6 +10,9 @@ import ua.edu.transfer.transfers.repository.TransferHistoryRepository;
 
 import java.time.Duration;
 import java.time.Instant;
+import ua.edu.transfer.common.persistence.DeferredInserts;
+import java.sql.Timestamp;
+import java.util.List;
 
 /**
  * Records a transition for every saga version: new state and timer, history, the final-outcome event (transfer.events)
@@ -24,9 +27,12 @@ public class SagaRecorder {
     private final SagaMessenger messenger;
     private final SagaMetrics metrics;
     private final SagaBacklog backlog;
+    /** On (app.persistence.deferred-inserts): history rows inserted together before the commit. */
+    private final DeferredInserts deferred;
 
     public SagaRecorder(TransferHistoryRepository history, SagaMessenger messenger, SagaMetrics metrics,
-                        SagaBacklog backlog) {
+                        SagaBacklog backlog, DeferredInserts deferred) {
+        this.deferred = deferred;
         this.history = history;
         this.messenger = messenger;
         this.metrics = metrics;
@@ -42,7 +48,7 @@ public class SagaRecorder {
         if (!transfer.markCreditReturned(reason, now)) {
             return false;
         }
-        history.save(new TransferHistory(transfer.getId(), transfer.getStatus(), transfer.getStatus(),
+        saveHistory(new TransferHistory(transfer.getId(), transfer.getStatus(), transfer.getStatus(),
                 "CREDIT_RETURNED" + (reason == null ? "" : ":" + reason), now));
         log.warn("Transfer {}: credit returned to the sender ({}), status stays {}", transfer.getId(), reason,
                 transfer.getStatus());
@@ -53,7 +59,7 @@ public class SagaRecorder {
         TransferStatus from = transfer.getStatus();
         Instant now = Instant.now();
         transfer.moveTo(to, reason, now, nextRetryAt);
-        history.save(new TransferHistory(transfer.getId(), from, to, transfer.getReason(), now));
+        saveHistory(new TransferHistory(transfer.getId(), from, to, transfer.getReason(), now));
         messenger.publishOutcome(transfer);
         metrics.transition(transfer, from, to, now);
         if (to.isTerminal() && transfer.getCreatedAt() != null) {
@@ -77,7 +83,21 @@ public class SagaRecorder {
 
     /** First history entry of a newly created transfer. */
     void created(Transfer transfer) {
-        history.save(new TransferHistory(transfer.getId(), null, transfer.getStatus(), null, transfer.getCreatedAt()));
+        saveHistory(new TransferHistory(transfer.getId(), null, transfer.getStatus(), null, transfer.getCreatedAt()));
         metrics.transition(transfer, null, transfer.getStatus(), transfer.getCreatedAt());
     }
+
+    /** History rows: through Hibernate, or (deferred inserts on) together with the transaction's other rows at its commit. */
+    private void saveHistory(TransferHistory entry) {
+        if (deferred.enabled()) {
+            deferred.add("transfer_history", HISTORY_COLUMNS, entry.getTransferId(),
+                    entry.getFromStatus() == null ? null : entry.getFromStatus().name(), entry.getToStatus().name(),
+                    entry.getReason(), Timestamp.from(entry.getOccurredAt()));
+        } else {
+            history.save(entry);
+        }
+    }
+
+    private static final List<String> HISTORY_COLUMNS = List.of("transfer_id", "from_status", "to_status", "reason",
+            "occurred_at");
 }

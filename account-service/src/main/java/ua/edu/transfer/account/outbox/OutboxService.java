@@ -13,6 +13,9 @@ import ua.edu.transfer.account.domain.Account;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import ua.edu.transfer.common.persistence.DeferredInserts;
+import java.sql.Timestamp;
+import java.util.List;
 
 @Service
 public class OutboxService {
@@ -23,14 +26,20 @@ public class OutboxService {
     private final ObjectMapper mapper;
     private final OutboxTracing tracing;
     private final ApplicationEventPublisher events;
+    /** On (app.persistence.deferred-inserts): messages inserted together before the commit. */
+    private final DeferredInserts deferred;
 
     public OutboxService(OutboxEventRepository repository, ObjectMapper mapper, OutboxTracing tracing,
-                         ApplicationEventPublisher events) {
+                         ApplicationEventPublisher events, DeferredInserts deferred) {
+        this.deferred = deferred;
         this.repository = repository;
         this.mapper = mapper;
         this.tracing = tracing;
         this.events = events;
     }
+
+    private static final List<String> COLUMNS = List.of("event_id", "aggregate_type", "aggregate_id", "event_type",
+            "topic", "payload", "created_at", "traceparent", "not_before");
 
     /**
      * MANDATORY: calling this outside the transaction of the business change throws. That is the guarantee of the
@@ -64,6 +73,9 @@ public class OutboxService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public Presence republishIfOlder(UUID eventId, Instant publishedBefore) {
+        if (deferred.pending("outbox_events", row -> eventId.equals(row[0]))) {
+            return Presence.PENDING; // written by this transaction, inserted at its commit
+        }
         java.util.List<Instant> found = repository.publishedAt(eventId);
         if (found.isEmpty()) {
             return Presence.GONE;
@@ -87,13 +99,19 @@ public class OutboxService {
                         String topic, Object payload, Duration delay) {
         try {
             Instant now = Instant.now();
-            OutboxEvent event = new OutboxEvent(eventId, aggregateType, aggregateId, eventType,
-                    topic, mapper.writeValueAsString(payload), now);
-            event.setTraceparent(tracing.currentTraceparent());
-            if (!delay.isZero()) {
-                event.setNotBefore(now.plus(delay));
+            String json = mapper.writeValueAsString(payload);
+            Instant notBefore = delay.isZero() ? null : now.plus(delay);
+            if (deferred.enabled()) {
+                deferred.add("outbox_events", COLUMNS, eventId, aggregateType, aggregateId, eventType, topic, json,
+                        Timestamp.from(now), tracing.currentTraceparent(), notBefore == null ? null : Timestamp.from(notBefore));
+            } else {
+                OutboxEvent event = new OutboxEvent(eventId, aggregateType, aggregateId, eventType, topic, json, now);
+                event.setTraceparent(tracing.currentTraceparent());
+                if (notBefore != null) {
+                    event.setNotBefore(notBefore);
+                }
+                repository.save(event);
             }
-            repository.save(event);
             // the publisher wakes up after the commit (or when the event becomes available)
             events.publishEvent(delay.isZero() ? OutboxEnqueued.INSTANCE : new OutboxEnqueued(delay));
         } catch (JsonProcessingException exception) {
