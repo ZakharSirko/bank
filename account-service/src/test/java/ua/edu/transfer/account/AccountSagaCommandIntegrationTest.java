@@ -241,7 +241,8 @@ class AccountSagaCommandIntegrationTest {
                 new AccountCommand.Amount(new BigDecimal("100.00"), CurrencyCode.UAH), 0, Instant.now(),
                 victim.getOwnerId()));
 
-        assertRejected(foreign, "NOT_ACCOUNT_OWNER");
+        // someone else's account is refused like a missing one: the code does not reveal that it exists
+        assertRejected(foreign, "ACCOUNT_NOT_FOUND");
         assertEquals("FundsReserved", owner.reply());
         assertBalance(victim.getId(), "1000.00", "100.00");
     }

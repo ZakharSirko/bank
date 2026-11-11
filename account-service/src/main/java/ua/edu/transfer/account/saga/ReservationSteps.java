@@ -37,6 +37,8 @@ class ReservationSteps {
     private final LedgerEntryRepository ledger;
     private final LedgerBooking booking;
     private final SagaReplies replies;
+    /** A missing account and someone else's account are refused alike. */
+    static final String ACCOUNT_NOT_FOUND = "ACCOUNT_NOT_FOUND";
     /**
      * Refuse a reserve without the initiator (INITIATOR_REQUIRED) instead of skipping the ownership check. Every producer
      * sets it (orchestrator commands, v2 events); off by default because older tests build commands without it.
@@ -65,7 +67,7 @@ class ReservationSteps {
                     : replies.reply(command, channel, SagaReplyType.FUNDS_RESERVED, null);
         }
         if (found.isEmpty()) {
-            return replies.reply(command, channel, SagaReplyType.RESERVE_FAILED, "ACCOUNT_NOT_FOUND");
+            return replies.reply(command, channel, SagaReplyType.RESERVE_FAILED, ACCOUNT_NOT_FOUND);
         }
         Account account = found.get();
         BigDecimal amount = command.amount().value();
@@ -85,7 +87,9 @@ class ReservationSteps {
             return "INITIATOR_REQUIRED";
         }
         if (command.initiatorId() != null && !command.initiatorId().equals(account.getOwnerId())) {
-            return "NOT_ACCOUNT_OWNER";
+            // the same answer as for an account that does not exist: the refusal (visible in the initiator's transfer)
+            // must not tell whether someone else's account exists
+            return ACCOUNT_NOT_FOUND;
         }
         if (account.getStatus() != AccountStatus.ACTIVE) {
             return "ACCOUNT_NOT_ACTIVE";

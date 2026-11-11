@@ -10,7 +10,7 @@ import java.util.UUID;
 /**
  * Who may see a transfer: staff any, a client only those it initiated. Ownership of the source account is not checked
  * here (transfer-service does not have that data): account-service checks it on ReserveFunds by the command's initiatorId
- * (refusal NOT_ACCOUNT_OWNER).
+ * (refusal ACCOUNT_NOT_FOUND, the same as for a missing account, so it does not reveal that the account exists).
  */
 @Component("transferAccess")
 public class TransferAccess {
