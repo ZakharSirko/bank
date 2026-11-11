@@ -88,11 +88,13 @@ public class FraudCheckService {
         Instant now = clock.instant();
         Instant since = now.minus(properties.rules().velocity().window());
         UUID initiator = command.initiatorKey();
+        FraudCheckRepository.RecentWindow recent = checks.recentWindow(initiator, command.amount().currency(), since,
+                command.transferId());
         CheckContext context = new CheckContext(command.transferId(), initiator,
                 command.sourceAccountId(), command.destinationAccountId(),
                 command.amount().value(), command.amount().currency(), now,
-                checks.countRecent(initiator, since, command.transferId()),
-                checks.sumRecent(initiator, command.amount().currency(), since, command.transferId()),
+                recent.getAttempts(),
+                recent.getVolume(),
                 recipients.isKnown(initiator, command.destinationAccountId()),
                 blocklist.existsById(command.sourceAccountId()),
                 blocklist.existsById(command.destinationAccountId()));

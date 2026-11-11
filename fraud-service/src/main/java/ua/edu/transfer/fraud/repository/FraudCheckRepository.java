@@ -32,4 +32,23 @@ public interface FraudCheckRepository extends JpaRepository<FraudCheck, UUID>, J
             """)
     BigDecimal sumRecent(@Param("initiator") UUID initiator, @Param("currency") CurrencyCode currency,
                          @Param("since") Instant since, @Param("current") UUID current);
+
+    /** Velocity and volume of the initiator's window in one query (the two rules read the same rows). */
+    interface RecentWindow {
+        long getAttempts();
+
+        BigDecimal getVolume();
+    }
+
+    /** {@link #countRecent} and {@link #sumRecent} together: one index range scan instead of two. */
+    @Query("""
+            select count(c) as attempts,
+                   coalesce(sum(case when c.currency = :currency
+                                      and c.decision <> ua.edu.transfer.fraud.domain.Decision.REJECT
+                                     then c.amount else null end), 0) as volume
+            from FraudCheck c
+            where c.initiatorKey = :initiator and c.checkedAt >= :since and c.transferId <> :current
+            """)
+    RecentWindow recentWindow(@Param("initiator") UUID initiator, @Param("currency") CurrencyCode currency,
+                              @Param("since") Instant since, @Param("current") UUID current);
 }
