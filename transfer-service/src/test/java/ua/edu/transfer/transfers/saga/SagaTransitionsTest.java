@@ -111,8 +111,19 @@ class SagaTransitionsTest {
                     .anyMatch(status -> SagaTransitions.next(status, message).isPresent()
                             || RassTransitions.next(new RassTransitions.State(status, null, null), message, null).isPresent()
                             || RassTransitions.next(new RassTransitions.State(status, "APPROVED", "RESERVED"), message, null).isPresent());
-            assertTrue(used, message + " is never used (dead contract)");
+            if (message.transition()) {
+                assertTrue(used, message + " is never used (dead contract)");
+            } else {
+                // declared non-transition (SagaMessageType): it must never drive the state machine; its handling in
+                // TransferSagaService.handle is tested in TransferFlowIntegrationTest
+                // (stepDelayed_postponesTheDeadline_withoutCountingAnAttempt, creditReturned_marksTheTransfer_keepsItsStatus_once)
+                assertFalse(used, message + " is declared a non-transition but drives a transition");
+            }
         }
+        assertEquals(java.util.EnumSet.of(SagaMessageType.STEP_DELAYED, SagaMessageType.CREDIT_RETURNED),
+                Arrays.stream(SagaMessageType.values()).filter(message -> !message.transition())
+                        .collect(java.util.stream.Collectors.toCollection(() -> java.util.EnumSet.noneOf(SagaMessageType.class))),
+                "only these notices are exempt from the dead-contract check");
     }
 
     @Test
