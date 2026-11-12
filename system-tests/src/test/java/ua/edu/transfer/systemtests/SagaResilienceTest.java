@@ -202,25 +202,32 @@ abstract class SagaResilienceTest {
     }
 
     /**
-     * transfer-db unreachable for 15 s mid-saga: replies wait (retried while the database is down, not dead-lettered)
-     * and are applied once it is back; no transfer needs an operator.
+     * transfer-db unreachable for 40 s while replies arrive (2 s pool timeout): replies wait (retried while the database
+     * is down, not dead-lettered) and are applied once it is back; no transfer needs an operator, nothing goes to a DLT.
+     * Guards the common error handler (2afd906) and the repeated replies (89f65f3, fraud-service): on the code before
+     * them (7cf7d06) v1 lost fraud replies and 2 of 12 transfers ended in MANUAL_REVIEW. For v2 and v3 a general check.
      */
     @Test
     @Order(6)
-    void transferDatabaseOutage_15s_noTransferNeedsAnOperator() throws Exception {
+    void transferDatabaseOutage_40s_repliesWait_noTransferNeedsAnOperator() throws Exception {
         Pair pair = pair();
+        long deadLettersBefore = stack.deadLetters();
         slowKafka();
         List<UUID> ids = transfers(pair, 12);
         Thread.sleep(300);
         stack.transferDbProxy.disable();
-        Thread.sleep(15_000);
+        Thread.sleep(40_000);
         stack.heal();
 
-        Map<UUID, String> statuses = settleAndCheck("transfer-db outage 15s", ids, Duration.ofMinutes(4));
-        assertThat(statuses.values()).doesNotContain("ACTION_REQUIRED", "FAILED", "REJECTED");
+        Map<UUID, String> statuses = settleAndCheck("transfer-db outage 40s", ids, Duration.ofMinutes(4));
+        assertThat(statuses.values()).as("all completed").containsOnly("COMPLETED").hasSize(12);
+        assertThat(stack.deadLetters()).as("nothing dead-lettered").isEqualTo(deadLettersBefore);
     }
 
-    /** The Kafka broker restarts mid-saga: every transfer still settles, no money lost, no operator work. */
+    /**
+     * The Kafka broker restarts mid-saga: every transfer still settles, no money lost, no operator work. A general
+     * resilience check: it passes on the code before the Stage 2 changes too (audit), so it does not guard them.
+     */
     @Test
     @Order(7)
     void kafkaBrokerRestart_midSaga_transfersSettle() throws Exception {

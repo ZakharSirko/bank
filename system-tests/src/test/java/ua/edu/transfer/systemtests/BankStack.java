@@ -98,6 +98,9 @@ final class BankStack implements AutoCloseable {
         Map<String, String> common = Map.of(
                 // a service start must not depend on whether the database (behind the proxy) accepted the first connection in time
                 "SPRING_FLYWAY_CONNECTRETRIES", "30",
+                // a connection is waited for at most 2 s (as in the shards overlay): a database outage of a scenario
+                // surfaces as errors within it; with the 30 s default a 15-40 s outage would only slow the steps down
+                "SPRING_DATASOURCE_HIKARI_CONNECTIONTIMEOUT", "2000",
                 "SERVER_PORT", "8080", "KAFKA_BOOTSTRAP", "toxiproxy:19093",
                 "JWT_ISSUER_URI", Tokens.ISSUER, "JWT_JWK_SET_URI", jwks,
                 "DB_USER", postgres.getUsername(), "DB_PASSWORD", postgres.getPassword());
@@ -155,6 +158,20 @@ final class BankStack implements AutoCloseable {
                 toxic.remove();
             }
         }
+    }
+
+    /** Records in all dead-letter topics (*.DLT): the sum of their end offsets. */
+    long deadLetters() throws Exception {
+        org.testcontainers.containers.Container.ExecResult result = kafka.execInContainer("/opt/kafka/bin/kafka-get-offsets.sh",
+                "--bootstrap-server", "localhost:29092", "--topic", ".*\\.DLT");
+        long total = 0;
+        for (String line : result.getStdout().split("\\R")) {
+            String[] parts = line.trim().split(":");
+            if (parts.length == 3) {
+                total += Long.parseLong(parts[2]);
+            }
+        }
+        return total;
     }
 
     /** The Kafka broker restarts (its data stays in the container): producers and consumers reconnect. */
