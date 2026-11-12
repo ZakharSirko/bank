@@ -564,20 +564,50 @@ class AccountSagaCommandIntegrationTest {
     }
 
     /** Reads the topic from the beginning until count records of this transfer arrive (or 30 s pass). */
+    /**
+     * account.credits may still hold credits after SETTLE_MODE went from ASYNC_CREDIT back to ATOMIC (the default here):
+     * they must still be applied, so its listener runs in every mode.
+     */
+    @Test
+    void aCreditLeftInTheTopic_isAppliedInTheDefaultSettleMode() throws Exception {
+        Account source = account(CurrencyCode.UAH, "0", null);
+        Account beneficiary = account(CurrencyCode.UAH, "0", null);
+        UUID transfer = UUID.randomUUID();
+        String credit = """
+                {"messageId":"%s","type":"CREDIT","transferId":"%s","accountId":"%s","counterpartyAccountId":"%s",
+                 "amount":{"value":100.00,"currency":"UAH"},"occurredAt":"%s"}
+                """.formatted(UUID.randomUUID(), transfer, beneficiary.getId(), source.getId(), Instant.now());
+        kafkaTemplate.send(topics.accountCredits(), beneficiary.getId().toString(), credit).get();
+
+        Instant deadline = Instant.now().plus(WAIT);
+        while (Instant.now().isBefore(deadline)
+                && accounts.findById(beneficiary.getId()).orElseThrow().getBalance().signum() == 0) {
+            Thread.sleep(200);
+        }
+        assertBalance(beneficiary.getId(), "100.00", "0");
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM incoming_credits WHERE transfer_id = ?", Integer.class,
+                transfer));
+    }
+
     /** Consumer threads per listener: the global default (8), a per-listener override, the retry topics' own default. */
     @Test
     void listenerConcurrency_defaultsToTheGlobalValue_andIsSetPerListener() {
         Map<String, Integer> byTopic = new java.util.HashMap<>();
+        Map<String, Boolean> running = new java.util.HashMap<>();
         listeners.getListenerContainers().forEach(container -> {
             String[] topics = container.getContainerProperties().getTopics();
             if (topics != null && topics.length == 1) {
                 byTopic.put(topics[0], ((ConcurrentMessageListenerContainer<?, ?>) container).getConcurrency());
+                running.put(topics[0], container.isRunning());
             }
         });
         assertEquals(8, byTopic.get("account.commands"));
         assertEquals(8, byTopic.get("transfer.choreography"));
         assertEquals(3, byTopic.get("account.credits"));
         assertEquals(2, byTopic.get("account.commands.shard-retry"));
+        // the saga listeners run in every mode, account.credits included (it may hold credits after a mode change)
+        assertTrue(running.get("account.commands"));
+        assertTrue(running.get("account.credits"));
     }
 
     private List<ConsumerRecord<String, String>> awaitRecords(String topic, UUID transfer, int count) {
