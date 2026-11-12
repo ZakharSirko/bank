@@ -71,7 +71,7 @@ public class AccountCommandListener {
     @KafkaListener(topics = "${app.kafka.topics.account-commands}" + ShardParking.RETRY_SUFFIX,
             containerFactory = CreditTransitKafkaConfig.PERSISTENT_BATCH_FACTORY,
             autoStartup = "#{${app.sharding.enabled:false} and ${app.kafka.saga-listener.enabled:true}}",
-            concurrency = "${app.kafka.listener-concurrency.parked:1}")
+            concurrency = "${app.kafka.listener-concurrency.parked:2}")
     public void onParkedCommands(List<ConsumerRecord<String, String>> records) {
         process(records, null);
     }
