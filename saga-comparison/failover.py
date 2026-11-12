@@ -37,6 +37,28 @@ def timeline(environment, t0, kill_at):
     return [tuple(int(value) for value in line.split("|")) for line in rows.splitlines() if line]
 
 
+# Skipped duplicate commands: the processed_messages conflicts of the command consumers (account-saga, fraud-check),
+# from the counter bank.messages.duplicates of every replica (the "Duplicate command" log lines these runs counted
+# before are at DEBUG since 8b1036e). The same events for commands handled by AccountCommandHandler and FraudCheckService;
+# with sharding it also counts duplicates of the cross-shard credit steps (same consumer name), which the log count
+# missed, so sharded runs can show more than the earlier series did.
+DUPLICATE_CONSUMERS = ("account-saga", "fraud-check")
+
+
+def duplicate_commands(environment):
+    """Sum of bank_messages_duplicates_total{consumer in DUPLICATE_CONSUMERS} over the running replicas."""
+    total = 0.0
+    for service in ("account-service", "fraud-service"):
+        for container in rx.dc(environment, "ps", "-q", service).stdout.split():
+            metrics = subprocess.run(["docker", "exec", container, "curl", "-fsS", "http://localhost:9090/actuator/prometheus"],
+                                     capture_output=True, text=True).stdout
+            for line in metrics.splitlines():
+                if line.startswith("bank_messages_duplicates_total{") and any(
+                        f'consumer="{consumer}"' in line for consumer in DUPLICATE_CONSUMERS):
+                    total += float(line.rsplit(" ", 1)[1])
+    return total
+
+
 def recovery_seconds(series):
     before = [done for second, done, _ in series if -KILL_AT_S + 3 <= second < 0]
     if not before:
@@ -61,6 +83,7 @@ def session(policy, version, policy_env, rep):
     rx.realistic_setup(environment, version, c2, op)
 
     name = f"failover_{policy}_r{rep}_{service}-{replica}"
+    duplicates_before = duplicate_commands(environment)
     t0 = rx.db_now(environment)
     k6 = rx.run_k6(version, RATE, f"{DURATION_S}s", name)
     time.sleep(KILL_AT_S)
@@ -96,8 +119,8 @@ def session(policy, version, policy_env, rep):
                           if entries.get((tid, "DEBIT"), 0) != 1 or entries.get((tid, "CREDIT"), 0) != 1)
     booked_not_completed = sum(1 for tid in others if entries.get((tid, "DEBIT"), 0) or entries.get((tid, "CREDIT"), 0))
     money = rx.money_invariant(environment)
-    duplicates_skipped = sum(sum(1 for line in rx.dc(environment, "logs", "--no-color", svc).stdout.splitlines()
-                                 if "Duplicate command" in line) for svc in ("account-service", "fraud-service"))
+    # a replica killed and not restarted takes its counts with it (a lower bound then)
+    duplicates_skipped = round(duplicate_commands(environment) - duplicates_before)
     errors = {svc: sum(1 for line in rx.dc(environment, "logs", "--no-color", svc).stdout.splitlines() if " ERROR " in line)
               for svc in ("api-gateway", "account-service", "transfer-service", "fraud-service")}
     k6 = rx.k6_result(name)
@@ -114,6 +137,7 @@ def session(policy, version, policy_env, rep):
            "booked_but_not_completed": booked_not_completed, "money_balance_minus_deposits": money[0],
            "reservations_left": money[1], "money_in_transit": money[2], "down_s": DOWN_S,
            "duplicate_commands_skipped": duplicates_skipped,
+           "duplicates_source": "metric bank.messages.duplicates{consumer=account-saga|fraud-check}",
            "http_accepted": k6.get("accepted"), "http_failed_share": k6.get("failedShare"),
            "e2e_p50_ms": round(float(stats[0]) * 1000, 1) if stats[0] else None,
            "e2e_p95_ms": round(float(stats[1]) * 1000, 1) if stats[1] else None,
