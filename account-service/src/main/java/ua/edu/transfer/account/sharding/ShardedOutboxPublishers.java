@@ -14,7 +14,6 @@ import ua.edu.transfer.common.outbox.OutboxPublisher;
 import ua.edu.transfer.common.outbox.OutboxStore;
 import ua.edu.transfer.common.outbox.OutboxTracing;
 
-import javax.sql.DataSource;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -37,23 +36,11 @@ public class ShardedOutboxPublishers {
 
     public ShardedOutboxPublishers(Shards shards, OutboxStore store, KafkaTemplate<String, String> kafka, OutboxTracing tracing,
                                    PlatformTransactionManager transactionManager, JdbcTemplate jdbc, Settings settings) {
-        this(shards, store, kafka, tracing, transactionManager, jdbc, settings, List.of());
-    }
-
-    /** @param sessionLockShards each shard's own pool, for session lane locks (outbox.publisher.session-lane-lock); empty: off */
-    public ShardedOutboxPublishers(Shards shards, OutboxStore store, KafkaTemplate<String, String> kafka, OutboxTracing tracing,
-                                   PlatformTransactionManager transactionManager, JdbcTemplate jdbc, Settings settings,
-                                   List<DataSource> sessionLockShards) {
         this.shards = shards;
         for (int shard = 0; shard < shards.count(); shard++) {
             PlatformTransactionManager bound = new ShardBoundTransactionManager(transactionManager, shard);
-            OutboxPublisher publisher = new OutboxPublisher(store, kafka, tracing, bound, settings.batchSize(),
-                    settings.maxBatchesPerRun(), settings.ackTimeout(), settings.lanes(), settings.retention(),
-                    settings.busyRetry());
-            if (!sessionLockShards.isEmpty()) {
-                publisher.withSessionLaneLock(sessionLockShards.get(shard));
-            }
-            publishers.add(publisher);
+            publishers.add(new OutboxPublisher(store, kafka, tracing, bound, settings.batchSize(), settings.maxBatchesPerRun(),
+                    settings.ackTimeout(), settings.lanes(), settings.retention(), settings.busyRetry()));
         }
         this.processedCleanup = new ProcessedMessageCleanup(jdbc, settings.processedRetention(), settings.processedBatch(),
                 Clock.systemUTC());
