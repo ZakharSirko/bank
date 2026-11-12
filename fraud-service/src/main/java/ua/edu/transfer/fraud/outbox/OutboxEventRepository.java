@@ -16,6 +16,15 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long>,
      * Transaction-scoped advisory lock "publishing outbox lane N": one instance at a time publishes a lane, so the events
      * of a lane (and therefore of each key) reach Kafka in id order. Other instances skip the pass instead of waiting.
      */
+    /** When a message was published: empty when it is not in the outbox (any more), null value while pending. */
+    @Query(value = "SELECT published_at FROM outbox_events WHERE event_id = :eventId", nativeQuery = true)
+    List<Instant> publishedAt(@Param("eventId") java.util.UUID eventId);
+
+    /** Publishes a message again (a duplicate command whose reply was lost downstream). */
+    @Modifying
+    @Query(value = "UPDATE outbox_events SET published_at = NULL WHERE event_id = :eventId", nativeQuery = true)
+    int republish(@Param("eventId") java.util.UUID eventId);
+
     @Query(value = "SELECT pg_try_advisory_xact_lock(7957555, :lane)", nativeQuery = true)
     @Override
     boolean tryPublisherLock(@Param("lane") int lane);

@@ -23,13 +23,14 @@ import ua.edu.transfer.fraud.rules.RiskEngine;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
  * Checks a transfer. One transaction: the processed mark, the check row and the reply in the outbox, all or nothing.
- * A redelivered command is dropped by commandId.
+ * A redelivered command is not checked again (commandId); a retried one is answered again ({@link #resend}).
  */
 @Service
 public class FraudCheckService {
@@ -49,12 +50,18 @@ public class FraudCheckService {
     private final FraudProperties properties;
     private final Clock clock;
     private final MeterRegistry registry;
+    /**
+     * A duplicate whose reply went out less than this ago is a redelivery (the reply is on its way); an orchestrator
+     * retry comes after its step timeout, so its reply is published again.
+     */
+    private final Duration resendAfter;
 
     public FraudCheckService(FraudCheckRepository checks, BlockedAccountRepository blocklist,
                              KnownRecipientStore recipients, ProcessedMessageStore processed, RiskEngine engine,
                              OutboxService outbox, TopicProperties topics, FraudProperties properties, Clock clock,
                              MeterRegistry registry) {
-        this(checks, blocklist, recipients, processed, engine, outbox, topics, properties, clock, registry, false);
+        this(checks, blocklist, recipients, processed, engine, outbox, topics, properties, clock, registry, false,
+                Duration.ofSeconds(5));
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -63,8 +70,11 @@ public class FraudCheckService {
                              OutboxService outbox, TopicProperties topics, FraudProperties properties, Clock clock,
                              MeterRegistry registry,
                              @org.springframework.beans.factory.annotation.Value("${app.saga.causation-dedup:false}")
-                             boolean causationDedup) {
+                             boolean causationDedup,
+                             @org.springframework.beans.factory.annotation.Value("${app.saga.resend-reply-after:5s}")
+                             Duration resendAfter) {
         this.causationDedup = causationDedup;
+        this.resendAfter = resendAfter;
         this.checks = checks;
         this.blocklist = blocklist;
         this.recipients = recipients;
@@ -90,6 +100,7 @@ public class FraudCheckService {
     public Optional<FraudCheck> check(FraudCommand command, boolean choreography) {
         if (!processed.markProcessed(CONSUMER, command.commandId())) {
             log.debug("Duplicate command {} for transfer {} skipped", command.commandId(), command.transferId());
+            resend(command, choreography);
             return Optional.empty();
         }
         Optional<FraudCheck> earlier = checks.findById(command.transferId());
@@ -132,9 +143,26 @@ public class FraudCheckService {
         return Optional.of(check);
     }
 
+    /**
+     * A duplicate command (an orchestrator retry): its reply may have been lost downstream, and without an answer the
+     * retry never converges. The original reply is published again when still in the outbox; once purged, the stored
+     * decision of the transfer gives the same reply (same event id). A reply still pending or just published is on its
+     * way: nothing more is sent.
+     */
+    private void resend(FraudCommand command, boolean choreography) {
+        OutboxService.Presence presence = outbox.republishIfOlder(replyId(command), clock.instant().minus(resendAfter));
+        if (presence == OutboxService.Presence.GONE) {
+            checks.findById(command.transferId()).ifPresent(check -> reply(command, check, choreography));
+        }
+    }
+
+    private static UUID replyId(FraudCommand command) {
+        return UUID.nameUUIDFromBytes((command.commandId() + ":reply").getBytes(StandardCharsets.UTF_8));
+    }
+
     private void reply(FraudCommand command, FraudCheck check, boolean choreography) {
         Assessment assessment = AssessmentView.of(check);
-        UUID eventId = UUID.nameUUIDFromBytes((command.commandId() + ":reply").getBytes(StandardCharsets.UTF_8));
+        UUID eventId = replyId(command);
         if (choreography) {
             ChoreographyEvent event = new ChoreographyEvent(eventId, check.getDecision().eventType(), check.getTransferId(),
                     command.sourceAccountId(), command.destinationAccountId(),

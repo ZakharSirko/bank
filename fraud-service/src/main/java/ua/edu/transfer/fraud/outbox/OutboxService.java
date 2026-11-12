@@ -52,6 +52,34 @@ public class OutboxService {
     private static final List<String> COLUMNS = List.of("event_id", "message_key", "event_type", "topic", "payload",
             "created_at", "traceparent", "not_before");
 
+    /** A message in the outbox: still pending, published at a time, or gone (purged / never written). */
+    public enum Presence { PENDING, PUBLISHED, GONE }
+
+    /**
+     * Sends an already written message again if it was published before {@code publishedBefore}: it is marked
+     * unpublished and goes out with the next pass (same event id, so consumers that already have it skip it). A message
+     * still pending or published since then is left alone (it is on its way).
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Presence republishIfOlder(UUID eventId, Instant publishedBefore) {
+        if (deferred.pending("outbox_events", row -> eventId.equals(row[0]))) {
+            return Presence.PENDING; // written by this transaction, inserted at its commit
+        }
+        List<Instant> found = repository.publishedAt(eventId);
+        if (found.isEmpty()) {
+            return Presence.GONE;
+        }
+        Instant publishedAt = found.get(0);
+        if (publishedAt == null) {
+            return Presence.PENDING;
+        }
+        if (publishedAt.isBefore(publishedBefore)) {
+            repository.republish(eventId);
+            events.publishEvent(OutboxEnqueued.INSTANCE);
+        }
+        return Presence.PUBLISHED;
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
     public void enqueue(UUID eventId, String topic, String key, String eventType, Object payload) {
         try {
