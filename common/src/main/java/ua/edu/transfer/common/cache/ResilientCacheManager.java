@@ -100,27 +100,6 @@ public class ResilientCacheManager implements CacheManager {
         return delegate.getCacheNames();
     }
 
-    /**
-     * Several keys of one cache evicted by one call to the store (e.g. one Redis DEL), under the rules of evict: it runs
-     * even when the breaker is open, its outcome is recorded, a failure is only logged (the entries expire with their TTL).
-     */
-    public void evictAll(String cacheName, Collection<?> keys, Runnable bulkEvict) {
-        boolean permitted = breaker.tryAcquirePermission();
-        long start = System.nanoTime();
-        try {
-            bulkEvict.run();
-            if (permitted) {
-                breaker.onSuccess(System.nanoTime() - start, TimeUnit.NANOSECONDS);
-            }
-        } catch (RuntimeException exception) {
-            if (permitted) {
-                breaker.onError(System.nanoTime() - start, TimeUnit.NANOSECONDS, exception);
-            }
-            log.warn("Cache '{}' evict failed for keys {}, falling back to the database: {}", cacheName, keys,
-                    exception.toString());
-        }
-    }
-
     final class ResilientCache implements Cache {
 
         private final Cache target;

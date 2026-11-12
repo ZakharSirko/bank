@@ -14,7 +14,6 @@ import ua.edu.transfer.account.repository.AccountRepository;
 import ua.edu.transfer.account.saga.CreditMessage;
 import ua.edu.transfer.account.saga.CreditMode;
 import ua.edu.transfer.account.saga.CreditReceiver;
-import ua.edu.transfer.account.service.Counterparties;
 import ua.edu.transfer.account.sharding.Shards;
 
 import java.util.ArrayList;
@@ -39,12 +38,10 @@ public class CreditTransitListener {
     private final Shards shards;
     private final CreditMode creditMode;
     private final ShardParking parking;
-    private final Counterparties counterparties;
 
     public CreditTransitListener(CreditReceiver receiver, ObjectMapper mapper, Validator validator, BatchProcessing batch,
                                  AccountRepository accounts, Shards shards,
-                                 @Value("${app.credits.mode:DIRECT}") CreditMode creditMode, ShardParking parking,
-                                 Counterparties counterparties) {
+                                 @Value("${app.credits.mode:DIRECT}") CreditMode creditMode, ShardParking parking) {
         this.receiver = receiver;
         this.mapper = mapper;
         this.validator = validator;
@@ -53,7 +50,6 @@ public class CreditTransitListener {
         this.shards = shards;
         this.creditMode = creditMode;
         this.parking = parking;
-        this.counterparties = counterparties;
     }
 
     @KafkaListener(topics = "${app.kafka.topics.account-credits}",
@@ -99,10 +95,6 @@ public class CreditTransitListener {
         if (!ids.isEmpty()) {
             accounts.lockAllInIdOrder(ids);
         }
-        // the other side of each credit, for its history event (app.saga.batch.counterparty-prefetch)
-        List<UUID> parties = new ArrayList<>();
-        records.forEach(record -> parsed.get(record).ifPresent(message -> parties.add(message.counterpartyAccountId())));
-        counterparties.prefetch(parties);
     }
 
     private void onCredit(ParsedRecords<CreditMessage> parsed, ConsumerRecord<String, String> record)
