@@ -6,6 +6,7 @@ global:
 
 rule_files:
   - /etc/prometheus/alerts.yml
+  - /etc/prometheus/alerts-kafka-exporter.yml
 
 scrape_configs:
   - job_name: bank

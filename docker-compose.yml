@@ -450,6 +450,7 @@ services:
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ./observability/alerts-kafka-exporter.yml:/etc/prometheus/alerts-kafka-exporter.yml:ro
 
   # consumer-group lag and topic offsets (DLT size) for Prometheus; optional, with the observability profile
   kafka-exporter:
