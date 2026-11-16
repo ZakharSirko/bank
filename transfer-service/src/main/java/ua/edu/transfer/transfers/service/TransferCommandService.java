@@ -45,7 +45,8 @@ public class TransferCommandService {
         }
         // a repeat of an accepted transfer (above) is always answered; a new one only while the system keeps up
         if (backlog.saturated(request.sourceAccountId(), request.destinationAccountId())) {
-            throw new SagaOverloadedException("Too many transfers in progress (" + backlog.inFlight() + "), retry later");
+            // the load itself (sagas in flight) stays internal: it is in the metrics, not in the answer to a client
+            throw new SagaOverloadedException("Too many transfers in progress, retry later");
         }
         try {
             return new CreateResult(registrar.register(version, initiatorId, idempotencyKey, request), true);

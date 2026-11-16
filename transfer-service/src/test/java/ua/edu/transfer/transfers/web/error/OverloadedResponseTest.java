@@ -16,7 +16,7 @@ class OverloadedResponseTest {
     @Test
     void overloaded_is429ProblemWithRetryAfter() {
         ResponseEntity<ProblemDetail> response = new ApiExceptionHandler()
-                .handleOverloaded(new SagaOverloadedException("Too many transfers in progress (500), retry later"));
+                .handleOverloaded(new SagaOverloadedException("Too many transfers in progress, retry later"));
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
         assertThat(response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("1");

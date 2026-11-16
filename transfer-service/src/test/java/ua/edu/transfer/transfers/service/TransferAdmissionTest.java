@@ -44,7 +44,8 @@ class TransferAdmissionTest {
         when(backlog.inFlight()).thenReturn(500L);
 
         assertThatThrownBy(() -> service.create(SagaVersion.PARALLEL, initiator, "k1", request))
-                .isInstanceOf(SagaOverloadedException.class).hasMessageContaining("500");
+                .isInstanceOf(SagaOverloadedException.class).hasMessageContaining("retry later")
+                .hasMessageNotContaining("500"); // the number of sagas in flight is not disclosed
         verify(registrar, never()).register(any(), any(), any(), any());
     }
 
