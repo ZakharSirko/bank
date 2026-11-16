@@ -180,9 +180,12 @@ jobs:
           owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           tag="sha-$(echo "$COMMIT" | cut -c1-7)"
           profiles=$(for p in $(echo "$DEPLOY_PROFILES" | tr ',' ' '); do printf -- '--profile %s ' "$p"; done)
+          extra=''; case ",$DEPLOY_PROFILES," in *,observability,*) extra=GRAFANA_ADMIN_PASSWORD;; esac
           ssh -i ~/.ssh/deploy -p "$DEPLOY_PORT" "$TARGET" bash -s <<EOF
           set -euo pipefail
           cd '$DEPLOY_PATH'
+          # no deployment with a secret unset or at its development default (compose would fall back to it silently)
+          bash infra/require-secrets.sh .env $extra
           echo '$TOKEN' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin
           export IMAGE_REGISTRY='ghcr.io/$owner' IMAGE_TAG='$tag'
           docker compose $profiles pull --quiet

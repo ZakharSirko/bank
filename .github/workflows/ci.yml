@@ -127,6 +127,14 @@ jobs:
           # fewer consumer threads for CPU-capped stands, alone and on top of the others
           docker compose -f docker-compose.yml -f docker-compose.cpu-capped.yml --profile apps config --quiet
           SCALE_REPLICAS=2 docker compose -f docker-compose.yml -f docker-compose.scale.yml -f docker-compose.shards.yml             -f docker-compose.cpu-capped.yml --profile apps config --quiet
+      - name: Deployment secrets check refuses unset and default secrets
+        run: |
+          printf 'DB_PASSWORD=\n' > /tmp/empty.env
+          if bash infra/require-secrets.sh /tmp/empty.env; then echo "accepted unset secrets"; exit 1; fi
+          if bash infra/require-secrets.sh .env.example; then echo "accepted the development defaults"; exit 1; fi
+          for v in DB_PASSWORD KEYCLOAK_ADMIN_PASSWORD GATEWAY_CLIENT_SECRET BANK_CLI_CLIENT_SECRET BANK_CLIENT1_PASSWORD \
+                   BANK_CLIENT2_PASSWORD BANK_OPERATOR_PASSWORD BANK_ADMIN_PASSWORD; do echo "$v=$(openssl rand -hex 12)"; done > /tmp/strong.env
+          bash infra/require-secrets.sh /tmp/strong.env
       - name: Prometheus rules are valid
         run: |
           docker run --rm --entrypoint promtool -v "$PWD/observability":/rules:ro prom/prometheus:v2.54.1             check rules /rules/alerts.yml /rules/alerts-kafka-exporter.yml
