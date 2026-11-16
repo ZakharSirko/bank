@@ -56,15 +56,18 @@ public class DepositService {
         }
         String hash = hash(accountId + "|" + request.amount().stripTrailingZeros().toPlainString() + "|"
                 + request.currency() + "|" + (request.comment() == null ? "" : request.comment()));
-        Optional<Deposit> existing = deposits.findByCreatedByAndIdempotencyKey(operatorId, idempotencyKey);
-        if (existing.isPresent()) {
-            if (!existing.get().getRequestHash().equals(hash)) {
-                throw new ConflictException("Idempotency-Key was already used with a different request");
-            }
-            return new Result(existing.get(), true);
+        Optional<Result> replay = replay(operatorId, idempotencyKey, hash);
+        if (replay.isPresent()) {
+            return replay.get();
         }
 
         Account account = accounts.lockById(accountId).orElseThrow(() -> new AccountNotFoundException(accountId));
+        // a concurrent request with the same key (a client retry while the first is still running) waited for this
+        // account lock: once it holds the lock, the first one has committed, and this one is its replay
+        replay = replay(operatorId, idempotencyKey, hash);
+        if (replay.isPresent()) {
+            return replay.get();
+        }
         if (account.getStatus() != AccountStatus.ACTIVE) {
             throw new ConflictException("Account is " + account.getStatus() + "; deposits are possible only to ACTIVE accounts");
         }
@@ -79,6 +82,17 @@ public class DepositService {
         audit.info("Deposit {} to account {}: {} {} by {} ({})", deposit.getId(), accountId, request.amount(),
                 request.currency(), operatorId, request.comment());
         return new Result(deposit, false);
+    }
+
+    private Optional<Result> replay(UUID operatorId, String idempotencyKey, String hash) {
+        Optional<Deposit> existing = deposits.findByCreatedByAndIdempotencyKey(operatorId, idempotencyKey);
+        if (existing.isEmpty()) {
+            return Optional.empty();
+        }
+        if (!existing.get().getRequestHash().equals(hash)) {
+            throw new ConflictException("Idempotency-Key was already used with a different request");
+        }
+        return Optional.of(new Result(existing.get(), true));
     }
 
     private static String hash(String value) {
