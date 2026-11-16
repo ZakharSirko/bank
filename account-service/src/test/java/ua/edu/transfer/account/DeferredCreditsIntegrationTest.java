@@ -194,11 +194,15 @@ class DeferredCreditsIntegrationTest {
         folder.foldAll();
 
         assertThat(balance(beneficiary)).isEqualByComparingTo("400.00");
+        assertThat(jdbc.queryForObject("SELECT sum(amount) FROM ledger_entries WHERE account_id = ? AND direction = 'CREDIT'",
+                BigDecimal.class, beneficiary)).as("balance = sum of the credits").isEqualByComparingTo("400.00");
+        // in the order the folders applied them (a booking committed later than a higher id is folded in a later pass;
+        // within one pass in id order), each booking adds its 10.00 once: 10, 20, ..., 400
         List<BigDecimal> balanceAfter = jdbc.queryForList("SELECT balance_after FROM ledger_entries WHERE account_id = ?"
-                + " AND direction = 'CREDIT' ORDER BY id", BigDecimal.class, beneficiary);
+                + " AND direction = 'CREDIT' ORDER BY applied_at, id", BigDecimal.class, beneficiary);
         assertThat(balanceAfter).hasSize(transfers);
         for (int index = 0; index < transfers; index++) {
-            assertThat(balanceAfter.get(index)).as("booking %d applied exactly once, in id order", index)
+            assertThat(balanceAfter.get(index)).as("booking %d applied exactly once, in the order of application", index)
                     .isEqualByComparingTo(BigDecimal.TEN.multiply(BigDecimal.valueOf(index + 1)));
         }
         for (UUID transferId : ids) {
