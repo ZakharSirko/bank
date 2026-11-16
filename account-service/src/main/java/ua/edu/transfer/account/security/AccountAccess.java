@@ -24,8 +24,8 @@ public class AccountAccess {
     }
 
     /**
-     * Staff: any account; a client: only its own. For an unknown id returns true so the controller answers 404 (ids are
-     * random UUIDs, existence cannot be probed).
+     * Staff: any account; a client: only its own. Someone else's account is answered exactly like one that does not
+     * exist (404, the same problem body): a client cannot tell whether an account id belongs to someone else.
      */
     public boolean canAccess(UUID accountId, Authentication auth) {
         if (CurrentUser.isStaff(auth)) {
@@ -34,11 +34,11 @@ public class AccountAccess {
         if (!CurrentUser.isClient(auth)) {
             return false;
         }
-        try {
-            return accounts.get(accountId).getOwnerId().equals(CurrentUser.id(auth));
-        } catch (AccountNotFoundException notFound) {
-            return true;
+        // a missing account throws AccountNotFoundException here as well (404)
+        if (!accounts.get(accountId).getOwnerId().equals(CurrentUser.id(auth))) {
+            throw new AccountNotFoundException(accountId);
         }
+        return true;
     }
 
     /** A client opens accounts only for itself. */

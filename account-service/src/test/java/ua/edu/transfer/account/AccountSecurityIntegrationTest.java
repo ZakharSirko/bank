@@ -23,13 +23,15 @@ import ua.edu.transfer.account.repository.AccountRepository;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static ua.edu.transfer.account.TestJwt.*;
 
 /**
- * account-service access matrix: no token 401, someone else's account 403 (also when it is already in Redis),
+ * account-service access matrix: no token 401, someone else's account 404 like a missing one (also when it is already
+ * in Redis),
  * blocking an account only for staff. Errors in RFC 7807 like the rest of the API.
  */
 @SpringBootTest(properties = {"outbox.publisher.enabled=false", "spring.kafka.admin.auto-create=false",
@@ -109,6 +111,20 @@ class AccountSecurityIntegrationTest {
         open(operator(), CLIENT2); // staff open accounts for anyone
     }
 
+    /** A foreign and a missing account give the same answer, apart from the id the client asked for. */
+    @Test
+    void foreignAndMissingAccount_areAnsweredIdentically() throws Exception {
+        String foreign = open(client(CLIENT1), CLIENT1);
+        String missing = UUID.randomUUID().toString();
+        for (String path : java.util.List.of("/api/v1/accounts/{id}", "/api/v2/accounts/{id}")) {
+            String foreignBody = mvc.perform(get(path, foreign).with(client(CLIENT2)))
+                    .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
+            String missingBody = mvc.perform(get(path, missing).with(client(CLIENT2)))
+                    .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
+            assertEquals(missingBody.replace(missing, "<id>"), foreignBody.replace(foreign, "<id>"), path);
+        }
+    }
+
     @Test
     void client_cannotReadOrModifyForeignAccount_evenWhenItIsCached() throws Exception {
         String id = open(client(CLIENT1), CLIENT1);
@@ -116,11 +132,12 @@ class AccountSecurityIntegrationTest {
         mvc.perform(get("/api/v1/accounts/{id}", id).with(client(CLIENT1))).andExpect(status().isOk());
         assertNotNull(cacheManager.getCache("accounts").get(UUID.fromString(id)), "account is now in Redis");
 
-        mvc.perform(get("/api/v1/accounts/{id}", id).with(client(CLIENT2))).andExpect(status().isForbidden());
-        mvc.perform(get("/api/v2/accounts/{id}", id).with(client(CLIENT2))).andExpect(status().isForbidden());
+        // someone else's account is answered like one that does not exist
+        mvc.perform(get("/api/v1/accounts/{id}", id).with(client(CLIENT2))).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v2/accounts/{id}", id).with(client(CLIENT2))).andExpect(status().isNotFound());
         mvc.perform(put("/api/v1/accounts/{id}", id).with(client(CLIENT2)).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"name\":\"stolen\"}")).andExpect(status().isForbidden());
-        mvc.perform(delete("/api/v1/accounts/{id}", id).with(client(CLIENT2))).andExpect(status().isForbidden());
+                .content("{\"name\":\"stolen\"}")).andExpect(status().isNotFound());
+        mvc.perform(delete("/api/v1/accounts/{id}", id).with(client(CLIENT2))).andExpect(status().isNotFound());
 
         mvc.perform(get("/api/v1/accounts/{id}", id).with(client(CLIENT1)))
                 .andExpect(status().isOk())

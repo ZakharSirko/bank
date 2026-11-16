@@ -61,7 +61,7 @@ class AccountCacheResilienceTest {
                         .content("{\"name\":\"Renamed\"}"))
                 .andExpect(status().isOk());
         mvc.perform(get("/api/v1/accounts/{id}", id).with(client(CLIENT2)))        // access is checked without the cache too
-                .andExpect(status().isForbidden());
+                .andExpect(status().isNotFound());                                 // someone else's: like a missing one
 
         UUID transfer = UUID.randomUUID();                                         // saga: evict after the commit
         reservations.save(FundReservation.reserved(transfer, UUID.fromString(id), new BigDecimal("10.00"),

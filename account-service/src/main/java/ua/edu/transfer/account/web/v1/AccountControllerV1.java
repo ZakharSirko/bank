@@ -65,8 +65,7 @@ public class AccountControllerV1 {
 
     @GetMapping("/{id}")
     @Operation(summary = "Get a Account by id")
-    @ApiResponse(responseCode = "404", description = "Account not found")
-    @ApiResponse(responseCode = "403", description = "Account belongs to another client")
+    @ApiResponse(responseCode = "404", description = "Account not found (also for another client's account)")
     @PreAuthorize("@accountAccess.canAccess(#id, authentication)")
     public AccountResponse get(@PathVariable UUID id) {
         return AccountMapper.toV1(service.get(id));
