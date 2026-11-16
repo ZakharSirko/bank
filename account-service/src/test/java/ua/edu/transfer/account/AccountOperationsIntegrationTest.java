@@ -167,6 +167,6 @@ class AccountOperationsIntegrationTest {
     private static AccountCommand command(UUID transfer, String type, UUID account) {
         return new AccountCommand(UUID.nameUUIDFromBytes((transfer + ":" + type).getBytes(StandardCharsets.UTF_8)),
                 type, transfer, account, null, null, new AccountCommand.Amount(new BigDecimal("100.00"), CurrencyCode.UAH),
-                0, Instant.now(), null);
+                0, Instant.now(), CLIENT1); // the transfer's initiator: the owner of the source account
     }
 }

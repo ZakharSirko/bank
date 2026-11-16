@@ -2,7 +2,6 @@ package ua.edu.transfer.account.saga;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,16 +38,8 @@ class ReservationSteps {
     private final SagaReplies replies;
     /** A missing account and someone else's account are refused alike. */
     static final String ACCOUNT_NOT_FOUND = "ACCOUNT_NOT_FOUND";
-    /**
-     * Refuse a reserve without the initiator (INITIATOR_REQUIRED) instead of skipping the ownership check. Every producer
-     * sets it (orchestrator commands, v2 events); off by default because older tests build commands without it.
-     */
-    private final boolean requireInitiator;
-
     ReservationSteps(AccountRepository accounts, FundReservationRepository reservations, LedgerEntryRepository ledger,
-                     LedgerBooking booking, SagaReplies replies,
-                     @Value("${app.saga.require-initiator:false}") boolean requireInitiator) {
-        this.requireInitiator = requireInitiator;
+                     LedgerBooking booking, SagaReplies replies) {
         this.accounts = accounts;
         this.reservations = reservations;
         this.ledger = ledger;
@@ -83,7 +74,8 @@ class ReservationSteps {
 
     private String rejection(Account account, AccountCommand command, BigDecimal amount) {
         // ownership is checked by the data owner: transfer-service does not know whose account it is
-        if (command.initiatorId() == null && requireInitiator) {
+        // a reserve without the initiator is refused instead of skipping the ownership check (every producer sets it)
+        if (command.initiatorId() == null) {
             return "INITIATOR_REQUIRED";
         }
         if (command.initiatorId() != null && !command.initiatorId().equals(account.getOwnerId())) {

@@ -465,7 +465,7 @@ class AccountSagaCommandIntegrationTest {
 
         CommandResult result = handler.handle(new AccountCommand(UUID.randomUUID(), "ReserveFunds", transfer, source.getId(),
                 source.getId(), destination.getId(), new AccountCommand.Amount(new BigDecimal("30.00"), CurrencyCode.UAH),
-                0, Instant.now(), null), AccountCommandHandler.Channel.CHOREOGRAPHY);
+                0, Instant.now(), source.getOwnerId()), AccountCommandHandler.Channel.CHOREOGRAPHY);
 
         assertEquals("FundsReserved", result.reply());
         assertTrue(replyTypesInOutbox().isEmpty(), "choreography has no reply to an orchestrator");
@@ -517,9 +517,12 @@ class AccountSagaCommandIntegrationTest {
         return handler.handle(cmd(UUID.randomUUID(), "ReserveFunds", account.getId(), amount, currency));
     }
 
-    private static AccountCommand cmd(UUID transfer, String type, UUID accountId, String amount, String currency) {
+    /** The initiator is the account's owner, as in every transfer (a reserve without one is refused). */
+    private AccountCommand cmd(UUID transfer, String type, UUID accountId, String amount, String currency) {
+        UUID initiator = accounts.findById(accountId).map(Account::getOwnerId).orElseGet(UUID::randomUUID); // a missing account: any initiator (refused as missing)
         return new AccountCommand(commandId(transfer, type), type, transfer, accountId, null, null,
-                new AccountCommand.Amount(new BigDecimal(amount), CurrencyCode.valueOf(currency)), 0, Instant.now(), null);
+                new AccountCommand.Amount(new BigDecimal(amount), CurrencyCode.valueOf(currency)), 0, Instant.now(),
+                initiator);
     }
 
     private static UUID commandId(UUID transfer, String type) {
@@ -532,9 +535,9 @@ class AccountSagaCommandIntegrationTest {
         return """
                 {"commandId":"%s","commandType":"%s","transferId":"%s","accountId":"%s",
                  "sourceAccountId":"%s","destinationAccountId":"%s",
-                 "amount":{"value":%s,"currency":"%s"},"attempt":0,"issuedAt":"%s"}
+                 "amount":{"value":%s,"currency":"%s"},"attempt":0,"issuedAt":"%s","initiatorId":"%s"}
                 """.formatted(commandId(transfer, type), type, transfer, accountId, source.getId(),
-                destination.getId(), amount, currency, Instant.now());
+                destination.getId(), amount, currency, Instant.now(), source.getOwnerId());
     }
 
     private void send(String json) throws Exception {
