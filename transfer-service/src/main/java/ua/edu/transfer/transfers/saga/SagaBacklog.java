@@ -32,9 +32,11 @@ import java.util.stream.Collectors;
  *   <li><b>queue-aware step timeout</b>: with many sagas in flight a reply is most likely queued, not lost, so the step
  *       timeout stretches (up to x3 at max-in-flight). Otherwise command retries would only add load to an overloaded system.</li>
  * </ul>
- * With a sharded account-db (transfer.saga.account-shards = K > 1) admission is per shard of the sender's account:
- * each shard may have limit / K sagas in flight. Transfers stuck on a shard whose database is down then fill only
- * that shard's share, and transfers from the other shards are still accepted. K = 1 (default): one global limit.
+ * With a sharded account-db (transfer.saga.account-shards = K > 1) admission is per shard: each shard may have
+ * limit / K sagas waiting on it. A saga counts against the shard it waits on - the beneficiary's while it credits, the
+ * sender's otherwise - and a new transfer needs room in the shards of both its accounts. Transfers stuck on a shard
+ * whose database is down then fill only that shard's share (also those from senders in other shards), and transfers
+ * between the other shards are still accepted. K = 1 (default): one global limit.
  * <p>
  * The limit is max-in-flight (static, the default) or, with transfer.saga.admission.adaptive.enabled, an
  * {@link AdaptiveLimit} between floor and max-in-flight driven by the latency of the sagas that complete. Sharded and
@@ -96,7 +98,10 @@ public class SagaBacklog {
                 .collect(Collectors.joining(",")) + ")";
         this.query = this.accountShards == 1
                 ? "SELECT count(*) FROM transfers WHERE " + waiting
-                : "SELECT " + AccountShards.sql("source_account_id", this.accountShards) + " AS shard, count(*) "
+                // the shard the saga waits on: the beneficiary's while crediting, the sender's in every other step
+                : "SELECT CASE WHEN status = 'CREDITING' THEN "
+                        + AccountShards.sql("destination_account_id", this.accountShards) + " ELSE "
+                        + AccountShards.sql("source_account_id", this.accountShards) + " END AS shard, count(*) "
                         + "FROM transfers WHERE " + waiting + " GROUP BY 1";
         Gauge.builder("bank.saga.in.flight", inFlight, AtomicLong::get)
                 .description("Sagas waiting for participants").register(registry);
@@ -194,13 +199,27 @@ public class SagaBacklog {
 
     /** Whether to refuse a new transfer from this account: the share of its shard is used up (or the global limit). */
     public boolean saturated(UUID sourceAccountId) {
+        return saturated(sourceAccountId, null);
+    }
+
+    /**
+     * Whether to refuse a new transfer between these accounts: the share of the sender's or of the beneficiary's shard
+     * is used up (it will wait on both). Without shards: the global limit.
+     */
+    public boolean saturated(UUID sourceAccountId, UUID destinationAccountId) {
         if (accountShards == 1 || sourceAccountId == null) {
             return saturated();
         }
         if (props.maxInFlight() <= 0) {
             return false;
         }
-        int shard = AccountShards.of(sourceAccountId, accountShards);
+        if (full(AccountShards.of(sourceAccountId, accountShards))) {
+            return true;
+        }
+        return destinationAccountId != null && full(AccountShards.of(destinationAccountId, accountShards));
+    }
+
+    private boolean full(int shard) {
         return inFlightByShard.get(shard) >= shareOf(shard);
     }
 
