@@ -44,13 +44,11 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * app.persistence.deferred-inserts=true: outbox messages and history rows of a transaction are inserted together at
+ * Deferred inserts: outbox messages and history rows of a transaction are inserted together at
  * its commit (DeferredInserts). Ids follow the write order (in one transaction, across concurrent writers, through the
  * publisher lanes of two instances), a rollback leaves nothing, and saga history keeps its order.
- * The old path (one insert per row) is what every other test of this module runs.
  */
 @SpringBootTest(properties = {
-        "app.persistence.deferred-inserts=true",
         "outbox.publisher.enabled=false",
         "transfer.saga.scanner.enabled=false",
         "spring.kafka.listener.auto-startup=false",

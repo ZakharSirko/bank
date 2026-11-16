@@ -26,7 +26,7 @@ public class OutboxService {
     private final ObjectMapper mapper;
     private final OutboxTracing tracing;
     private final ApplicationEventPublisher events;
-    /** On (app.persistence.deferred-inserts): messages inserted together before the commit. */
+    /** Messages of a transaction are inserted together before its commit. */
     private final DeferredInserts deferred;
 
     public OutboxService(OutboxEventRepository repository, ObjectMapper mapper, OutboxTracing tracing,
@@ -101,17 +101,9 @@ public class OutboxService {
             Instant now = Instant.now();
             String json = mapper.writeValueAsString(payload);
             Instant notBefore = delay.isZero() ? null : now.plus(delay);
-            if (deferred.enabled()) {
-                deferred.add("outbox_events", COLUMNS, eventId, aggregateType, aggregateId, eventType, topic, json,
-                        Timestamp.from(now), tracing.currentTraceparent(), notBefore == null ? null : Timestamp.from(notBefore));
-            } else {
-                OutboxEvent event = new OutboxEvent(eventId, aggregateType, aggregateId, eventType, topic, json, now);
-                event.setTraceparent(tracing.currentTraceparent());
-                if (notBefore != null) {
-                    event.setNotBefore(notBefore);
-                }
-                repository.save(event);
-            }
+            // inserted with the transaction's other messages just before its commit
+            deferred.add("outbox_events", COLUMNS, eventId, aggregateType, aggregateId, eventType, topic, json,
+                    Timestamp.from(now), tracing.currentTraceparent(), notBefore == null ? null : Timestamp.from(notBefore));
             // the publisher wakes up after the commit (or when the event becomes available)
             events.publishEvent(delay.isZero() ? OutboxEnqueued.INSTANCE : new OutboxEnqueued(delay));
         } catch (JsonProcessingException exception) {

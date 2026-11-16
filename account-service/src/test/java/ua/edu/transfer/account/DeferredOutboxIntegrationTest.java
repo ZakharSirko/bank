@@ -36,12 +36,12 @@ import static ua.edu.transfer.account.TestJwt.CLIENT1;
 import static ua.edu.transfer.account.TestJwt.OPERATOR;
 
 /**
- * app.persistence.deferred-inserts=true in account-service: the outbox rows of a transaction go in at its commit.
+ * Deferred inserts in account-service: the outbox rows of a transaction go in at its commit.
  * Steps of one transfer in one transaction still read what they need (the ledger is written as before), the messages
  * keep their write order, and a duplicate command in the same transaction finds its reply still queued (no second
- * reply). The old path is what every other test of this module runs.
+ * reply).
  */
-@SpringBootTest(properties = {"app.persistence.deferred-inserts=true", "outbox.publisher.enabled=false",
+@SpringBootTest(properties = {"outbox.publisher.enabled=false",
         "spring.kafka.admin.auto-create=false", "app.kafka.saga-listener.enabled=false", "app.credits.mode=DIRECT"})
 @Testcontainers
 class DeferredOutboxIntegrationTest {

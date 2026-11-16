@@ -19,10 +19,10 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * app.persistence.deferred-inserts=true in fraud-service: the outbox rows of a transaction go in at its commit, ids in
- * write order, nothing before the commit. The old path is what every other test of this module runs.
+ * Deferred inserts in fraud-service: the outbox rows of a transaction go in at its commit, ids in
+ * write order, nothing before the commit.
  */
-@SpringBootTest(properties = {"app.persistence.deferred-inserts=true", "app.kafka.listeners.enabled=false",
+@SpringBootTest(properties = {"app.kafka.listeners.enabled=false",
         "outbox.publisher.enabled=false", "spring.kafka.admin.auto-create=false"})
 @Testcontainers
 class DeferredOutboxIntegrationTest {

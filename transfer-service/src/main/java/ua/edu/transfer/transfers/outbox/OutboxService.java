@@ -18,17 +18,15 @@ import java.util.List;
 @Service
 public class OutboxService {
 
-    private final OutboxEventRepository repository;
     private final ObjectMapper mapper;
     private final OutboxTracing tracing;
     private final ApplicationEventPublisher events;
-    /** On (app.persistence.deferred-inserts): messages inserted together before the commit. */
+    /** Messages of a transaction are inserted together before its commit. */
     private final DeferredInserts deferred;
 
-    public OutboxService(OutboxEventRepository repository, ObjectMapper mapper, OutboxTracing tracing,
+    public OutboxService(ObjectMapper mapper, OutboxTracing tracing,
                          ApplicationEventPublisher events,
                          DeferredInserts deferred) {
-        this.repository = repository;
         this.mapper = mapper;
         this.tracing = tracing;
         this.events = events;
@@ -47,14 +45,9 @@ public class OutboxService {
         try {
             String json = mapper.writeValueAsString(payload);
             Instant now = Instant.now();
-            if (deferred.enabled()) {
-                deferred.add("outbox_events", COLUMNS, eventId, key, eventType, topic, json, Timestamp.from(now),
-                        tracing.currentTraceparent());
-            } else {
-                OutboxEvent event = new OutboxEvent(eventId, key, eventType, topic, json, now);
-                event.setTraceparent(tracing.currentTraceparent());
-                repository.save(event);
-            }
+            // inserted with the transaction's other messages just before its commit
+            deferred.add("outbox_events", COLUMNS, eventId, key, eventType, topic, json, Timestamp.from(now),
+                    tracing.currentTraceparent());
             events.publishEvent(OutboxEnqueued.INSTANCE); // the publisher wakes up after the commit
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException("Cannot serialize " + eventType, exception);

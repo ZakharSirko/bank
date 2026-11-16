@@ -6,7 +6,6 @@ import org.springframework.stereotype.Component;
 import ua.edu.transfer.transfers.domain.Transfer;
 import ua.edu.transfer.transfers.domain.TransferHistory;
 import ua.edu.transfer.transfers.domain.TransferStatus;
-import ua.edu.transfer.transfers.repository.TransferHistoryRepository;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -23,17 +22,15 @@ public class SagaRecorder {
 
     private static final Logger log = LoggerFactory.getLogger(SagaRecorder.class);
 
-    private final TransferHistoryRepository history;
     private final SagaMessenger messenger;
     private final SagaMetrics metrics;
     private final SagaBacklog backlog;
-    /** On (app.persistence.deferred-inserts): history rows inserted together before the commit. */
+    /** History rows of a transaction are inserted together before its commit. */
     private final DeferredInserts deferred;
 
-    public SagaRecorder(TransferHistoryRepository history, SagaMessenger messenger, SagaMetrics metrics,
+    public SagaRecorder(SagaMessenger messenger, SagaMetrics metrics,
                         SagaBacklog backlog, DeferredInserts deferred) {
         this.deferred = deferred;
-        this.history = history;
         this.messenger = messenger;
         this.metrics = metrics;
         this.backlog = backlog;
@@ -87,15 +84,11 @@ public class SagaRecorder {
         metrics.transition(transfer, null, transfer.getStatus(), transfer.getCreatedAt());
     }
 
-    /** History rows: through Hibernate, or (deferred inserts on) together with the transaction's other rows at its commit. */
+    /** History rows go in together with the transaction's other rows at its commit (write-only in the transaction). */
     private void saveHistory(TransferHistory entry) {
-        if (deferred.enabled()) {
-            deferred.add("transfer_history", HISTORY_COLUMNS, entry.getTransferId(),
-                    entry.getFromStatus() == null ? null : entry.getFromStatus().name(), entry.getToStatus().name(),
-                    entry.getReason(), Timestamp.from(entry.getOccurredAt()));
-        } else {
-            history.save(entry);
-        }
+        deferred.add("transfer_history", HISTORY_COLUMNS, entry.getTransferId(),
+                entry.getFromStatus() == null ? null : entry.getFromStatus().name(), entry.getToStatus().name(),
+                entry.getReason(), Timestamp.from(entry.getOccurredAt()));
     }
 
     private static final List<String> HISTORY_COLUMNS = List.of("transfer_id", "from_status", "to_status", "reason",
