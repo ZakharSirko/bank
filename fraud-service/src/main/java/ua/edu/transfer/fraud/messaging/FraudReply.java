@@ -19,7 +19,7 @@ public record FraudReply(
         int score,
         List<String> rules,
         Instant occurredAt,
-        // the commandId this reply answers (app.saga.causation-dedup); absent from the JSON when null
+        // the commandId this reply answers; absent from the JSON when null
         @JsonInclude(JsonInclude.Include.NON_NULL) UUID causationId
 ) {
     public FraudReply(UUID eventId, String eventType, UUID transferId, String reason, String decision, int score,

@@ -15,7 +15,7 @@ public record SagaReply(
         UUID accountId,
         String reason,
         Instant occurredAt,
-        // the commandId this reply answers (app.saga.causation-dedup); absent from the JSON when null
+        // the commandId this reply answers; absent from the JSON when null (notices such as StepDelayed)
         @JsonInclude(JsonInclude.Include.NON_NULL) UUID causationId
 ) {
     public SagaReply(UUID eventId, String eventType, UUID transferId, UUID accountId, String reason, Instant occurredAt) {

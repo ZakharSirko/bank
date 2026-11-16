@@ -30,7 +30,7 @@ class KafkaContractTest {
             assertProduces("account-reply", new SagaReply(UUID.randomUUID(), type.wireName(), UUID.randomUUID(),
                     UUID.randomUUID(), type.name().endsWith("FAILED") ? "NO_RESERVATION" : null, Instant.now()));
             assertProduces("account-reply", new SagaReply(UUID.randomUUID(), type.wireName(), UUID.randomUUID(),
-                    UUID.randomUUID(), null, Instant.now(), UUID.randomUUID())); // with app.saga.causation-dedup
+                    UUID.randomUUID(), null, Instant.now(), UUID.randomUUID())); // with causationId, as every step reply
         }
         assertThat(enumOf("account-reply", "eventType"))
                 .containsExactlyInAnyOrderElementsOf(Arrays.stream(SagaReplyType.values()).map(SagaReplyType::wireName).toList());

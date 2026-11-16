@@ -49,16 +49,12 @@ public class TransferSagaService {
     private final ChoreographySaga choreography;
     private final RassSaga rass;
     private final SagaBacklog backlog;
-    /** Replies with a causationId are accepted by the saga state (app.saga.causation-dedup). */
-    private final boolean causationDedup;
 
     @org.springframework.beans.factory.annotation.Autowired
     public TransferSagaService(TransferRepository transfers, ProcessedMessageStore processed, SagaMessenger messenger,
                                SagaRecorder recorder, SagaProperties props, TransferResolutionRepository resolutions,
-                               ChoreographySaga choreography, RassSaga rass, SagaBacklog backlog,
-                               @org.springframework.beans.factory.annotation.Value("${app.saga.causation-dedup:false}") boolean causationDedup) {
+                               ChoreographySaga choreography, RassSaga rass, SagaBacklog backlog) {
         this.transfers = transfers;
-        this.causationDedup = causationDedup;
         this.processed = processed;
         this.messenger = messenger;
         this.recorder = recorder;
@@ -76,11 +72,12 @@ public class TransferSagaService {
     }
 
     /**
-     * @param causationId the commandId the reply answers, or null. With app.saga.causation-dedup and a causationId the
+     * @param causationId the commandId the reply answers, or null. With a causationId the
      *                    reply is accepted only while the transfer waits for exactly that command (its current step and
      *                    command round): a duplicate, a late reply of an earlier step or round, a re-sent reply - all
      *                    answer a command no longer awaited - are dropped without a processed_messages row (the
-     *                    transfer row lock serialises them). Without a causationId: processed_messages, as before.
+     *                    transfer row lock serialises them). Without one (a notice, or a reply of an older participant
+     *                    version still in the topic): processed_messages.
      */
     @Transactional
     public HandleResult handle(UUID messageId, UUID transferId, SagaMessageType type, String reason, UUID causationId) {
@@ -91,7 +88,7 @@ public class TransferSagaService {
         }
         Transfer transfer = found.get();
 
-        if (causationDedup && causationId != null && type.transition()) {
+        if (causationId != null && type.transition()) {
             if (!awaited(transfer).contains(causationId)) {
                 log.debug("Reply {} ({}) for transfer {} answers no awaited command: dropped", messageId, type, transferId);
                 return HandleResult.DUPLICATE;

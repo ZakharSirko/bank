@@ -34,13 +34,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static ua.edu.transfer.transfers.saga.SagaMessageType.*;
 
 /**
- * app.saga.causation-dedup=true: a reply carrying the commandId it answers is accepted only while the transfer waits
+ * A reply carrying the commandId it answers is accepted only while the transfer waits
  * for that command; duplicates, late and out-of-order replies, re-sent replies and replies of an earlier command round
  * are dropped, and no processed_messages row is written for accepted ones. A reply without a causationId, StepDelayed
- * and CreditReturned take the processed_messages path. The old path (switch off) is what the other tests run.
+ * and CreditReturned take the processed_messages path.
  */
 @SpringBootTest(properties = {
-        "app.saga.causation-dedup=true",
         "outbox.publisher.enabled=false",
         "transfer.saga.scanner.enabled=false",
         "spring.kafka.listener.auto-startup=false",

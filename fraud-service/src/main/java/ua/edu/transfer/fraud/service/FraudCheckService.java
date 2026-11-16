@@ -39,8 +39,6 @@ public class FraudCheckService {
     static final String CONSUMER = "fraud-check";
 
     private final FraudCheckRepository checks;
-    /** Replies carry the commandId they answer (app.saga.causation-dedup). */
-    private final boolean causationDedup;
     private final BlockedAccountRepository blocklist;
     private final KnownRecipientStore recipients;
     private final ProcessedMessageStore processed;
@@ -60,7 +58,7 @@ public class FraudCheckService {
                              KnownRecipientStore recipients, ProcessedMessageStore processed, RiskEngine engine,
                              OutboxService outbox, TopicProperties topics, FraudProperties properties, Clock clock,
                              MeterRegistry registry) {
-        this(checks, blocklist, recipients, processed, engine, outbox, topics, properties, clock, registry, false,
+        this(checks, blocklist, recipients, processed, engine, outbox, topics, properties, clock, registry,
                 Duration.ofSeconds(5));
     }
 
@@ -69,11 +67,8 @@ public class FraudCheckService {
                              KnownRecipientStore recipients, ProcessedMessageStore processed, RiskEngine engine,
                              OutboxService outbox, TopicProperties topics, FraudProperties properties, Clock clock,
                              MeterRegistry registry,
-                             @org.springframework.beans.factory.annotation.Value("${app.saga.causation-dedup:false}")
-                             boolean causationDedup,
                              @org.springframework.beans.factory.annotation.Value("${app.saga.resend-reply-after:5s}")
                              Duration resendAfter) {
-        this.causationDedup = causationDedup;
         this.resendAfter = resendAfter;
         this.checks = checks;
         this.blocklist = blocklist;
@@ -174,7 +169,7 @@ public class FraudCheckService {
         }
         FraudReply payload = new FraudReply(eventId, check.getDecision().eventType(), check.getTransferId(),
                 assessment.reason(), check.getDecision().name(), check.getScore(), assessment.codes(), clock.instant(),
-                causationDedup ? command.commandId() : null);
+                command.commandId()); // the command it answers: transfer-service accepts it by the saga state
         // key = transferId, as in the fraud.events contract
         outbox.enqueue(eventId, topics.fraudEvents(), check.getTransferId().toString(),
                 check.getDecision().eventType(), payload);

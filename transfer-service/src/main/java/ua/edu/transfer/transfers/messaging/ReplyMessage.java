@@ -11,7 +11,7 @@ public record ReplyMessage(
         @NotBlank String eventType,
         @NotNull UUID transferId,
         String reason,
-        // the commandId this reply answers, when the participant sends it (app.saga.causation-dedup)
+        // the commandId this reply answers (absent in notices and in replies of older participant versions)
         UUID causationId
 ) {
 }

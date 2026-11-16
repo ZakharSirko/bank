@@ -27,7 +27,6 @@ import static org.assertj.core.api.Assertions.assertThat;
  * A retried CheckFraud (the orchestrator repeats a command whose reply it never got) is answered again: the original
  * reply is published again once it is older than app.saga.resend-reply-after; when it was purged, the stored decision
  * gives the same reply (same event id). A redelivery right after the reply went out sends nothing more.
- * {@link FraudReplyResendCausationIntegrationTest} runs the same tests with app.saga.causation-dedup=true.
  */
 @SpringBootTest(properties = {"app.kafka.listeners.enabled=false", "outbox.publisher.enabled=false",
         "spring.kafka.admin.auto-create=false", "app.saga.resend-reply-after=5s"})
@@ -85,6 +84,14 @@ class FraudReplyResendIntegrationTest {
         assertThat(replies.get(0).get("event_id")).as("same event id").isEqualTo(original.get("event_id"));
         assertThat(replies.get(0).get("event_type")).isEqualTo(original.get("event_type"));
         assertThat(replies.get(0).get("published_at")).isNull();
+    }
+
+    /** The reply derived from the stored decision still names the command it answers. */
+    @Test
+    void theDerivedReply_carriesTheCommandId() {
+        jdbc.update("DELETE FROM outbox_events WHERE message_key = ?", command.transferId().toString());
+        check();
+        assertThat((String) replies().get(0).get("payload")).contains(command.commandId().toString());
     }
 
     private boolean check() {

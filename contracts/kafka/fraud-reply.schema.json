@@ -27,7 +27,7 @@
       ]
     },
     "causationId": {
-      "description": "The commandId this reply answers; optional (app.saga.causation-dedup). With it transfer-service accepts the reply by the saga state, without it by processed_messages.",
+      "description": "The commandId this reply answers; set on every reply. With it transfer-service accepts the reply by the saga state, without it by processed_messages.",
       "type": "string",
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     },
