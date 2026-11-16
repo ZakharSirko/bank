@@ -195,13 +195,6 @@ public class Transfer {
 
     public String getCreditReturnReason() { return creditReturnReason; }
 
-    /** Moves a pending step deadline later without counting an attempt (the participant reported a delay). */
-    public void postponeRetry(Instant nextRetryAt) {
-        if (this.nextRetryAt != null && nextRetryAt.isAfter(this.nextRetryAt)) {
-            this.nextRetryAt = nextRetryAt;
-        }
-    }
-
     public void scheduleRetry(Instant now, Instant nextRetryAt) {
         this.attempts++;
         this.nextRetryAt = nextRetryAt;

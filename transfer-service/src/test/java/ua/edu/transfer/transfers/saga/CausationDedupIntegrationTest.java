@@ -36,8 +36,8 @@ import static ua.edu.transfer.transfers.saga.SagaMessageType.*;
 /**
  * A reply carrying the commandId it answers is accepted only while the transfer waits
  * for that command; duplicates, late and out-of-order replies, re-sent replies and replies of an earlier command round
- * are dropped, and no processed_messages row is written for accepted ones. A reply without a causationId, StepDelayed
- * and CreditReturned take the processed_messages path.
+ * are dropped, and no processed_messages row is written for accepted ones. A reply without a causationId and
+ * CreditReturned take the processed_messages path.
  */
 @SpringBootTest(properties = {
         "outbox.publisher.enabled=false",
@@ -93,17 +93,16 @@ class CausationDedupIntegrationTest {
     }
 
     @Test
-    void aReplyWithoutCausation_StepDelayed_andCreditReturned_takeTheProcessedMessagesPath() {
+    void aReplyWithoutCausation_andCreditReturned_takeTheProcessedMessagesPath() {
         UUID id = create(SagaVersion.ORCHESTRATION);
         long before = processedReplies();
         UUID old = UUID.randomUUID();
 
         assertThat(saga.handle(old, id, FRAUD_APPROVED, null, null)).isEqualTo(HandleResult.APPLIED);
         assertThat(saga.handle(old, id, FRAUD_APPROVED, null, null)).isEqualTo(HandleResult.DUPLICATE);
-        assertThat(saga.handle(UUID.randomUUID(), id, STEP_DELAYED, "SHARD_UNAVAILABLE", null)).isEqualTo(HandleResult.APPLIED);
         assertThat(saga.handle(UUID.randomUUID(), id, CREDIT_RETURNED, "BENEFICIARY_NOT_ACTIVE", null))
                 .isEqualTo(HandleResult.APPLIED);
-        assertThat(processedReplies() - before).isEqualTo(3);
+        assertThat(processedReplies() - before).isEqualTo(2);
     }
 
     @Test
@@ -170,28 +169,24 @@ class CausationDedupIntegrationTest {
                 + "AND to_status = 'CREDITING'", Integer.class, id)).isOne();
     }
 
-    /** StepDelayed and CreditReturned are notices, not steps: processed_messages even with a causationId; once each. */
+    /** CreditReturned is a notice, not a step: processed_messages even with a causationId; recorded once. */
     @Test
-    void stepDelayedAndCreditReturned_withACausationId_stayIdempotent() {
+    void creditReturned_withACausationId_staysIdempotent() {
         UUID id = create(SagaVersion.ORCHESTRATION);
         UUID awaited = SagaMessenger.commandId(transfers.findById(id).orElseThrow(), SagaCommand.CHECK_FRAUD);
-        UUID delayed = UUID.randomUUID();
         long before = processedReplies();
-
-        assertThat(saga.handle(delayed, id, STEP_DELAYED, "SHARD_UNAVAILABLE", awaited)).isEqualTo(HandleResult.APPLIED);
-        assertThat(saga.handle(delayed, id, STEP_DELAYED, "SHARD_UNAVAILABLE", awaited)).isEqualTo(HandleResult.DUPLICATE);
-        assertThat(status(id)).as("a notice moves no step").isEqualTo(TransferStatus.FRAUD_CHECK);
-        assertThat(reply(UUID.randomUUID(), id, FRAUD_APPROVED, SagaCommand.CHECK_FRAUD))
-                .as("the awaited reply is still accepted after the notice").isEqualTo(HandleResult.APPLIED);
 
         UUID returned = UUID.randomUUID();
         assertThat(saga.handle(returned, id, CREDIT_RETURNED, "BENEFICIARY_NOT_ACTIVE", awaited))
                 .isEqualTo(HandleResult.APPLIED);
+        assertThat(status(id)).as("a notice moves no step").isEqualTo(TransferStatus.FRAUD_CHECK);
+        assertThat(reply(UUID.randomUUID(), id, FRAUD_APPROVED, SagaCommand.CHECK_FRAUD))
+                .as("the awaited reply is still accepted after the notice").isEqualTo(HandleResult.APPLIED);
         assertThat(saga.handle(returned, id, CREDIT_RETURNED, "BENEFICIARY_NOT_ACTIVE", awaited))
                 .isEqualTo(HandleResult.DUPLICATE);
         assertThat(saga.handle(UUID.randomUUID(), id, CREDIT_RETURNED, "BENEFICIARY_NOT_ACTIVE", awaited))
                 .as("recorded once").isEqualTo(HandleResult.DUPLICATE);
-        assertThat(processedReplies() - before).as("rows for the notices only").isEqualTo(3);
+        assertThat(processedReplies() - before).as("rows for the notices only").isEqualTo(2);
     }
 
     /** v2 is driven by choreography events (processed_messages, as before); a reply with a causationId moves nothing. */

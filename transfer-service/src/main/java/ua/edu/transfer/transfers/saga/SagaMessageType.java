@@ -18,8 +18,6 @@ public enum SagaMessageType {
     RELEASE_FAILED("ReleaseFailed", true),
     SETTLED("Settled", true),
     SETTLE_FAILED("SettleFailed", true),
-    // a participant's step waits for its database (shard down): the step timeout moves back, no attempt is counted
-    STEP_DELAYED("StepDelayed", true, false),
     // v3 asynchronous credit returned to the sender: recorded on the transfer, which stays COMPLETED
     CREDIT_RETURNED("CreditReturned", true, false),
     REVIEW_APPROVED("ReviewApproved", false),
@@ -30,7 +28,7 @@ public enum SagaMessageType {
 
     private final String wireName;
     private final boolean fromParticipant;
-    /** false: not a saga step - handled by TransferSagaService.handle without a state transition (STEP_DELAYED, CREDIT_RETURNED) */
+    /** false: not a saga step - handled by TransferSagaService.handle without a state transition (CREDIT_RETURNED) */
     private final boolean transition;
 
     SagaMessageType(String wireName, boolean fromParticipant) {

@@ -12,8 +12,7 @@ public enum SagaReplyType {
     RELEASE_FAILED("ReleaseFailed"),
     SETTLED("Settled"),
     SETTLE_FAILED("SettleFailed"),
-    // not step results: a parked step waits for its shard (ShardParking), a v3 credit came back to the sender
-    STEP_DELAYED("StepDelayed"),
+    // not a step result: a v3 credit came back to the sender
     CREDIT_RETURNED("CreditReturned");
 
     private final String wireName;

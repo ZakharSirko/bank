@@ -42,7 +42,7 @@ class KafkaContractTest {
             if (type == SagaReplyType.SETTLED || type == SagaReplyType.SETTLE_FAILED) {
                 continue; // atomic settlement exists only in v3 (orchestration), not in choreography
             }
-            if (type == SagaReplyType.STEP_DELAYED || type == SagaReplyType.CREDIT_RETURNED) {
+            if (type == SagaReplyType.CREDIT_RETURNED) {
                 continue; // replies to the orchestrator only (account.replies), never choreography events
             }
             assertProduces("choreography-event", new ChoreographyEvent(UUID.randomUUID(), type.wireName(), UUID.randomUUID(),

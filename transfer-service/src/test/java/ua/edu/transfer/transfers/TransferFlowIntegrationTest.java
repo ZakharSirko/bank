@@ -460,23 +460,6 @@ class TransferFlowIntegrationTest {
                 + "AND reason = 'CREDIT_RETURNED:BENEFICIARY_NOT_ACTIVE'", Integer.class, id));
     }
 
-    /** A participant reports its step waits for a database that is down: the deadline moves, no attempt is counted. */
-    @Test
-    void stepDelayed_postponesTheDeadline_withoutCountingAnAttempt() {
-        UUID id = newTransfer();
-        jdbc.update("UPDATE transfers SET next_retry_at = now() + interval '1 second' WHERE id = ?", id);
-        java.time.Instant before = transfers.findById(id).orElseThrow().getNextRetryAt();
-
-        assertEquals(HandleResult.APPLIED, saga.handle(UUID.randomUUID(), id, SagaMessageType.STEP_DELAYED, "SHARD_UNAVAILABLE"));
-
-        Transfer transfer = transfers.findById(id).orElseThrow();
-        assertTrue(transfer.getNextRetryAt().isAfter(before.plusSeconds(5)), "pushed back by about a step timeout");
-        assertEquals(0, transfer.getAttempts());
-        assertEquals(TransferStatus.FRAUD_CHECK, transfer.getStatus());
-        makeDue(id);
-        assertEquals(1, saga.retryDueTransfers()); // once due, retried as usual
-    }
-
     @Test
     void timeout_resendsSameCommand_withSameCommandId() {
         UUID id = newTransfer();
