@@ -1,0 +1,19 @@
+{
+  "name": "v1_r2_load600",
+  "version": "v1",
+  "rate": 600,
+  "duration": "60s",
+  "fundsFail": 0,
+  "sent": 36003,
+  "accepted": 17359,
+  "acceptedPerSecond": 288.3674784278175,
+  "failedShare": 0.5178457350776324,
+  "acceptMs": {
+    "avg": 116.75918255567649,
+    "p50": 93.161578,
+    "p95": 283.06887229999927,
+    "p99": 493.439831419999,
+    "max": 1061.180068
+  },
+  "droppedIterations": 0
+}
