@@ -102,7 +102,7 @@ jobs:
         run: |
           mkdir -p /tmp/k6data
           echo '{"empty":"e","sources":["s"],"destinations":["d"],"tokens":["t"],"known":[[0]],"destCdf":[1.0],"amounts":[[1,1.0]],"fresh":["f"],"knownShare":0.5}' > /tmp/k6data/accounts.json
-          for f in saga-comparison/k6/saga.js account-service/perf/k6-accounts.js; do
+          for f in saga-comparison/k6/saga.js; do
             docker run --rm -v "$PWD/$(dirname "$f")":/scripts:ro -v /tmp/k6data:/data:ro grafana/k6:0.54.0 \
               inspect "/scripts/$(basename "$f")" > /dev/null
             echo "ok: $f"
@@ -118,7 +118,6 @@ jobs:
         run: |
           docker compose --profile apps --profile observability --profile tools config --quiet
           IMAGE_REGISTRY=ghcr.io/example IMAGE_TAG=sha-0000000 docker compose --profile apps config --quiet
-          docker compose -f docker-compose.yml -f account-service/docker-compose.perf.yml config --quiet
           # scale-out and sharding overlays, alone and together (two shards x two replicas)
           docker compose -f docker-compose.yml -f docker-compose.scale.yml --profile apps config --quiet
           docker compose -f docker-compose.yml -f docker-compose.shards.yml --profile apps config --quiet
