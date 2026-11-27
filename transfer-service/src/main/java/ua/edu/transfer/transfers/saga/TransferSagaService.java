@@ -239,9 +239,9 @@ public class TransferSagaService {
     private void escalate(Transfer transfer) {
         log.error("Transfer {} stuck in {} after {} attempts", transfer.getId(), transfer.getStatus(), transfer.getAttempts());
         switch (transfer.getStatus()) {
-            // Fraud check unavailable: fallback policy "manual review" (NFR-05); no money has moved yet.
+            // Fraud check unavailable: fallback policy manual review, no money has moved yet.
             case FRAUD_CHECK -> transition(transfer, TransferStatus.MANUAL_REVIEW, "FRAUD_UNAVAILABLE");
-            // The reservation may have succeeded with the reply lost: release it (ReleaseFunds is idempotent).
+            // The reservation may have succeeded with the reply lost.
             case RESERVING -> transition(transfer, TransferStatus.COMPENSATING, "RESERVE_TIMEOUT");
             // Credit / debit / release: the participant's state is unknown.
             // A rollback could double the money, so the saga stops here and goes to reconciliation.

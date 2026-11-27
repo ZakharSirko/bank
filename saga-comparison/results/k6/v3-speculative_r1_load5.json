@@ -4,16 +4,16 @@
   "rate": 5,
   "duration": "60s",
   "fundsFail": 0,
-  "sent": 301,
-  "accepted": 301,
-  "acceptedPerSecond": 5.013645601756885,
+  "sent": 300,
+  "accepted": 300,
+  "acceptedPerSecond": 4.997375903982463,
   "failedShare": 0,
   "acceptMs": {
-    "avg": 8.993171551495017,
-    "p50": 8.825182,
-    "p95": 11.078818,
-    "p99": 12.922311,
-    "max": 14.167458
+    "avg": 8.627879880000004,
+    "p50": 8.387027,
+    "p95": 10.40648345,
+    "p99": 12.570716299999999,
+    "max": 13.461125
   },
   "droppedIterations": 0
 }

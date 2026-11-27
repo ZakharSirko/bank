@@ -113,5 +113,5 @@ mvn test        # потребує Docker (Testcontainers: postgres:16, cp-kafka
 ## Свідомі обмеження
 - Лише внутрішні перекази (обидва рахунки в системі). Зовнішній банк (Bank Gateway) додається як ще один учасник.
 - Усі запити - з JWT від Keycloak (realm `bank`); CLIENT бачить лише свої перекази, OPERATOR/ADMIN - усі.
-  Власність рахунку-відправника перевіряє account-service (`ReserveFailed: NOT_ACCOUNT_OWNER`). Деталі - `SECURITY-CACHE-REPORT.md`.
+  Власність рахунку-відправника перевіряє account-service (`ReserveFailed: NOT_ACCOUNT_OWNER`). Деталі - `../reports/SECURITY-CACHE-REPORT.md`.
 - `processed_messages` не очищується автоматично.

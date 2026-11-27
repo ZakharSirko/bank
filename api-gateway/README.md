@@ -3,7 +3,7 @@
 Spring Boot 3.3 · Spring Cloud Gateway 4.1 (2023.0.3) · Resilience4j · Spring Security (resource server + OAuth2 client) · Spring Session (Redis)
 
 Єдина точка входу платформи: маршрутизація до account-, transfer- і transaction-service, перевірка JWT, BFF-логін для браузера
-з TokenRelay, CORS, rate limiting, circuit breaker, кореляційний `X-Request-Id`. Деталі й обґрунтування — `../API-GATEWAY-REPORT.md`.
+з TokenRelay, CORS, rate limiting, circuit breaker, кореляційний `X-Request-Id`. Деталі й обґрунтування — `../reports/API-GATEWAY-REPORT.md`.
 
 ## Запуск
 ```bash

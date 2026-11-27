@@ -27,9 +27,10 @@ CH = os.path.join(OUT, "charts")
 os.makedirs(CH, exist_ok=True)
 LOAD, RISK = os.path.join(OUT, "load"), os.path.join(OUT, "risk")
 ORDER = ["v1", "v2", "v3-adaptive-thompson"]
-ALL = ORDER + ["v3-adaptive-epsilon", "v3-speculative", "v3-conservative"]
+ALL = ORDER + ["v3-adaptive-epsilon", "v3-adaptive-greedy", "v3-speculative", "v3-conservative"]
 NAME = {"v1": "v1 оркестрація", "v2": "v2 хореографія", "v3-adaptive-thompson": "v3 RASS-TS",
-        "v3-adaptive-epsilon": "v3 RASS ε-greedy", "v3-speculative": "v3 завжди спекулятивна",
+        "v3-adaptive-epsilon": "v3 RASS ε-greedy", "v3-adaptive-greedy": "v3 RASS greedy (ε = 0)",
+        "v3-speculative": "v3 завжди спекулятивна",
         "v3-conservative": "v3 завжди консервативна"}
 COLOR = {"v1": "#1f77b4", "v2": "#ff7f0e", "v3-adaptive-thompson": "#2ca02c"}
 out = []

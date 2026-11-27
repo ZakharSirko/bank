@@ -40,9 +40,11 @@ SERIES = [  # (tag, folder, phase length, γ)
     ("120 с, v1/v2", "drift-120-v12", 120, 0.99),
 ]
 TS, EPS, SPEC, CONS = "v3-adaptive-thompson", "v3-adaptive-epsilon", "v3-speculative", "v3-conservative"
+GREEDY = "v3-adaptive-greedy"
 NAME = {"v1": "v1 оркестрація", "v2": "v2 хореографія", TS: "RASS-TS", EPS: "RASS ε-greedy",
-        SPEC: "завжди спекулятивна", CONS: "завжди консервативна"}
-COLOR = {"v1": "#1f77b4", "v2": "#ff7f0e", TS: "#2ca02c", EPS: "#bcbd22", SPEC: "#9467bd", CONS: "#8c564b"}
+        SPEC: "завжди спекулятивна", CONS: "завжди консервативна",
+        GREEDY: "RASS greedy (ε = 0)"}
+COLOR = {"v1": "#1f77b4", "v2": "#ff7f0e", TS: "#2ca02c", EPS: "#bcbd22", SPEC: "#9467bd", CONS: "#8c564b", GREEDY: "#17becf"}
 LAMBDA, KAPPA_MS = 0.2, 1500.0                     # as in analyze.py: J = λ·duration + κ·compensation share
 PRIOR_A, PRIOR_B = 1.0, 9.0
 PHASES = ["1: 2 %", "2: 30 %", "3: 2 %"]
@@ -196,7 +198,7 @@ for tag, folder, phase_s, gamma in SERIES:
     mean = lambda policy, col, src=summary: src[src["policy"] == policy][col].mean()  # noqa: E731
     best_total = min(mean(SPEC, "J всього", fixed), mean(CONS, "J всього", fixed))
     oracle = np.mean([min(mean(SPEC, f"J {ph}", fixed), mean(CONS, f"J {ph}", fixed)) for ph in PHASES])
-    for policy in [candidate for candidate in ["v1", "v2", SPEC, CONS, TS, EPS] if candidate in set(summary["policy"])]:
+    for policy in [candidate for candidate in ["v1", "v2", SPEC, CONS, TS, EPS, GREEDY] if candidate in set(summary["policy"])]:
         subset = summary[summary["policy"] == policy]
         rows.append([tag, NAME[policy], len(subset)] + [pm(subset[f"J {ph}"]) for ph in PHASES] + [pm(subset["J всього"]),
                     pm(100 * (subset["J всього"] / best_total - 1), 1) if policy.startswith("v3-adaptive") else "—",
@@ -301,7 +303,7 @@ if not tsd.empty:
 # ---------------------------------------------------------------- chart 3: J per phase at 120 s; chart 4: γ
 for tag, fname, title in (("120 с", "drift_J_phases_120.png", "J за фазами, фази по 120 с"),):
     summary = jd[jd["T"] == 120]
-    pols = [policy for policy in ["v1", "v2", SPEC, CONS, TS, EPS] if policy in set(summary["policy"])]
+    pols = [policy for policy in ["v1", "v2", SPEC, CONS, TS, EPS, GREEDY] if policy in set(summary["policy"])]
     if pols:
         fig, ax = plt.subplots(figsize=(10, 4.5))
         width = 0.8 / len(pols)

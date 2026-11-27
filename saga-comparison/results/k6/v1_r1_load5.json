@@ -6,14 +6,14 @@
   "fundsFail": 0,
   "sent": 301,
   "accepted": 301,
-  "acceptedPerSecond": 5.014177452313153,
+  "acceptedPerSecond": 5.012996800094023,
   "failedShare": 0,
   "acceptMs": {
-    "avg": 6.288672169435214,
-    "p50": 6.182466,
-    "p95": 7.2534,
-    "p99": 8.23901,
-    "max": 14.319228
+    "avg": 8.533021724252492,
+    "p50": 8.326662,
+    "p95": 10.34098,
+    "p99": 12.211068,
+    "max": 12.664821
   },
   "droppedIterations": 0
 }

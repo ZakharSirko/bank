@@ -13,7 +13,7 @@ Read-модель історії операцій платформи перек�
 - Усі запити - з JWT від Keycloak (realm `bank`). CLIENT читає історію й статистику лише своїх рахунків
   (власник - поле `ownerId` з події account-service), OPERATOR/ADMIN - усіх; `POST /transactions` - лише OPERATOR/ADMIN.
 - Агрегації статистики кешуються в Redis з версією рахунку в ключі: нова подія рахунку одразу інвалідує його статистику.
-  Вимкнути: `CACHE_ENABLED=false`. Деталі й замір - `SECURITY-CACHE-REPORT.md` у корені.
+  Вимкнути: `CACHE_ENABLED=false`. Деталі й замір - `../reports/SECURITY-CACHE-REPORT.md` у корені.
 
 ## Запуск
 ```bash

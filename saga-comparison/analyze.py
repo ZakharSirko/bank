@@ -17,13 +17,15 @@ RES = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "results")
 CH = os.path.join(RES, "charts")
 os.makedirs(CH, exist_ok=True)
 
-ORDER = ["v1", "v2", "v3-adaptive", "v3-adaptive-thompson", "v3-adaptive-epsilon", "v3-speculative", "v3-conservative"]
+ORDER = ["v1", "v2", "v3-adaptive", "v3-adaptive-thompson", "v3-adaptive-epsilon", "v3-adaptive-greedy",
+         "v3-speculative", "v3-conservative"]
 LABEL = {"v1": "v1 оркестрація", "v2": "v2 хореографія", "v3-adaptive": "v3 RASS (адаптивна)",
          "v3-adaptive-thompson": "v3 RASS, Thompson", "v3-adaptive-epsilon": "v3 RASS, ε-greedy",
+         "v3-adaptive-greedy": "v3 RASS greedy (ε = 0)",
          "v3-speculative": "v3 завжди спекулятивна", "v3-conservative": "v3 завжди консервативна"}
 COLOR = {"v1": "#1f77b4", "v2": "#ff7f0e", "v3-adaptive": "#2ca02c", "v3-adaptive-thompson": "#2ca02c",
-         "v3-adaptive-epsilon": "#bcbd22", "v3-speculative": "#9467bd", "v3-conservative": "#8c564b"}
-ADAPTIVE = ["v3-adaptive", "v3-adaptive-thompson", "v3-adaptive-epsilon"]
+         "v3-adaptive-epsilon": "#bcbd22", "v3-adaptive-greedy": "#17becf", "v3-speculative": "#9467bd", "v3-conservative": "#8c564b"}
+ADAPTIVE = ["v3-adaptive", "v3-adaptive-thompson", "v3-adaptive-epsilon", "v3-adaptive-greedy"]
 # J = λ·duration + κ·compensation share; κ ≈ RASS C_comp (release + wasted hold + messages), ms
 KAPPA_MS = 1500.0
 LAMBDA = 0.2  # RASS λ (saga.v3.lambda): weight of latency relative to the compensation cost

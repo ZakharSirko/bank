@@ -38,8 +38,6 @@ public final class SagaTransitions {
                 case CREDIT_FAILED -> COMPENSATING;
                 default -> null;
             };
-            // A refused debit or release means the participant's state contradicts the saga (the beneficiary is already
-            // credited, or the money is already debited): no automatic fix, only operator reconciliation.
             case COMPLETING -> switch (message) {
                 case DEBITED -> COMPLETED;
                 case DEBIT_FAILED -> ACTION_REQUIRED;
@@ -50,9 +48,6 @@ public final class SagaTransitions {
                 case RELEASE_FAILED -> ACTION_REQUIRED;
                 default -> null;
             };
-            // Manual resolution after reconciliation. Both paths use the participant's idempotent commands and its
-            // safeguards: COMPLETE credits again (a repeat does not double it) and debits; ROLLBACK releases the
-            // reservation (refused if the beneficiary is already credited). A contradiction leads to ACTION_REQUIRED again.
             case ACTION_REQUIRED -> switch (message) {
                 case MANUAL_COMPLETE -> CREDITING;
                 case MANUAL_ROLLBACK -> COMPENSATING;
