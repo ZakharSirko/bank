@@ -40,6 +40,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # empty when the secret is not set (and on pull requests from forks): the login step is then skipped
+    env:
+      HUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
     strategy:
       fail-fast: false
       matrix:
@@ -51,6 +54,17 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+      # Docker Hub limits anonymous pulls per IP, and the runners share IPs; six jobs pull postgres, kafka, mongo, redis
+      # at once. A logged-in pull has a much higher limit (secrets DOCKERHUB_USERNAME / DOCKERHUB_TOKEN, see CI-CD.md).
+      - name: Docker Hub login
+        if: env.HUB_USER != ''
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # the images of the Testcontainers tests, pulled with retries: a transient registry error does not fail a test
+      - name: Pre-pull test images
+        run: bash .github/scripts/prepull-images.sh
       # services depend on bank-common: install it (without its tests, they run in their own job)
       - name: Install common
         if: matrix.module != 'common'
