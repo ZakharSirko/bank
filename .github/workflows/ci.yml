@@ -54,6 +54,13 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+      # Docker Engine 29 on the runners refuses the old API version (1.32) that older Testcontainers/docker-java use,
+      # which shows up as "Can't get Docker image" / "Could not find a valid Docker environment". Pin a supported
+      # version; remove this step once Testcontainers is upgraded (1.21.4+ or 2.x).
+      - name: Docker API version for Testcontainers
+        run: |
+          echo "api.version=1.44" >> ~/.docker-java.properties
+          docker version
       # Docker Hub limits anonymous pulls per IP, and the runners share IPs; six jobs pull postgres, kafka, mongo, redis
       # at once. A logged-in pull has a much higher limit (secrets DOCKERHUB_USERNAME / DOCKERHUB_TOKEN, see CI-CD.md).
       - name: Docker Hub login
