@@ -1,0 +1,17 @@
+policy,rate,db,sample
+v3-adaptive-thompson,500,account-db,1
+v3-adaptive-thompson,500,transfer-db,1
+v3-adaptive-thompson,500,account-db,2
+v3-adaptive-thompson,500,transfer-db,2
+v3-adaptive-thompson,500,account-db,3
+v3-adaptive-thompson,500,transfer-db,3
+v3-adaptive-thompson,500,account-db,4
+v3-adaptive-thompson,500,transfer-db,4
+v3-adaptive-thompson,500,account-db,5
+v3-adaptive-thompson,500,transfer-db,5
+v3-adaptive-thompson,500,account-db,6
+v3-adaptive-thompson,500,transfer-db,6
+v3-adaptive-thompson,500,account-db,7
+v3-adaptive-thompson,500,transfer-db,7
+v3-adaptive-thompson,500,account-db,8
+v3-adaptive-thompson,500,transfer-db,8

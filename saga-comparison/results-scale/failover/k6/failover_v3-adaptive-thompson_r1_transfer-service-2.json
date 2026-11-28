@@ -1,0 +1,19 @@
+{
+  "name": "failover_v3-adaptive-thompson_r1_transfer-service-2",
+  "version": "v3",
+  "rate": 150,
+  "duration": "60s",
+  "fundsFail": 0,
+  "sent": 9001,
+  "accepted": 6729,
+  "acceptedPerSecond": 112.1259618364276,
+  "failedShare": 0.25241639817798023,
+  "acceptMs": {
+    "avg": 19.646471916629523,
+    "p50": 17.304028,
+    "p95": 36.696119599999996,
+    "p99": 57.81756668000001,
+    "max": 126.871725
+  },
+  "droppedIterations": 0
+}

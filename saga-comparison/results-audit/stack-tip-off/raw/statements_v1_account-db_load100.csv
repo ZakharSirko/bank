@@ -1,0 +1,26 @@
+calls,total_ms,mean_ms,rows,wal_bytes,wal_records,query
+12002,1537.4,0.128,12002,6033681,60862,"insert into ledger_entries (account_id,amount,applied_at,balance_after,booked_at,currency,direction,transfer_id) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id"
+43524,1529.9,0.035,30005,2001345,36274,"SELECT * FROM outbox_events WHERE published_at IS NULL AND (not_before IS NULL OR not_before <= now()) AND mod(hashtext(aggregate_id)::bigint + 2147483648, $1) = $2 ORDER BY id LIMIT $3 FOR UPDATE SKI"
+18003,1430.5,0.079,18003,5358885,63755,"INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ($1, $2, now()) ON CONFLICT (consumer, message_id) DO NOTHING"
+30005,1008.9,0.034,30005,21690500,121347,"insert into outbox_events (aggregate_id,aggregate_type,created_at,event_id,event_type,not_before,payload,published_at,topic,traceparent) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id"
+17453,976.5,0.056,17453,1888722,17693,"update accounts set balance=$1,currency=$2,daily_limit=$3,iban=$4,name=$5,owner_id=$6,reserved=$7,status=$8,updated_at=$9,version=$10 where id=$11 and version=$12"
+23256,744.5,0.032,23256,59306,572,"select a1_0.id,a1_0.balance,a1_0.created_at,a1_0.currency,a1_0.daily_limit,a1_0.iban,a1_0.name,a1_0.owner_id,a1_0.reserved,a1_0.status,a1_0.updated_at,a1_0.version from accounts a1_0 where a1_0.id=$1"
+13096,644.3,0.049,13096,2974202,40013,update outbox_events oe1_0 set published_at=$1 where oe1_0.id in ($2)
+6001,477.7,0.080,6001,2093462,24362,"UPDATE ledger_entries SET balance_after = $1, applied_at = $2 WHERE id = $3 AND applied_at IS NULL"
+12002,432.1,0.036,12002,395823,7089,SELECT * FROM accounts WHERE id = $1 FOR NO KEY UPDATE
+12002,420.3,0.035,12002,367281,6747,"select fr1_0.transfer_id,fr1_0.account_id,fr1_0.amount,fr1_0.created_at,fr1_0.credit_claimed_at,fr1_0.currency,fr1_0.status,fr1_0.updated_at,fr1_0.version from fund_reservations fr1_0 where fr1_0.tran"
+6001,387.7,0.065,6001,1103718,12060,"update fund_reservations set account_id=$1,amount=$2,credit_claimed_at=$3,currency=$4,status=$5,updated_at=$6,version=$7 where transfer_id=$8 and version=$9"
+4303,281.5,0.065,8606,1955068,26281,"update outbox_events oe1_0 set published_at=$1 where oe1_0.id in ($2,$3)"
+6001,264.6,0.044,6001,1882615,18124,"insert into fund_reservations (account_id,amount,created_at,credit_claimed_at,currency,status,updated_at,version,transfer_id) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)"
+12002,205.2,0.017,6001,1962,28,"select le1_0.id,le1_0.account_id,le1_0.amount,le1_0.applied_at,le1_0.balance_after,le1_0.booked_at,le1_0.currency,le1_0.direction,le1_0.transfer_id from ledger_entries le1_0 where le1_0.transfer_id=$1"
+6001,157.2,0.026,0,0,0,"select fr1_0.transfer_id,fr1_0.account_id,fr1_0.amount,fr1_0.created_at,fr1_0.credit_claimed_at,fr1_0.currency,fr1_0.status,fr1_0.updated_at,fr1_0.version from fund_reservations fr1_0 where fr1_0.tran"
+5451,154.0,0.028,6001,9168,122,"SELECT id, amount FROM ledger_entries WHERE account_id = $1 AND applied_at IS NULL ORDER BY id"
+43524,135.6,0.003,43524,0,0,"SELECT pg_try_advisory_xact_lock(7957555, $1)"
+1262,112.9,0.089,3786,869068,11603,"update outbox_events oe1_0 set published_at=$1 where oe1_0.id in ($2,$3,$4)"
+2483,82.5,0.033,3292,180578,3327,"SELECT transfer_id FROM fund_reservations WHERE transfer_id IN ($1,$2) ORDER BY transfer_id FOR UPDATE"
+1531,78.1,0.051,5451,16370,230,SELECT DISTINCT account_id FROM ledger_entries WHERE applied_at IS NULL ORDER BY account_id LIMIT $1
+1379,66.7,0.048,2758,160946,2884,"SELECT id FROM accounts WHERE id IN ($1,$2) ORDER BY id FOR NO KEY UPDATE"
+1356,61.7,0.045,1356,78827,1419,SELECT id FROM accounts WHERE id IN ($1) ORDER BY id FOR NO KEY UPDATE
+407,35.4,0.087,1628,385226,5023,"update outbox_events oe1_0 set published_at=$1 where oe1_0.id in ($2,$3,$4,$5)"
+6001,29.0,0.005,6001,0,0,"SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))"
+562,23.8,0.042,1141,62352,1149,"SELECT transfer_id FROM fund_reservations WHERE transfer_id IN ($1,$2,$3) ORDER BY transfer_id FOR UPDATE"

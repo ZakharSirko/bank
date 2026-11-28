@@ -8,13 +8,17 @@ public final class TransferMapper {
     private TransferMapper() {
     }
 
-    public static TransferResponse toResponse(Transfer t) {
-        return new TransferResponse(t.getId(), t.getSourceAccountId(), t.getDestinationAccountId(),
-                new MoneyDto(t.getAmount(), t.getCurrency()), t.getDescription(), t.getStatus(), t.getReason(),
-                t.getCreatedAt(), t.getUpdatedAt());
+    public static TransferResponse toResponse(Transfer transfer) {
+        return new TransferResponse(transfer.getId(), transfer.getSourceAccountId(), transfer.getDestinationAccountId(),
+                new MoneyDto(transfer.getAmount(), transfer.getCurrency()), transfer.getDescription(),
+                        transfer.getStatus(), transfer.getReason(),
+                transfer.getCreatedAt(), transfer.getUpdatedAt(), transfer.getInitiatorId(),
+                        transfer.getSagaVersion().api(), transfer.getCompletedAt(),
+                transfer.getSagaMode() == null ? null : transfer.getSagaMode().toLowerCase(),
+                transfer.getCreditReturnedAt(), transfer.getCreditReturnReason());
     }
 
-    public static HistoryEntryResponse toResponse(TransferHistory h) {
-        return new HistoryEntryResponse(h.getFromStatus(), h.getToStatus(), h.getReason(), h.getOccurredAt());
+    public static HistoryEntryResponse toResponse(TransferHistory history) {
+        return new HistoryEntryResponse(history.getFromStatus(), history.getToStatus(), history.getReason(), history.getOccurredAt());
     }
 }

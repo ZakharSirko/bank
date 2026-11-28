@@ -1,0 +1,3 @@
+policy,rep,account-service_assigned,account-service_revoked,transfer-service_assigned,transfer-service_revoked,fraud-service_assigned,fraud-service_revoked
+v1,1,70,0,48,0,48,0
+v1,2,140,0,48,0,48,0

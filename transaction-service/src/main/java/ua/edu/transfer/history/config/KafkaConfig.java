@@ -1,50 +1,48 @@
 package ua.edu.transfer.history.config;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import jakarta.validation.ConstraintViolationException;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
-import org.springframework.kafka.support.ExponentialBackOffWithMaxRetries;
-import ua.edu.transfer.history.exception.ConflictException;
-import ua.edu.transfer.history.exception.InvalidRequestException;
+import ua.edu.transfer.common.messaging.KafkaErrorHandling;
+import ua.edu.transfer.common.web.error.ConflictException;
+import ua.edu.transfer.common.web.error.InvalidRequestException;
 
 @Configuration
 public class KafkaConfig {
 
-    private static final int PARTITIONS = 3;
+    /**
+     * Partitions per topic (app.kafka.partitions): the parallelism limit of one consumer group. The record key
+     * (transferId / accountId) picks the partition, so the events of one transfer stay ordered with any count.
+     */
+    private final int partitions;
+
+    public KafkaConfig(@Value("${app.kafka.partitions:12}") int partitions) {
+        this.partitions = partitions;
+    }
 
     @Bean
     NewTopic transactionEventsTopic(@Value("${app.kafka.topics.transaction-events}") String name) {
-        return TopicBuilder.name(name).partitions(PARTITIONS).replicas(1).build();
+        return TopicBuilder.name(name).partitions(partitions).replicas(1).build();
     }
 
-    /** DLT мусить мати не менше партицій, ніж джерело: за замовчуванням запис іде в ту саму партицію. */
+    /** A DLT needs at least as many partitions as its source: by default a record goes to the same partition. */
     @Bean
     NewTopic transactionEventsDlt(@Value("${app.kafka.topics.transaction-events}") String name) {
-        return TopicBuilder.name(name + ".DLT").partitions(PARTITIONS).replicas(1).build();
+        return TopicBuilder.name(name + ".DLT").partitions(partitions).replicas(1).build();
     }
 
     /**
-     * Тимчасові збої (недоступна БД): 4 повтори з експоненційною паузою, потім у DLT.
-     * Отруйні повідомлення (биті JSON, не пройшла валідація, конфлікт eventId): без повторів одразу в DLT,
-     * щоб не блокувати партицію.
+     * Transient failures (database down): 4 retries with exponential backoff, then the DLT.
+     * Poison messages (broken JSON, failed validation, eventId conflict): straight to the DLT without retries, so they do not
+     * block the partition.
      */
     @Bean
     DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<Object, Object> template) {
-        ExponentialBackOffWithMaxRetries backOff = new ExponentialBackOffWithMaxRetries(4);
-        backOff.setInitialInterval(500);
-        backOff.setMultiplier(2.0);
-        backOff.setMaxInterval(5_000);
-
-        DefaultErrorHandler handler = new DefaultErrorHandler(new DeadLetterPublishingRecoverer(template), backOff);
-        handler.addNotRetryableExceptions(JsonProcessingException.class, ConstraintViolationException.class,
-                InvalidRequestException.class, ConflictException.class);
-        return handler;
+        // database unavailable: retried without limit; poison: straight to the DLT; else 4 retries (common)
+        return KafkaErrorHandling.errorHandler(template, InvalidRequestException.class, ConflictException.class);
     }
 }

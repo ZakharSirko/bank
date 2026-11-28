@@ -1,0 +1,19 @@
+{
+  "name": "failover_v2_r1_account-service-2",
+  "version": "v2",
+  "rate": 150,
+  "duration": "60s",
+  "fundsFail": 0,
+  "sent": 9001,
+  "accepted": 8399,
+  "acceptedPerSecond": 139.94618134708654,
+  "failedShare": 0.06688145761582047,
+  "acceptMs": {
+    "avg": 18.069311764019517,
+    "p50": 16.121067,
+    "p95": 32.40920669999999,
+    "p99": 52.460649060000044,
+    "max": 96.329291
+  },
+  "droppedIterations": 0
+}

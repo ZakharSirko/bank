@@ -1,0 +1,19 @@
+{
+  "name": "v1_r1_load700",
+  "version": "v1",
+  "rate": 700,
+  "duration": "20s",
+  "fundsFail": 0,
+  "sent": 14000,
+  "accepted": 4511,
+  "acceptedPerSecond": 213.02655423113674,
+  "failedShare": 0.6777857142857143,
+  "acceptMs": {
+    "avg": 398.4646849997789,
+    "p50": 211.75337,
+    "p95": 1491.8871279999998,
+    "p99": 2449.054584899998,
+    "max": 3167.700113
+  },
+  "droppedIterations": 0
+}

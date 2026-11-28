@@ -1,0 +1,40 @@
+# Weekly dependency update PRs. Each Maven module is its own project (own parent), so each is listed;
+# minor and patch updates are grouped into one PR per ecosystem and folder to keep the noise down.
+version: 2
+updates:
+  - package-ecosystem: maven
+    directories:
+      - /common
+      - /account-service
+      - /transfer-service
+      - /fraud-service
+      - /transaction-service
+      - /api-gateway
+      - /system-tests
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      maven-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directories:
+      - /account-service
+      - /transfer-service
+      - /fraud-service
+      - /transaction-service
+      - /api-gateway
+    schedule:
+      interval: weekly
+    groups:
+      base-images:
+        patterns: ["*"]

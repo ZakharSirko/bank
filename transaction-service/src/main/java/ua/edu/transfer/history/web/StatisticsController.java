@@ -2,6 +2,7 @@ package ua.edu.transfer.history.web;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import ua.edu.transfer.history.domain.Direction;
 import ua.edu.transfer.history.dto.CategoryTotal;
@@ -14,9 +15,11 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+/** Access is checked before the cache is touched: cached statistics are never served to another client. */
 @RestController
 @RequestMapping("/api/v1/accounts/{accountId}/statistics")
 @Tag(name = "Statistics")
+@PreAuthorize("@historyAccess.canReadAccount(#accountId, authentication)")
 public class StatisticsController {
 
     private final StatisticsService service;
@@ -50,7 +53,7 @@ public class StatisticsController {
     }
 
     @GetMapping("/summary")
-    @Operation(summary = "\n" + "Consolidating the statement into a single query ($facet)")
+    @Operation(summary = "Consolidating the statement into a single query ($facet)")
     public StatementSummary summary(@PathVariable UUID accountId, @RequestParam String currency,
                                     @RequestParam Instant from, @RequestParam Instant to) {
         return service.summary(accountId, currency, from, to);

@@ -1,0 +1,19 @@
+{
+  "name": "v3-speculative_r2_failmix",
+  "version": "v3",
+  "rate": 20,
+  "duration": "30s",
+  "fundsFail": 0.1,
+  "sent": 601,
+  "accepted": 601,
+  "acceptedPerSecond": 20.01052270150425,
+  "failedShare": 0,
+  "acceptMs": {
+    "avg": 9.132488309484197,
+    "p50": 8.689467,
+    "p95": 11.998657,
+    "p99": 14.132074,
+    "max": 40.568901
+  },
+  "droppedIterations": 0
+}

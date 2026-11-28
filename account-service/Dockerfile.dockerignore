@@ -1,0 +1,6 @@
+# Build context is the repository root: send only the sources this image needs.
+*
+!common/pom.xml
+!common/src
+!account-service/pom.xml
+!account-service/src

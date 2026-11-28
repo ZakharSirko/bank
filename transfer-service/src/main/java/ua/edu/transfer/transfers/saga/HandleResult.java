@@ -1,8 +1,8 @@
 package ua.edu.transfer.transfers.saga;
 
 public enum HandleResult {
-    APPLIED,            // перехід виконано
-    DUPLICATE,          // повідомлення з таким id уже оброблено
-    IGNORED,            // у поточному стані таке повідомлення не очікується
-    UNKNOWN_TRANSFER    // переказу з таким id немає
+    APPLIED,            // transition applied
+    DUPLICATE,          // a message with this id was already processed
+    IGNORED,            // this message is not expected in the current state
+    UNKNOWN_TRANSFER    // no transfer with this id
 }

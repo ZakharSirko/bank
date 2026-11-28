@@ -1,0 +1,10 @@
+policy,service,outbox_messages_per_transfer,saturation_rate_upper_bound_per_s
+v1,transfer-service,6.0,33.3
+v1,account-service,5.0,40.0
+v1,fraud-service,1.0,200.0
+v2,transfer-service,3.0,66.7
+v2,account-service,5.0,40.0
+v2,fraud-service,1.0,200.0
+v3-adaptive-thompson,transfer-service,5.0,40.0
+v3-adaptive-thompson,account-service,4.0,50.0
+v3-adaptive-thompson,fraud-service,1.0,200.0

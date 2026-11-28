@@ -1,5 +1,6 @@
 package ua.edu.transfer.transfers.service;
 
+import ua.edu.transfer.common.web.PageResponse;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -9,7 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ua.edu.transfer.transfers.domain.Transfer;
 import ua.edu.transfer.transfers.domain.TransferHistory;
 import ua.edu.transfer.transfers.dto.TransferFilter;
-import ua.edu.transfer.transfers.exception.InvalidRequestException;
+import ua.edu.transfer.common.web.error.InvalidRequestException;
 import ua.edu.transfer.transfers.exception.TransferNotFoundException;
 import ua.edu.transfer.transfers.repository.TransferHistoryRepository;
 import ua.edu.transfer.transfers.repository.TransferRepository;
@@ -24,10 +25,7 @@ import java.util.UUID;
 @Transactional(readOnly = true)
 public class TransferQueryService {
 
-    /** Жорсткий ліміт розміру сторінки: правило сервісу, не залежить від конфігурації веб-шару. */
-    public static final int MAX_PAGE_SIZE = 100;
-
-    /** Білий список полів сортування. */
+    /** Allowed sort fields. */
     static final Set<String> SORTABLE = Set.of("createdAt", "amount", "status");
 
     private final TransferRepository transfers;
@@ -49,7 +47,8 @@ public class TransferQueryService {
         return history.findByTransferIdOrderByIdAsc(id);
     }
 
-    public Page<Transfer> search(TransferFilter filter, Pageable pageable) {
+    /** @param initiatorId null: all transfers (staff); otherwise only this user's transfers */
+    public Page<Transfer> search(TransferFilter filter, UUID initiatorId, Pageable pageable) {
         if (filter.from() != null && filter.to() != null && !filter.from().isBefore(filter.to())) {
             throw new InvalidRequestException("'from' must be before 'to'");
         }
@@ -64,10 +63,10 @@ public class TransferQueryService {
         if (orders.isEmpty()) {
             orders.add(Sort.Order.desc("createdAt"));
         }
-        orders.add(Sort.Order.desc("id")); // tie-breaker: стабільний порядок між сторінками
+        orders.add(Sort.Order.desc("id")); // tie-breaker: a stable order across pages
 
         Pageable bounded = PageRequest.of(pageable.getPageNumber(),
-                Math.min(pageable.getPageSize(), MAX_PAGE_SIZE), Sort.by(orders));
-        return transfers.findAll(TransferSpecifications.from(filter), bounded);
+                Math.min(pageable.getPageSize(), PageResponse.MAX_PAGE_SIZE), Sort.by(orders));
+        return transfers.findAll(TransferSpecifications.from(filter, initiatorId), bounded);
     }
 }

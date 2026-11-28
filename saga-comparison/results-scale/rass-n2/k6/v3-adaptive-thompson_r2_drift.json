@@ -1,0 +1,19 @@
+{
+  "name": "v3-adaptive-thompson_r2_drift",
+  "version": "v3",
+  "rate": 20,
+  "duration": "180s",
+  "fundsFail": 0,
+  "sent": 3601,
+  "accepted": 3601,
+  "acceptedPerSecond": 20.001700201950538,
+  "failedShare": 0,
+  "acceptMs": {
+    "avg": 12.488356673424056,
+    "p50": 11.07455,
+    "p95": 19.961196,
+    "p99": 36.937706,
+    "max": 68.228321
+  },
+  "droppedIterations": 0
+}

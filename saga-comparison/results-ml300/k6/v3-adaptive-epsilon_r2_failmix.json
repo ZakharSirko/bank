@@ -1,0 +1,19 @@
+{
+  "name": "v3-adaptive-epsilon_r2_failmix",
+  "version": "v3",
+  "rate": 20,
+  "duration": "30s",
+  "fundsFail": 0.1,
+  "sent": 601,
+  "accepted": 601,
+  "acceptedPerSecond": 20.009686347564546,
+  "failedShare": 0,
+  "acceptMs": {
+    "avg": 9.619690618968386,
+    "p50": 9.188283,
+    "p95": 12.096369,
+    "p99": 14.448474,
+    "max": 21.097199
+  },
+  "droppedIterations": 0
+}

@@ -10,17 +10,19 @@ public final class AccountMapper {
     private AccountMapper() {
     }
 
-    public static AccountResponse toV1(Account a) {
-        return new AccountResponse(a.getId(), a.getOwnerId(), a.getIban(), a.getName(),
-                a.getCurrency(), a.getBalance(), a.getDailyLimit(), a.getStatus(),
-                a.getCreatedAt(), a.getUpdatedAt(), a.getVersion());
+    public static AccountResponse toV1(Account account) {
+        return new AccountResponse(account.getId(), account.getOwnerId(), account.getIban(), account.getName(),
+                account.getCurrency(), account.getBalance(), account.getReserved(), account.getAvailableBalance(),
+                        account.getDailyLimit(), account.getStatus(),
+                account.getCreatedAt(), account.getUpdatedAt(), account.getVersion(), account.getPendingCredits());
     }
 
-    public static AccountResponseV2 toV2(Account a) {
-        MoneyDto limit = a.getDailyLimit() == null ? null
-                : new MoneyDto(a.getDailyLimit(), a.getCurrency());
-        return new AccountResponseV2(a.getId(), a.getOwnerId(), a.getIban(), a.getName(),
-                new MoneyDto(a.getBalance(), a.getCurrency()), limit, a.getStatus(),
-                a.getCreatedAt(), a.getUpdatedAt());
+    public static AccountResponseV2 toV2(Account account) {
+        MoneyDto limit = account.getDailyLimit() == null ? null
+                : new MoneyDto(account.getDailyLimit(), account.getCurrency());
+        return new AccountResponseV2(account.getId(), account.getOwnerId(), account.getIban(), account.getName(),
+                new MoneyDto(account.getBalance(), account.getCurrency()), new MoneyDto(account.getPendingCredits(),
+                        account.getCurrency()), limit,
+                account.getStatus(), account.getCreatedAt(), account.getUpdatedAt());
     }
 }

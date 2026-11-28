@@ -1,0 +1,4 @@
+policy,rep,rate,db,transfers,commits,rollbacks,rows_inserted,rows_updated,rows_deleted,wal_records,wal_bytes,wal_writes,wal_syncs,wal_fpi,checkpoints,commits_per_transfer,rollbacks_per_transfer,rows_inserted_per_transfer,rows_updated_per_transfer,rows_deleted_per_transfer,wal_records_per_transfer,wal_bytes_per_transfer,wal_writes_per_transfer,wal_syncs_per_transfer,wal_fpi_per_transfer,checkpoints_per_transfer
+v1,1,100,transfer-db,6001,84510,0,96872,60282,137,812365,85696583,34704,34552,43,0,14.08,0.0,16.14,10.05,0.02,135.37,14280.38,5.78,5.76,0.01,0.0
+v1,1,100,account-db,6001,58634,0,66597,59636,137,522231,53248112,26893,26786,43,0,9.77,0.0,11.1,9.94,0.02,87.02,8873.21,4.48,4.46,0.01,0.0
+v1,1,100,fraud-db,6001,33410,0,22398,6001,0,133260,12764037,15080,15072,11,0,5.57,0.0,3.73,1.0,0.0,22.21,2126.99,2.51,2.51,0.0,0.0

@@ -7,11 +7,20 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import org.junit.jupiter.api.BeforeEach;
+import ua.edu.transfer.account.TestJwt;
+import ua.edu.transfer.account.security.AccountAccess;
+import ua.edu.transfer.common.security.SecurityConfig;
 import ua.edu.transfer.account.domain.Account;
 import ua.edu.transfer.account.domain.CurrencyCode;
 import ua.edu.transfer.account.exception.AccountNotFoundException;
-import ua.edu.transfer.account.exception.ConflictException;
+import ua.edu.transfer.common.web.error.ConflictException;
+import ua.edu.transfer.account.service.AccountOpening;
+import ua.edu.transfer.account.service.AccountSearch;
 import ua.edu.transfer.account.service.AccountService;
 import ua.edu.transfer.account.web.v1.AccountControllerV1;
 
@@ -21,15 +30,27 @@ import java.util.UUID;
 import static org.hamcrest.Matchers.endsWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-/** «Slice»-тест веб-шару: сервіс замокано, перевіряємо HTTP-контракт, валідацію й формат помилок. */
+/** Web-layer slice test: the service is mocked; checks the HTTP contract, validation and error format. */
 @WebMvcTest(AccountControllerV1.class)
+@Import({SecurityConfig.class, AccountAccess.class})
 class AccountControllerV1Test {
 
-    @Autowired MockMvc mvc;
+    @Autowired WebApplicationContext context;
+    MockMvc mvc;
+
+    /** These tests check functionality, not access: every request is made as a bank operator. */
+    @BeforeEach
+    void authenticateAsOperator() {
+        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
+                .defaultRequest(get("/").with(TestJwt.operator())).build();
+    }
     @MockBean AccountService service;
+    @MockBean AccountOpening opening;
+    @MockBean AccountSearch search;
 
     private static Account sample() {
         return Account.open(UUID.randomUUID(), "UA000000000000000000000000000",
@@ -39,7 +60,7 @@ class AccountControllerV1Test {
     @Test
     void create_returns201_withLocationHeader() throws Exception {
         Account account = sample();
-        when(service.create(any())).thenReturn(account);
+        when(opening.open(any())).thenReturn(account);
 
         mvc.perform(post("/api/v1/accounts")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -103,8 +124,8 @@ class AccountControllerV1Test {
 
     @Test
     void list_returnsPageEnvelope() throws Exception {
-        when(service.search(any(), any()))
-                .thenReturn(new PageImpl<>(List.of(sample()), PageRequest.of(0, 20), 1));
+        when(search.list(any(), any())).thenReturn(new AccountSearch.Listing<>(
+                new PageImpl<>(List.of(sample()), PageRequest.of(0, 20), 1), List.of()));
 
         mvc.perform(get("/api/v1/accounts"))
                 .andExpect(status().isOk())

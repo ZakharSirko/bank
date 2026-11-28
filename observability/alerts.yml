@@ -1,0 +1,44 @@
+# Alert rules (Prometheus, profile observability). Thresholds are starting points for the stand, not tuned values.
+groups:
+  - name: bank-saga
+    rules:
+      - alert: OutboxLagging
+        # messages written but not published for more than 30 s: Kafka slow or down, a publisher stuck
+        expr: max by (instance) (bank_outbox_oldest_age_seconds) > 30
+        for: 30s
+        labels: {severity: critical}
+        annotations:
+          summary: "Outbox of {{ $labels.instance }} has unpublished messages older than 30 s"
+      - alert: TransfersNeedOperator
+        # transfers entering ACTION_REQUIRED: a participant contradicted the saga or a step stayed unconfirmed
+        expr: sum(increase(bank_transfer_transitions_total{to="ACTION_REQUIRED"}[5m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} transfers went to ACTION_REQUIRED in 5 min"
+      - alert: AdmissionNearLimit
+        # sagas in flight close to the admission limit: new transfers are about to get 429
+        expr: max(bank_saga_in_flight) >= 0.9 * max(bank_saga_admission_limit)
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "Sagas in flight at {{ $value }}, at least 90 % of the admission limit for 1 min"
+      - alert: ShardUnavailable
+        # an account-db shard's fail-fast breaker is open or probing: its accounts' steps are parked
+        expr: max by (name) (resilience4j_circuitbreaker_state{name=~"account-shard-.*", state=~"open|half_open"}) == 1
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.name }} is unavailable (breaker not closed)"
+      - alert: StaleReservations
+        # funds held longer than app.reservations.stale-after: a saga stopped with the money reserved
+        expr: max(bank_reservations_stale) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} reservations held longer than the stale age (GET /api/v1/accounts/stale-reservations)"
+      - alert: HeapNearLimit
+        # the JVM heap (sized from the container limit) nearly full: GC thrashing, then an OOM kill
+        expr: sum by (instance) (jvm_memory_used_bytes{area="heap"}) / sum by (instance) (jvm_memory_max_bytes{area="heap"}) > 0.85
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Heap of {{ $labels.instance }} above 85 % for 2 min"

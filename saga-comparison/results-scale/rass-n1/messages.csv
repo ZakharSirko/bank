@@ -1,0 +1,5 @@
+policy,rep,experiment,rate,transfers,account.commands,account.replies,fraud.commands,fraud.events,transfer.choreography,transfer.events,transaction.events,account.events
+v3-adaptive-thompson,1,drift,20,3601,6558,6558,3601,3601,0,7202,6404,0
+v3-adaptive-thompson,1,mixed,20,1201,2120,2120,1201,1201,0,2402,2074,0
+v3-adaptive-thompson,2,drift,20,3601,6614,6614,3601,3601,0,7202,6434,0
+v3-adaptive-thompson,2,mixed,20,1201,2116,2116,1201,1201,0,2402,2070,0

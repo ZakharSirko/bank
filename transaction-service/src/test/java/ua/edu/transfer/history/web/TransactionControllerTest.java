@@ -13,12 +13,17 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import ua.edu.transfer.history.TestJwt;
+import ua.edu.transfer.history.security.HistoryAccess;
+import ua.edu.transfer.common.security.SecurityConfig;
 import ua.edu.transfer.history.domain.*;
 import ua.edu.transfer.history.dto.IngestResult;
 import ua.edu.transfer.history.dto.IngestTransactionRequest;
 import ua.edu.transfer.history.dto.TransactionFilter;
-import ua.edu.transfer.history.exception.ConflictException;
-import ua.edu.transfer.history.exception.InvalidRequestException;
+import ua.edu.transfer.common.web.error.ConflictException;
+import ua.edu.transfer.common.web.error.InvalidRequestException;
 import ua.edu.transfer.history.exception.TransactionNotFoundException;
 import ua.edu.transfer.history.service.StatisticsService;
 import ua.edu.transfer.history.service.TransactionService;
@@ -30,19 +35,30 @@ import java.util.UUID;
 import java.util.function.Function;
 
 import static org.hamcrest.Matchers.endsWith;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /**
- * Slice-тест веб-шару. Сервіси підмінено ручними заглушками, а не Mockito: так тест не залежить
- * від Byte Buddy / версії JDK і працює однаково з Maven та з IDE.
+ * Web-layer slice test. The services are hand-written fakes instead of Mockito, so the test does not depend on Byte
+ * Buddy or the JDK version and behaves the same in Maven and the IDE.
  */
 @WebMvcTest({TransactionController.class, StatisticsController.class})
-@Import(TransactionControllerTest.Fakes.class)
+@Import({TransactionControllerTest.Fakes.class, SecurityConfig.class})
 class TransactionControllerTest {
 
-    @Autowired MockMvc mvc;
+    @Autowired WebApplicationContext context;
+    MockMvc mvc;
+
+    /**
+     * HTTP contract tests: every request comes from an operator (access is covered by TransactionSecurityIntegrationTest).
+     */
+    @BeforeEach
+    void authenticateAsOperator() {
+        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
+                .defaultRequest(get("/").with(TestJwt.operator())).build();
+    }
     @Autowired FakeTransactionService service;
 
     @BeforeEach
@@ -50,7 +66,7 @@ class TransactionControllerTest {
         service.reset();
     }
 
-    // ---------- заглушки ----------
+    // ---------- fakes ----------
 
     @TestConfiguration
     static class Fakes {
@@ -59,10 +75,18 @@ class TransactionControllerTest {
             return new FakeTransactionService();
         }
 
-        /** Контролер статистики потребує біна; у цих тестах до сервісу не доходить (валідація параметрів раніше). */
+        /**
+         * The statistics controller needs the bean; these tests never reach the service (parameter validation comes first).
+         */
         @Bean
         StatisticsService statisticsService() {
             return new StatisticsService(null);
+        }
+
+        /** An operator passes the check without touching MongoDB. */
+        @Bean
+        HistoryAccess historyAccess() {
+            return new HistoryAccess(null);
         }
     }
 
@@ -77,14 +101,14 @@ class TransactionControllerTest {
         Search onSearch;
 
         FakeTransactionService() {
-            super(null, null);
+            super(null, null, null);
             reset();
         }
 
         void reset() {
-            onIngest = r -> { throw new UnsupportedOperationException("ingest is not stubbed"); };
+            onIngest = request -> { throw new UnsupportedOperationException("ingest is not stubbed"); };
             onGet = id -> { throw new UnsupportedOperationException("get is not stubbed"); };
-            onSearch = (a, f, p) -> { throw new UnsupportedOperationException("search is not stubbed"); };
+            onSearch = (accountId, filter, pageable) -> { throw new UnsupportedOperationException("search is not stubbed"); };
         }
 
         @Override
@@ -103,14 +127,14 @@ class TransactionControllerTest {
         }
     }
 
-    // ---------- дані ----------
+    // ---------- data ----------
 
     private static TransactionRecord sample() {
         return new TransactionRecord("665f1c2e8a1b2c3d4e5f6a7b", UUID.randomUUID(), UUID.randomUUID(),
                 UUID.randomUUID(), Direction.DEBIT, new Money(new BigDecimal("1000.0000"), "UAH"),
                 new Counterparty("Іван", "UA123", "Bank"), null, TransactionCategory.TRANSFER,
                 List.of("salary"), Instant.parse("2026-10-01T10:00:00Z"),
-                Instant.parse("2026-10-01T10:00:01Z"), TransactionStatus.COMPLETED);
+                Instant.parse("2026-10-01T10:00:01Z"), TransactionStatus.COMPLETED, UUID.randomUUID());
     }
 
     private static String body(UUID eventId, String amount) {
@@ -120,12 +144,12 @@ class TransactionControllerTest {
                 """.formatted(eventId, UUID.randomUUID(), UUID.randomUUID(), amount);
     }
 
-    // ---------- тести ----------
+    // ---------- tests ----------
 
     @Test
     void ingest_newEvent_returns201_withLocation() throws Exception {
         TransactionRecord rec = sample();
-        service.onIngest = r -> new IngestResult(rec, true);
+        service.onIngest = request -> new IngestResult(rec, true);
 
         mvc.perform(post("/api/v1/transactions").contentType(MediaType.APPLICATION_JSON)
                         .content(body(rec.eventId(), "1000.00")))
@@ -138,7 +162,7 @@ class TransactionControllerTest {
     @Test
     void ingest_duplicate_returns200_withReplayHeader() throws Exception {
         TransactionRecord rec = sample();
-        service.onIngest = r -> new IngestResult(rec, false);
+        service.onIngest = request -> new IngestResult(rec, false);
 
         mvc.perform(post("/api/v1/transactions").contentType(MediaType.APPLICATION_JSON)
                         .content(body(rec.eventId(), "1000.00")))
@@ -148,7 +172,7 @@ class TransactionControllerTest {
 
     @Test
     void ingest_sameEventIdDifferentPayload_returns409() throws Exception {
-        service.onIngest = r -> { throw new ConflictException("eventId already used"); };
+        service.onIngest = request -> { throw new ConflictException("eventId already used"); };
 
         mvc.perform(post("/api/v1/transactions").contentType(MediaType.APPLICATION_JSON)
                         .content(body(UUID.randomUUID(), "5.00")))
@@ -188,7 +212,7 @@ class TransactionControllerTest {
 
     @Test
     void list_returnsPageEnvelope() throws Exception {
-        service.onSearch = (a, f, p) -> new PageImpl<>(List.of(sample()), PageRequest.of(0, 20), 1);
+        service.onSearch = (accountId, filter, pageable) -> new PageImpl<>(List.of(sample()), PageRequest.of(0, 20), 1);
 
         mvc.perform(get("/api/v1/accounts/{id}/transactions", UUID.randomUUID()))
                 .andExpect(status().isOk())
@@ -199,7 +223,7 @@ class TransactionControllerTest {
 
     @Test
     void list_invalidFilter_returns400() throws Exception {
-        service.onSearch = (a, f, p) -> { throw new InvalidRequestException("'from' must be before 'to'"); };
+        service.onSearch = (accountId, filter, pageable) -> { throw new InvalidRequestException("'from' must be before 'to'"); };
 
         mvc.perform(get("/api/v1/accounts/{id}/transactions?from=2026-10-02T00:00:00Z&to=2026-10-01T00:00:00Z",
                         UUID.randomUUID()))

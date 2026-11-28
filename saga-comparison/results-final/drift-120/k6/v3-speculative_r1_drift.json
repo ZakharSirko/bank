@@ -1,0 +1,19 @@
+{
+  "name": "v3-speculative_r1_drift",
+  "version": "v3",
+  "rate": 20,
+  "duration": "360s",
+  "fundsFail": 0,
+  "sent": 7201,
+  "accepted": 7201,
+  "acceptedPerSecond": 20.001727226391942,
+  "failedShare": 0,
+  "acceptMs": {
+    "avg": 9.250333373420332,
+    "p50": 8.539365,
+    "p95": 13.583165,
+    "p99": 18.343381,
+    "max": 92.21906
+  },
+  "droppedIterations": 0
+}

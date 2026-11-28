@@ -1,0 +1,5 @@
+session,alert,state,first_seen_s_after_start,labels
+tip,AdmissionNearLimit,pending,56.3,"{""alertname"": ""AdmissionNearLimit"", ""severity"": ""warning""}"
+tip,ShardUnavailable,firing,96.5,"{""alertname"": ""ShardUnavailable"", ""name"": ""account-shard-1"", ""severity"": ""critical""}"
+tip,AdmissionNearLimit,pending,104.5,"{""alertname"": ""AdmissionNearLimit"", ""severity"": ""warning""}"
+tip,ShardUnavailable,firing,104.5,"{""alertname"": ""ShardUnavailable"", ""name"": ""account-shard-1"", ""severity"": ""critical""}"

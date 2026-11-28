@@ -1,0 +1,4 @@
+policy,rep,rate,db,transfers,commits,rollbacks,rows_inserted,rows_updated,rows_deleted,wal_records,wal_bytes,wal_writes,wal_syncs,commits_per_transfer,rollbacks_per_transfer,rows_inserted_per_transfer,rows_updated_per_transfer,rows_deleted_per_transfer,wal_records_per_transfer,wal_bytes_per_transfer,wal_writes_per_transfer,wal_syncs_per_transfer
+v3-adaptive-thompson,1,600,transfer-db,9729,34727,0,118046,78510,170,1045665,119030722,2861,2833,3.57,0.0,12.13,8.07,0.02,107.48,12234.63,0.29,0.29
+v3-adaptive-thompson,1,600,account-db,9729,9230,0,87212,86145,161,716598,76580923,2841,2819,0.95,0.0,8.96,8.85,0.02,73.66,7871.41,0.29,0.29
+v3-adaptive-thompson,1,600,fraud-db,9729,19066,0,33014,9757,15,198367,19550681,2978,2946,1.96,0.0,3.39,1.0,0.0,20.39,2009.53,0.31,0.3

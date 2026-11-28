@@ -31,7 +31,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-@SpringBootTest
+@SpringBootTest(properties = "app.kafka.saga-listener.enabled=false")
 @Testcontainers
 class AccountCacheIntegrationTest {
 

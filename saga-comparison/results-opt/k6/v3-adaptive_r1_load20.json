@@ -1,0 +1,19 @@
+{
+  "name": "v3-adaptive_r1_load20",
+  "version": "v3",
+  "rate": 20,
+  "duration": "60s",
+  "fundsFail": 0,
+  "sent": 1200,
+  "accepted": 1200,
+  "acceptedPerSecond": 19.98953290986723,
+  "failedShare": 0,
+  "acceptMs": {
+    "avg": 9.469300307499985,
+    "p50": 9.0736865,
+    "p95": 11.726918849999999,
+    "p99": 14.40404802,
+    "max": 44.359415
+  },
+  "droppedIterations": 0
+}

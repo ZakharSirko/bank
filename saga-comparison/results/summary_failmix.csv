@@ -1,0 +1,6 @@
+policy,compensations_per_1000_mean,wasted_reservations_mean,e2e_all_terminal_avg_ms_mean,e2e_p95_ms_mean,reject_share_mean,saga_messages_per_transfer_mean,db_rows_per_transfer_mean,speculative_share_mean,J_ms_mean,cpu_total_pct_mean,compensations_per_1000_sd,wasted_reservations_sd,e2e_all_terminal_avg_ms_sd,e2e_p95_ms_sd,reject_share_sd,saga_messages_per_transfer_sd,db_rows_per_transfer_sd,speculative_share_sd,J_ms_sd,cpu_total_pct_sd,reps
+v1,0.000,0.000,1918.667,3193.433,0.278,6.501,24.864,0.000,383.733,105.733,0.000,0.000,43.582,76.391,0.012,0.065,0.223,0.000,8.716,19.454,3
+v2,0.000,0.000,1568.200,2364.000,0.288,4.216,22.422,0.000,313.640,107.567,0.000,0.000,34.159,21.495,0.009,0.029,0.162,0.000,6.832,13.439,3
+v3-adaptive,11.660,14.000,1409.333,2282.600,0.295,5.029,21.035,0.072,299.356,100.567,3.330,4.000,37.658,51.182,0.010,0.033,0.137,0.010,4.730,11.385,3
+v3-conservative,0.000,0.000,1463.633,2390.500,0.291,5.002,21.050,0.000,292.727,102.733,0.000,0.000,19.897,73.154,0.004,0.029,0.094,0.000,3.979,12.384,3
+v3-speculative,178.837,214.667,1138.033,1712.800,0.277,5.803,22.299,1.000,495.865,90.900,2.650,3.215,24.208,94.856,0.011,0.017,0.094,0.000,5.752,12.922,3

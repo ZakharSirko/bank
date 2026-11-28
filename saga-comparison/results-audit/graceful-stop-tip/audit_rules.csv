@@ -1,0 +1,9 @@
+group,rule,health,lastError,type
+bank-kafka,DeadLetters,ok,,alerting
+bank-kafka,ConsumerLagGrowing,ok,,alerting
+bank-saga,OutboxLagging,ok,,alerting
+bank-saga,TransfersNeedOperator,ok,,alerting
+bank-saga,AdmissionNearLimit,ok,,alerting
+bank-saga,ShardUnavailable,ok,,alerting
+bank-saga,StaleReservations,ok,,alerting
+bank-saga,HeapNearLimit,ok,,alerting

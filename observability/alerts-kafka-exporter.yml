@@ -1,0 +1,17 @@
+# Rules on kafka-exporter metrics (kafka_topic_partition_current_offset, kafka_consumergroup_lag). They can fire only
+# while the kafka-exporter service runs (observability profile); without it their metrics do not exist.
+groups:
+  - name: bank-kafka
+    rules:
+      - alert: DeadLetters
+        # records sent to a dead-letter topic (kafka-exporter): poison or failures after the retries
+        expr: sum by (topic) (increase(kafka_topic_partition_current_offset{topic=~".*\\.DLT"}[10m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} records went to {{ $labels.topic }} in 10 min"
+      - alert: ConsumerLagGrowing
+        expr: sum by (consumergroup, topic) (kafka_consumergroup_lag) > 10000
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Consumer group {{ $labels.consumergroup }} lags {{ $value }} records on {{ $labels.topic }}"

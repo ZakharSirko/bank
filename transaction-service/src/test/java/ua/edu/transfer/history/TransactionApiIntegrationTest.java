@@ -12,6 +12,8 @@ import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.index.IndexInfo;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.containers.MongoDBContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -33,10 +35,13 @@ import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-/** Наскрізні тести: HTTP -> сервіс -> Spring Data MongoDB -> реальний MongoDB 7 (Testcontainers). */
-@SpringBootTest(properties = {"spring.kafka.listener.auto-startup=false", "spring.kafka.admin.auto-create=false"})
+/** End to end: HTTP -> service -> Spring Data MongoDB -> real MongoDB 7 (Testcontainers). */
+// statistics cache off: this test checks query correctness; the cache is covered by StatisticsCacheIntegrationTest
+@SpringBootTest(properties = {"spring.kafka.listener.auto-startup=false", "spring.kafka.admin.auto-create=false",
+        "app.cache.enabled=false"})
 @AutoConfigureMockMvc
 @Testcontainers
 class TransactionApiIntegrationTest {
@@ -45,7 +50,15 @@ class TransactionApiIntegrationTest {
     @ServiceConnection
     static MongoDBContainer mongodb = new MongoDBContainer("mongo:7.0");
 
-    @Autowired MockMvc mvc;
+    @Autowired WebApplicationContext context;
+    MockMvc mvc;
+
+    /** Functional tests, not access tests: requests come from an operator (only staff may write events by hand). */
+    @BeforeEach
+    void authenticateAsOperator() {
+        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
+                .defaultRequest(get("/").with(TestJwt.operator())).build();
+    }
     @Autowired MongoTemplate mongo;
     @Autowired TransactionRepository repository;
     @Autowired TransactionService service;
@@ -108,7 +121,7 @@ class TransactionApiIntegrationTest {
                 .andExpect(status().isBadRequest());
     }
 
-    /** Гонка: той самий eventId одночасно з багатьох потоків. Рівно один запис, рівно один created=true. */
+    /** Race: the same eventId from many threads at once. Exactly one record, exactly one created=true. */
     @Test
     void concurrentDuplicates_createExactlyOneDocument() throws Exception {
         int threads = 16;
@@ -116,12 +129,12 @@ class TransactionApiIntegrationTest {
         UUID transfer = UUID.randomUUID();
         UUID account = UUID.randomUUID();
         IngestTransactionRequest request = new IngestTransactionRequest(event, transfer, account, Direction.DEBIT,
-                new MoneyDto(new BigDecimal("10.00"), "UAH"), null, null, TransactionCategory.TRANSFER, List.of(), null);
+                new MoneyDto(new BigDecimal("10.00"), "UAH"), null, null, TransactionCategory.TRANSFER, List.of(), null, null);
 
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         CountDownLatch start = new CountDownLatch(1);
         List<Future<IngestResult>> futures = new ArrayList<>();
-        for (int i = 0; i < threads; i++) {
+        for (int index = 0; index < threads; index++) {
             futures.add(pool.submit(() -> {
                 start.await();
                 return service.ingest(request);
@@ -129,8 +142,8 @@ class TransactionApiIntegrationTest {
         }
         start.countDown();
         long created = 0;
-        for (Future<IngestResult> f : futures) {
-            if (f.get(30, TimeUnit.SECONDS).created()) created++;
+        for (Future<IngestResult> future : futures) {
+            if (future.get(30, TimeUnit.SECONDS).created()) created++;
         }
         pool.shutdown();
 
@@ -153,7 +166,7 @@ class TransactionApiIntegrationTest {
     void indexes_exist_andEventIdIsUnique() {
         List<IndexInfo> indexes = mongo.indexOps("transactions").getIndexInfo();
 
-        IndexInfo eventIdx = indexes.stream().filter(i -> i.getName().equals(MongoIndexInitializer.UNIQUE_EVENT_ID))
+        IndexInfo eventIdx = indexes.stream().filter(indexInfo -> indexInfo.getName().equals(MongoIndexInitializer.UNIQUE_EVENT_ID))
                 .findFirst().orElseThrow();
         assertTrue(eventIdx.isUnique());
         List<String> names = indexes.stream().map(IndexInfo::getName).toList();
@@ -169,14 +182,14 @@ class TransactionApiIntegrationTest {
         ingest(account, "DEBIT", "20.00", "UAH", "PAYMENT", "UA2", "2026-10-02T10:00:00Z");
         ingest(account, "CREDIT", "30.00", "UAH", "TRANSFER", "UA3", "2026-10-03T10:00:00Z");
         ingest(account, "DEBIT", "40.00", "USD", "TRANSFER", "UA4", "2026-10-04T10:00:00Z");
-        ingest(UUID.randomUUID(), "DEBIT", "50.00", "UAH", "TRANSFER", "UA5", "2026-10-05T10:00:00Z"); // чужий рахунок
+        ingest(UUID.randomUUID(), "DEBIT", "50.00", "UAH", "TRANSFER", "UA5", "2026-10-05T10:00:00Z"); // another account
 
         mvc.perform(get("/api/v1/accounts/{a}/transactions?size=2&page=0", account))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(4))
                 .andExpect(jsonPath("$.totalPages").value(2))
                 .andExpect(jsonPath("$.content.length()").value(2))
-                .andExpect(jsonPath("$.content[0].counterparty.iban").value("UA4")); // за замовчуванням bookedAt desc
+                .andExpect(jsonPath("$.content[0].counterparty.iban").value("UA4")); // default bookedAt desc
 
         mvc.perform(get("/api/v1/accounts/{a}/transactions?direction=DEBIT&currency=UAH", account))
                 .andExpect(jsonPath("$.totalElements").value(2));
@@ -186,7 +199,7 @@ class TransactionApiIntegrationTest {
                 .andExpect(jsonPath("$.content[0].amount.value").value(20.0))
                 .andExpect(jsonPath("$.content[1].amount.value").value(30.0));
 
-        // [from, to): права межа виключена
+        // [from, to): the upper bound is excluded
         mvc.perform(get("/api/v1/accounts/{a}/transactions?from=2026-10-02T00:00:00Z&to=2026-10-03T10:00:00Z", account))
                 .andExpect(jsonPath("$.totalElements").value(1));
     }
@@ -210,12 +223,12 @@ class TransactionApiIntegrationTest {
     @Test
     void aggregations_computeCorrectTotals() throws Exception {
         UUID account = UUID.randomUUID();
-        // день 1: дебет 100 (X, TRANSFER) + 50 (X, PAYMENT), кредит 300 (Y); день 2: дебет 25 (Z, TRANSFER)
+        // day 1: debit 100 (X, TRANSFER) + 50 (X, PAYMENT), credit 300 (Y); day 2: debit 25 (Z, TRANSFER)
         ingest(account, "DEBIT", "100.00", "UAH", "TRANSFER", "UA-X", "2026-10-01T09:00:00Z");
         ingest(account, "DEBIT", "50.00", "UAH", "PAYMENT", "UA-X", "2026-10-01T12:00:00Z");
         ingest(account, "CREDIT", "300.00", "UAH", "TRANSFER", "UA-Y", "2026-10-01T15:00:00Z");
         ingest(account, "DEBIT", "25.00", "UAH", "TRANSFER", "UA-Z", "2026-10-02T09:00:00Z");
-        // шум, який не повинен потрапити у відповіді: інша валюта, інший рахунок, поза періодом
+        // noise that must not reach the answers: another currency, another account, outside the period
         ingest(account, "DEBIT", "999.00", "USD", "TRANSFER", "UA-X", "2026-10-01T09:00:00Z");
         ingest(UUID.randomUUID(), "DEBIT", "999.00", "UAH", "TRANSFER", "UA-X", "2026-10-01T09:00:00Z");
         ingest(account, "DEBIT", "999.00", "UAH", "TRANSFER", "UA-X", "2026-11-01T09:00:00Z");

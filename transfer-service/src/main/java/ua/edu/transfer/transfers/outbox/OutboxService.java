@@ -1,36 +1,56 @@
 package ua.edu.transfer.transfers.outbox;
 
+import ua.edu.transfer.common.outbox.OutboxEnqueued;
+import ua.edu.transfer.common.outbox.OutboxTracing;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.UUID;
+import ua.edu.transfer.common.persistence.DeferredInserts;
+import java.sql.Timestamp;
+import java.util.List;
 
 @Service
 public class OutboxService {
 
-    private final OutboxEventRepository repository;
     private final ObjectMapper mapper;
+    private final OutboxTracing tracing;
+    private final ApplicationEventPublisher events;
+    /** Messages of a transaction are inserted together before its commit. */
+    private final DeferredInserts deferred;
 
-    public OutboxService(OutboxEventRepository repository, ObjectMapper mapper) {
-        this.repository = repository;
+    public OutboxService(ObjectMapper mapper, OutboxTracing tracing,
+                         ApplicationEventPublisher events,
+                         DeferredInserts deferred) {
         this.mapper = mapper;
+        this.tracing = tracing;
+        this.events = events;
+        this.deferred = deferred;
     }
 
     /**
-     * MANDATORY: виклик поза транзакцією зміни стану кидає виняток. Це і є гарантія патерну Outbox:
-     * зміна переказу й повідомлення про неї фіксуються або відкочуються разом.
+     * MANDATORY: calling this outside the transaction of the state change throws. That is the outbox guarantee: the transfer
+     * change and the message about it commit or roll back together.
      */
+    private static final List<String> COLUMNS = List.of("event_id", "message_key", "event_type", "topic", "payload",
+            "created_at", "traceparent");
+
     @Transactional(propagation = Propagation.MANDATORY)
     public void enqueue(UUID eventId, String topic, String key, String eventType, Object payload) {
         try {
-            repository.save(new OutboxEvent(eventId, key, eventType, topic,
-                    mapper.writeValueAsString(payload), Instant.now()));
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Cannot serialize " + eventType, e);
+            String json = mapper.writeValueAsString(payload);
+            Instant now = Instant.now();
+            // inserted with the transaction's other messages just before its commit
+            deferred.add("outbox_events", COLUMNS, eventId, key, eventType, topic, json, Timestamp.from(now),
+                    tracing.currentTraceparent());
+            events.publishEvent(OutboxEnqueued.INSTANCE); // the publisher wakes up after the commit
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("Cannot serialize " + eventType, exception);
         }
     }
 }

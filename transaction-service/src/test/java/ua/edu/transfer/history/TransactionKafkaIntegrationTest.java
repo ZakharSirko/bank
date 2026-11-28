@@ -27,7 +27,7 @@ import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@SpringBootTest
+@SpringBootTest(properties = "app.cache.enabled=false") // no Redis: only Kafka consumption is checked
 @Testcontainers
 class TransactionKafkaIntegrationTest {
 
@@ -56,7 +56,7 @@ class TransactionKafkaIntegrationTest {
     }
 
     private void send(UUID account, String payload) throws Exception {
-        // однаковий ключ -> та сама партиція -> порядок обробки відповідає порядку відправки
+        // same key -> same partition -> processing order matches sending order
         kafkaTemplate.send(topic, account.toString(), payload).get();
     }
 
@@ -79,12 +79,39 @@ class TransactionKafkaIntegrationTest {
         String payload = event(duplicated, account, "100.00");
 
         send(account, payload);
-        send(account, payload);                       // повторна доставка
-        send(account, event(marker, account, "5.00")); // маркер: коли він з'явився, дублі вже оброблені
+        send(account, payload);                       // redelivery
+        send(account, event(marker, account, "5.00")); // marker: once it appears, the duplicates have been processed
 
         await().atMost(Duration.ofSeconds(30))
                 .untilAsserted(() -> assertTrue(repository.findByEventId(marker).isPresent()));
-        assertEquals(2, repository.count(), "дубль не повинен створити другий документ");
+        assertEquals(2, repository.count(), "a duplicate must not create a second document");
+    }
+
+    /** Contract with account-service: exactly the JSON (TransactionBookedEvent) its outbox publishes. */
+    @Test
+    void consumesBookingEvent_inAccountServiceFormat() throws Exception {
+        UUID eventId = UUID.randomUUID();
+        UUID transfer = UUID.randomUUID();
+        UUID account = UUID.randomUUID();
+        String booking = """
+                {"eventId":"%s","transferId":"%s","accountId":"%s","direction":"CREDIT",
+                 "amount":{"value":300.0000,"currency":"UAH"},
+                 "counterparty":{"name":"Main","iban":"UA213223130000026007233566001"},
+                 "category":"TRANSFER","tags":[],"bookedAt":"2026-10-22T10:15:30.123456Z",
+                 "ownerId":"11111111-1111-1111-1111-111111111111"}
+                """.formatted(eventId, transfer, account);
+
+        send(account, booking);
+        send(account, booking); // a re-send from the outbox (at-least-once)
+
+        await().atMost(Duration.ofSeconds(30))
+                .untilAsserted(() -> assertTrue(repository.findByEventId(eventId).isPresent()));
+        var stored = repository.findByEventId(eventId).orElseThrow();
+        assertEquals(transfer, stored.transferId());
+        assertEquals("UA213223130000026007233566001", stored.counterparty().iban());
+        assertEquals(0, new java.math.BigDecimal("300").compareTo(stored.amount().value()));
+        assertEquals(TestJwt.CLIENT1, stored.ownerId());
+        assertEquals(1, repository.count());
     }
 
     @Test
@@ -110,8 +137,8 @@ class TransactionKafkaIntegrationTest {
                 ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
         try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
             consumer.subscribe(List.of(topic + ".DLT"));
-            for (ConsumerRecord<String, String> r : consumer.poll(Duration.ofSeconds(5))) {
-                if (payload.equals(r.value())) return true;
+            for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofSeconds(5))) {
+                if (payload.equals(record.value())) return true;
             }
             return false;
         }

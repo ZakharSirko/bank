@@ -1,0 +1,6 @@
+policy,before,before_rate,after,after_rate
+v1,28.05,30,78.593,150
+v2,33.743,50,75.697,150
+v3-adaptive,29.283,30,93.613,150
+v3-speculative,31.543,50,93.223,150
+v3-conservative,33.18,50,94.307,150

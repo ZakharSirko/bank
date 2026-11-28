@@ -1,0 +1,9 @@
+# Image from a prebuilt jar (root docker-compose.yml, profile apps): run `mvn -DskipTests package` first.
+# The Dockerfile next to it builds from sources instead (repository root as context, no local Maven needed).
+FROM eclipse-temurin:21-jre
+WORKDIR /app
+RUN useradd --system --uid 10001 app
+COPY target/*.jar app.jar
+USER app
+EXPOSE 8080
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/app.jar"]

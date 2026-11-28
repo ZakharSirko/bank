@@ -1,0 +1,8 @@
+group,kind,files,code_lines,file_list
+v1,main,3,79,SagaTransitions.java SagaRetryScanner.java HandleResult.java
+v2,main,7,327,ChoreographySaga.java ChoreographyEvent.java ChoreographyEvent.java ChoreographyListener.java ChoreographyEvent.java ChoreographyListener.java choreography-event.schema.json
+v3,main,7,443,RassSaga.java RassTransitions.java ModePolicy.java CostModel.java RiskEstimator.java RassProperties.java V8__rass.sql
+shared,main,12,913,TransferSagaService.java SagaMessenger.java SagaMetrics.java SagaRecorder.java SagaStarter.java SagaCommand.java SagaMessageType.java SagaReplyListener.java SagaVersion.java TransferVersionsController.java TransferRegistrar.java AccountCommandHandler.java
+v1,test,1,119,SagaTransitionsTest.java
+v3,test,2,164,RassTransitionsTest.java RassModelTest.java
+all,test,1,229,SagaVersionsIntegrationTest.java

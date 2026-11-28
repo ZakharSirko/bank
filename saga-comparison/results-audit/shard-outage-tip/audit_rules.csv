@@ -1,0 +1,20 @@
+group,rule
+LOAD-FAILED,<urlopen error [WinError 10061] No connection could be made because the target machine actively refused it>
+LOAD-FAILED,<urlopen error [WinError 10061] No connection could be made because the target machine actively refused it>
+LOAD-FAILED,<urlopen error [WinError 10061] No connection could be made because the target machine actively refused it>
+bank-kafka,DeadLetters,ok,,alerting
+bank-kafka,ConsumerLagGrowing,ok,,alerting
+bank-saga,OutboxLagging,ok,,alerting
+bank-saga,TransfersNeedOperator,ok,,alerting
+bank-saga,AdmissionNearLimit,ok,,alerting
+bank-saga,ShardUnavailable,ok,,alerting
+bank-saga,StaleReservations,ok,,alerting
+bank-saga,HeapNearLimit,ok,,alerting
+bank-kafka,DeadLetters,ok,,alerting
+bank-kafka,ConsumerLagGrowing,ok,,alerting
+bank-saga,OutboxLagging,ok,,alerting
+bank-saga,TransfersNeedOperator,ok,,alerting
+bank-saga,AdmissionNearLimit,ok,,alerting
+bank-saga,ShardUnavailable,ok,,alerting
+bank-saga,StaleReservations,ok,,alerting
+bank-saga,HeapNearLimit,ok,,alerting

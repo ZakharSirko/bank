@@ -1,0 +1,15 @@
+time,variant,policy,rep,host_cpu
+10:20:50,old,v3-adaptive-thompson,1,host_cpu_pct=10
+10:29:34,new,v3-adaptive-thompson,1,host_cpu_pct=3
+10:38:37,new,v3-adaptive-thompson,2,host_cpu_pct=29
+10:47:32,old,v3-adaptive-thompson,2,host_cpu_pct=20
+10:56:29,old,v3-adaptive-thompson,3,host_cpu_pct=51
+11:06:26,new,v3-adaptive-thompson,3,host_cpu_pct=38
+11:16:24,old,v1,1,host_cpu_pct=23
+11:25:23,new,v1,1,host_cpu_pct=35
+11:34:29,new,v1,2,host_cpu_pct=13
+11:43:35,old,v1,2,host_cpu_pct=26
+11:52:55,old,v2,1,host_cpu_pct=24
+12:01:53,new,v2,1,host_cpu_pct=28
+12:11:06,new,v2,2,host_cpu_pct=25
+12:20:26,old,v2,2,host_cpu_pct=37

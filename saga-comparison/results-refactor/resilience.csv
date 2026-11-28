@@ -1,0 +1,19 @@
+version,scenario,transfers,completed,manual_review,action_required,rejected,failed,settle_seconds_after_fault,invariant_violations
+v2,baseline,10,10,0,0,0,0,5.2,0
+v2,kafka latency,12,12,0,0,0,0,10.4,0
+v2,kafka outage 10s,12,12,0,0,0,0,3.8,0
+v2,account-db outage 8s,12,12,0,0,0,0,2.8,0
+v2,redis outage,8,8,0,0,0,0,3.2,0
+v2,account-service crash in COMPLETING,1,1,0,0,0,0,3.1,0
+v1,baseline,10,10,0,0,0,0,5.2,0
+v1,kafka latency,12,12,0,0,0,0,15.7,0
+v1,kafka outage 10s,12,12,0,0,0,0,6.5,0
+v1,account-db outage 8s,12,12,0,0,0,0,2.7,0
+v1,redis outage,8,8,0,0,0,0,3.2,0
+v1,account-service crash in COMPLETING,1,1,0,0,0,0,0.0,0
+v3,baseline,10,10,0,0,0,0,0.7,0
+v3,kafka latency,12,12,0,0,0,0,17.5,0
+v3,kafka outage 10s,12,12,0,0,0,0,6.5,0
+v3,account-db outage 8s,12,12,0,0,0,0,2.7,0
+v3,redis outage,8,8,0,0,0,0,7.4,0
+v3,account-service crash in SETTLING,1,1,0,0,0,0,0.0,0

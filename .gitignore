@@ -1,0 +1,21 @@
+# Maven build output
+target/
+*/target/
+out/
+.DS_Store
+
+# Profiling dumps, local secrets, Python caches, experiment scratch data
+*.jfr
+*.hprof
+*/perf/
+perf/
+.env
+.env.*
+!.env.example
+__pycache__/
+saga-comparison/work/
+
+# IDE: per-user files of the root project; nested per-module IDE projects
+.idea/workspace.xml
+.idea/dataSources*
+*/.idea/

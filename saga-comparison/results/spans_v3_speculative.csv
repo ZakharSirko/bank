@@ -1,0 +1,6 @@
+version,transfer,status,mode,trace,spans,kafka_spans,services
+v3,414f0d32-eccb-423b-bfb5-84442ca4ddd2,COMPLETED,conservative,129a48ee39796c87e32124ad3db9a676,43,20,5
+v3,4d69ad54-f979-4f8f-ae66-c3498f4b27d1,COMPLETED,conservative,6424b2824245ed51a439a281fb59f6e1,43,20,5
+v3,bec34825-2586-46a7-a96a-2896bf8b04d9,COMPLETED,conservative,7f1f94c40d78a0c9a0a20539fdafb7ce,43,20,5
+v3,81a91918-4507-481e-91f0-397682f35e03,COMPLETED,speculative,7f0523ad2b4ae366057aacf3b15903a5,43,20,5
+v3,129ff7a1-c9ba-48cf-ada8-7923f76579d8,COMPLETED,speculative,7d3311b6f9c9851f73b8f7696b59ba1d,43,20,5

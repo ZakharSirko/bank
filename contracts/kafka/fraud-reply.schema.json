@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bank.example/contracts/kafka/fraud-reply.schema.json",
+  "title": "Рішення антифроду (fraud.events)",
+  "description": "Виробник: fraud-service (FraudReply). Споживач: transfer-service (ReplyMessage; decision, score, rules - додаткові поля для журналу). Ключ: transferId. reason переходить у Transfer.reason (до 100 символів).",
+  "type": "object",
+  "required": [
+    "eventId",
+    "eventType",
+    "transferId",
+    "decision",
+    "score",
+    "rules",
+    "occurredAt"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "eventType": {
+      "type": "string",
+      "enum": [
+        "FraudApproved",
+        "FraudReview",
+        "FraudRejected"
+      ]
+    },
+    "causationId": {
+      "description": "The commandId this reply answers; set on every reply. With it transfer-service accepts the reply by the saga state, without it by processed_messages.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "transferId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "reason": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 100
+    },
+    "decision": {
+      "type": "string",
+      "enum": [
+        "APPROVE",
+        "REVIEW",
+        "REJECT"
+      ]
+    },
+    "score": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "occurredAt": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+    }
+  },
+  "additionalProperties": true,
+  "examples": [
+    {
+      "eventId": "3c4d5e6f-7a8b-3c9d-8e0f-2a3b4c5d6e7f",
+      "eventType": "FraudReview",
+      "transferId": "6f1c2e0a-1b2c-4d5e-8f90-1a2b3c4d5e6f",
+      "reason": "FRAUD_REVIEW:LARGE_AMOUNT;score=60",
+      "decision": "REVIEW",
+      "score": 60,
+      "rules": [
+        "LARGE_AMOUNT"
+      ],
+      "occurredAt": "2026-10-25T09:00:00.2Z"
+    },
+    {
+      "eventId": "4d5e6f7a-8b9c-3d0e-9f1a-3b4c5d6e7f80",
+      "eventType": "FraudApproved",
+      "transferId": "6f1c2e0a-1b2c-4d5e-8f90-1a2b3c4d5e6f",
+      "reason": null,
+      "decision": "APPROVE",
+      "score": 0,
+      "rules": [],
+      "occurredAt": "2026-10-25T09:00:00Z"
+    },
+    {
+      "eventId": "6c7d8e9f-0a1b-3c2d-9e3f-4a5b6c7d8e9f",
+      "eventType": "FraudApproved",
+      "transferId": "6f1c2e0a-1b2c-4d5e-8f90-1a2b3c4d5e6f",
+      "reason": null,
+      "decision": "APPROVE",
+      "score": 0,
+      "rules": [],
+      "occurredAt": "2026-10-25T09:00:01Z",
+      "causationId": "2f3a4b5c-6d7e-3f8a-9b0c-1d2e3f4a5b6c"
+    }
+  ]
+}

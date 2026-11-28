@@ -5,12 +5,22 @@ Spring Boot 3.3 · Java 21 · MongoDB 7 · Spring Data MongoDB · springdoc-open
 Read-модель історії операцій платформи переказів (CQRS). Джерело істини про баланси лишається
 в Account Service (PostgreSQL); цей сервіс зберігає похідні документи й відповідає на читальні та аналітичні запити.
 
+Документи надходять з Kafka-топіка `transaction.events`: account-service публікує туди (через outbox)
+кожну проводку ledger (DEBIT відправника при `ConfirmDebit`, CREDIT отримувача при `CreditBeneficiary`).
+Формат повідомлення = `IngestTransactionRequest`, `eventId` детермінований, тож повтори не дублюють записів.
+
+## Доступ і кеш
+- Усі запити - з JWT від Keycloak (realm `bank`). CLIENT читає історію й статистику лише своїх рахунків
+  (власник - поле `ownerId` з події account-service), OPERATOR/ADMIN - усіх; `POST /transactions` - лише OPERATOR/ADMIN.
+- Агрегації статистики кешуються в Redis з версією рахунку в ключі: нова подія рахунку одразу інвалідує його статистику.
+  Вимкнути: `CACHE_ENABLED=false`. Деталі й замір - `../reports/SECURITY-CACHE-REPORT.md` у корені.
+
 ## Запуск
 ```bash
-docker compose up -d            # MongoDB
-mvn spring-boot:run             # порт 8082
+docker compose up -d history-db kafka   # з кореня репозиторію: MongoDB і Kafka з кореневого docker-compose.yml
+mvn spring-boot:run             # порт 8081
 ```
-Swagger UI: http://localhost:8082/swagger-ui.html
+Swagger UI: http://localhost:8081/swagger-ui.html
 
 ## Тести
 ```bash
@@ -49,7 +59,7 @@ mvn test        # інтеграційні тести потребують Docke
 
 ## Приклад
 ```bash
-curl -i -X POST localhost:8082/api/v1/transactions -H 'Content-Type: application/json' -d '{
+curl -i -X POST localhost:8081/api/v1/transactions -H 'Content-Type: application/json' -d '{
   "eventId":"11111111-1111-1111-1111-111111111111",
   "transferId":"22222222-2222-2222-2222-222222222222",
   "accountId":"33333333-3333-3333-3333-333333333333",

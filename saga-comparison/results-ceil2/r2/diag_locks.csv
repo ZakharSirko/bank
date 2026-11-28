@@ -1,0 +1,8 @@
+policy,rate,db,sample,locktype,mode,waiting
+v3-adaptive-thompson,500,account-db,2,transactionid,ShareLock,3
+v3-adaptive-thompson,500,account-db,2,tuple,ExclusiveLock,2
+v3-adaptive-thompson,500,account-db,4,transactionid,ShareLock,3
+v3-adaptive-thompson,500,account-db,4,tuple,ExclusiveLock,2
+v3-adaptive-thompson,500,account-db,5,transactionid,ShareLock,3
+v3-adaptive-thompson,500,account-db,7,transactionid,ShareLock,2
+v3-adaptive-thompson,500,account-db,8,transactionid,ShareLock,1

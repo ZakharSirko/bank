@@ -10,18 +10,26 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.utility.DockerImageName;
 import ua.edu.transfer.account.repository.AccountRepository;
 
 import java.util.UUID;
 
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-/** Наскрізні тести: HTTP -> контролер -> сервіс -> JPA -> реальний PostgreSQL (Testcontainers) + Flyway. */
-@SpringBootTest(properties = {"outbox.publisher.enabled=false", "spring.kafka.admin.auto-create=false"})
+/** End to end: HTTP -> controller -> service -> JPA -> real PostgreSQL (Testcontainers) + Flyway. */
+@SpringBootTest(properties = {"outbox.publisher.enabled=false", "spring.kafka.admin.auto-create=false",
+        "app.kafka.saga-listener.enabled=false"})
 @AutoConfigureMockMvc
 @Testcontainers
 class AccountApiIntegrationTest {
@@ -30,7 +38,26 @@ class AccountApiIntegrationTest {
     @ServiceConnection
     static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:latest");
 
-    @Autowired MockMvc mvc;
+    /** Redis for the account cache, so the test does not depend on a local Redis on 6379. */
+    @Container
+    static GenericContainer<?> redis = new GenericContainer<>(DockerImageName.parse("redis:7-alpine"))
+            .withExposedPorts(6379);
+
+    @DynamicPropertySource
+    static void redisProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.data.redis.host", redis::getHost);
+        registry.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+    }
+
+    @Autowired WebApplicationContext context;
+    MockMvc mvc;
+
+    /** These tests check functionality, not access: every request is made as a bank operator. */
+    @BeforeEach
+    void authenticateAsOperator() {
+        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
+                .defaultRequest(get("/").with(TestJwt.operator())).build();
+    }
     @Autowired AccountRepository repository;
 
     @BeforeEach
@@ -39,14 +66,14 @@ class AccountApiIntegrationTest {
     }
 
     private String createAccount(UUID owner, String currency, String name) throws Exception {
-        MvcResult r = mvc.perform(post("/api/v1/accounts")
+        MvcResult result = mvc.perform(post("/api/v1/accounts")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"ownerId":"%s","currency":"%s","name":"%s"}
                                 """.formatted(owner, currency, name)))
                 .andExpect(status().isCreated())
                 .andReturn();
-        return JsonPath.read(r.getResponse().getContentAsString(), "$.id");
+        return JsonPath.read(result.getResponse().getContentAsString(), "$.id");
     }
 
     @Test
@@ -100,8 +127,8 @@ class AccountApiIntegrationTest {
     @Test
     void pagination_splitsResultIntoPages() throws Exception {
         UUID owner = UUID.randomUUID();
-        for (int i = 1; i <= 5; i++) {
-            createAccount(owner, "UAH", "acc-" + i);
+        for (int number = 1; number <= 5; number++) {
+            createAccount(owner, "UAH", "acc-" + number);
         }
 
         mvc.perform(get("/api/v1/accounts?size=2&page=0&sort=name,asc"))

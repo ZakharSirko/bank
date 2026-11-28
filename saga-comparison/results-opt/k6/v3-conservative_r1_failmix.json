@@ -1,0 +1,19 @@
+{
+  "name": "v3-conservative_r1_failmix",
+  "version": "v3",
+  "rate": 20,
+  "duration": "60s",
+  "fundsFail": 0.1,
+  "sent": 1201,
+  "accepted": 1201,
+  "acceptedPerSecond": 20.000040563279605,
+  "failedShare": 0,
+  "acceptMs": {
+    "avg": 9.731204409658604,
+    "p50": 9.371626,
+    "p95": 12.124228,
+    "p99": 14.752358,
+    "max": 42.612858
+  },
+  "droppedIterations": 0
+}

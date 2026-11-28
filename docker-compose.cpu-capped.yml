@@ -1,0 +1,16 @@
+# For a stand whose services are CPU-capped (configurations C1/C2: *_SERVICE_CPUS=1), opt-in, e.g.
+#   ACCOUNT_SERVICE_CPUS=1 TRANSFER_SERVICE_CPUS=1 FRAUD_SERVICE_CPUS=1 TRANSACTION_SERVICE_CPUS=1 \
+#     docker compose -f docker-compose.yml [-f docker-compose.scale.yml -f docker-compose.shards.yml] \
+#     -f docker-compose.cpu-capped.yml --profile apps up -d
+# (saga-comparison/run_experiments.py adds it when CPUs are capped; CAPPED_CONSUMERS=0 runs without it)
+#
+# Only the retry topics of records parked while their shard was down (sharding; idle while every shard is up) get one
+# consumer thread instead of two. The saga and other listeners keep the default 8 (KAFKA_LISTENER_CONCURRENCY): with
+# 4 and 2 the ceilings came out lower (results-arch3: C1 v3 97 vs 108/s without the overlay, C2 v2 178 vs 215/s) -
+# on one core the services mostly wait for the database, and fewer threads overlap fewer of those waits.
+# Each listener can still be set on its own (KAFKA_CONCURRENCY_*, see the services' application.properties).
+
+services:
+  account-service:
+    environment:
+      KAFKA_CONCURRENCY_PARKED: "1"

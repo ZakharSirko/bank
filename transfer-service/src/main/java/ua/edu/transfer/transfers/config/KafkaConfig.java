@@ -1,75 +1,84 @@
 package ua.edu.transfer.transfers.config;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import jakarta.validation.ConstraintViolationException;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
-import org.springframework.kafka.support.ExponentialBackOffWithMaxRetries;
+import ua.edu.transfer.common.messaging.KafkaErrorHandling;
 
 @Configuration
 public class KafkaConfig {
 
-    private static final int PARTITIONS = 3;
+    /**
+     * Partitions per topic (app.kafka.partitions): the parallelism limit of one consumer group. The record key
+     * (transferId / accountId) picks the partition, so the events of one transfer stay ordered with any count.
+     */
+    private final int partitions;
 
-    @Bean
-    NewTopic transferEventsTopic(TopicProperties t) {
-        return topic(t.transferEvents());
+    public KafkaConfig(@Value("${app.kafka.partitions:12}") int partitions) {
+        this.partitions = partitions;
     }
 
     @Bean
-    NewTopic fraudCommandsTopic(TopicProperties t) {
-        return topic(t.fraudCommands());
+    NewTopic transferEventsTopic(TopicProperties topics) {
+        return topic(topics.transferEvents());
     }
 
     @Bean
-    NewTopic fraudEventsTopic(TopicProperties t) {
-        return topic(t.fraudEvents());
+    NewTopic fraudCommandsTopic(TopicProperties topics) {
+        return topic(topics.fraudCommands());
     }
 
     @Bean
-    NewTopic accountCommandsTopic(TopicProperties t) {
-        return topic(t.accountCommands());
+    NewTopic fraudEventsTopic(TopicProperties topics) {
+        return topic(topics.fraudEvents());
     }
 
     @Bean
-    NewTopic accountRepliesTopic(TopicProperties t) {
-        return topic(t.accountReplies());
-    }
-
-    /** DLT мусить мати не менше партицій, ніж джерело: за замовчуванням запис іде в ту саму партицію. */
-    @Bean
-    NewTopic fraudEventsDlt(TopicProperties t) {
-        return topic(t.fraudEvents() + ".DLT");
+    NewTopic accountCommandsTopic(TopicProperties topics) {
+        return topic(topics.accountCommands());
     }
 
     @Bean
-    NewTopic accountRepliesDlt(TopicProperties t) {
-        return topic(t.accountReplies() + ".DLT");
+    NewTopic accountRepliesTopic(TopicProperties topics) {
+        return topic(topics.accountReplies());
+    }
+
+    @Bean
+    NewTopic choreographyTopic(TopicProperties topics) {
+        return topic(topics.choreography());
+    }
+
+    @Bean
+    NewTopic choreographyDlt(TopicProperties topics) {
+        return topic(topics.choreography() + ".DLT");
+    }
+
+    /** A DLT needs at least as many partitions as its source: by default a record goes to the same partition. */
+    @Bean
+    NewTopic fraudEventsDlt(TopicProperties topics) {
+        return topic(topics.fraudEvents() + ".DLT");
+    }
+
+    @Bean
+    NewTopic accountRepliesDlt(TopicProperties topics) {
+        return topic(topics.accountReplies() + ".DLT");
     }
 
     /**
-     * Тимчасові збої (БД недоступна, блокування): 4 повтори з експоненційною паузою, потім у DLT.
-     * Отруйні повідомлення (биті JSON, не пройшла валідація): без повторів одразу в DLT,
-     * щоб не блокувати партицію.
+     * Transient failures (database down, lock timeouts): 4 retries with exponential backoff, then the DLT.
+     * Poison messages (broken JSON, failed validation): straight to the DLT without retries, so they do not block the partition.
      */
     @Bean
     DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<Object, Object> template) {
-        ExponentialBackOffWithMaxRetries backOff = new ExponentialBackOffWithMaxRetries(4);
-        backOff.setInitialInterval(500);
-        backOff.setMultiplier(2.0);
-        backOff.setMaxInterval(5_000);
-
-        DefaultErrorHandler handler = new DefaultErrorHandler(new DeadLetterPublishingRecoverer(template), backOff);
-        handler.addNotRetryableExceptions(JsonProcessingException.class, ConstraintViolationException.class);
-        return handler;
+        // database unavailable: retried without limit; poison: straight to the DLT; else 4 retries (common)
+        return KafkaErrorHandling.errorHandler(template);
     }
 
-    private static NewTopic topic(String name) {
-        return TopicBuilder.name(name).partitions(PARTITIONS).replicas(1).build();
+    private NewTopic topic(String name) {
+        return TopicBuilder.name(name).partitions(partitions).replicas(1).build();
     }
 }

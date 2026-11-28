@@ -7,8 +7,8 @@ import java.util.Optional;
 import static ua.edu.transfer.transfers.domain.TransferStatus.*;
 
 /**
- * Єдине місце, де описано машину станів саги. Чиста функція без залежностей: легко тестується
- * і напряму відповідає UML State Machine. Усе, чого тут немає, ігнорується (дублікати, запізнілі відповіді).
+ * The single description of the saga state machine. A pure function without dependencies: easy to test and a direct
+ * match of the UML state machine. Anything not listed here is ignored (duplicates, late replies).
  */
 public final class SagaTransitions {
 
@@ -38,9 +38,22 @@ public final class SagaTransitions {
                 case CREDIT_FAILED -> COMPENSATING;
                 default -> null;
             };
-            case COMPLETING -> message == SagaMessageType.DEBITED ? COMPLETED : null;
-            case COMPENSATING -> message == SagaMessageType.FUNDS_RELEASED ? FAILED : null;
-            default -> null; // COMPLETED, REJECTED, FAILED, ACTION_REQUIRED: кінцеві стани
+            case COMPLETING -> switch (message) {
+                case DEBITED -> COMPLETED;
+                case DEBIT_FAILED -> ACTION_REQUIRED;
+                default -> null;
+            };
+            case COMPENSATING -> switch (message) {
+                case FUNDS_RELEASED -> FAILED;
+                case RELEASE_FAILED -> ACTION_REQUIRED;
+                default -> null;
+            };
+            case ACTION_REQUIRED -> switch (message) {
+                case MANUAL_COMPLETE -> CREDITING;
+                case MANUAL_ROLLBACK -> COMPENSATING;
+                default -> null;
+            };
+            default -> null; // COMPLETED, REJECTED, FAILED: terminal states
         };
         return Optional.ofNullable(result);
     }

@@ -1,0 +1,19 @@
+{
+  "name": "v3-conservative_r1_drift",
+  "version": "v3",
+  "rate": 20,
+  "duration": "180s",
+  "fundsFail": 0,
+  "sent": 3600,
+  "accepted": 3600,
+  "acceptedPerSecond": 19.99751569318291,
+  "failedShare": 0,
+  "acceptMs": {
+    "avg": 10.607099323888885,
+    "p50": 9.6582595,
+    "p95": 16.800230799999998,
+    "p99": 22.218810579999985,
+    "max": 74.759658
+  },
+  "droppedIterations": 0
+}

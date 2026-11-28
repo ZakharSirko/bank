@@ -1,0 +1,19 @@
+{
+  "name": "failover_v3-adaptive-thompson_r1_account-service-2",
+  "version": "v3",
+  "rate": 150,
+  "duration": "60s",
+  "fundsFail": 0,
+  "sent": 9001,
+  "accepted": 8473,
+  "acceptedPerSecond": 141.18214400878148,
+  "failedShare": 0.058660148872347516,
+  "acceptMs": {
+    "avg": 17.83566701357255,
+    "p50": 16.188121,
+    "p95": 30.5891192,
+    "p99": 49.23142688000011,
+    "max": 72.507026
+  },
+  "droppedIterations": 0
+}

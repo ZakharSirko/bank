@@ -1,0 +1,19 @@
+{
+  "name": "v3-adaptive_r1_failmix",
+  "version": "v3",
+  "rate": 20,
+  "duration": "60s",
+  "fundsFail": 0.1,
+  "sent": 1201,
+  "accepted": 1201,
+  "acceptedPerSecond": 20.004323903464286,
+  "failedShare": 0,
+  "acceptMs": {
+    "avg": 8.618774765195669,
+    "p50": 7.308998,
+    "p95": 12.986245,
+    "p99": 34.852088,
+    "max": 76.877671
+  },
+  "droppedIterations": 0
+}

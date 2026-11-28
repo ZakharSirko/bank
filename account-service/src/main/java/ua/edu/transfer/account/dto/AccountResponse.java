@@ -7,7 +7,10 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Представлення ресурсу в API v1: пласка структура. */
+/**
+ * API v1 representation, flat. balance is the folded balance, pendingCredits the incoming credits not folded yet (only with
+ * app.credits.mode=DEFERRED, otherwise 0); availableBalance = balance - reserved (pending credits cannot be spent).
+ */
 public record AccountResponse(
         UUID id,
         UUID ownerId,
@@ -15,10 +18,13 @@ public record AccountResponse(
         String name,
         CurrencyCode currency,
         BigDecimal balance,
+        BigDecimal reserved,
+        BigDecimal availableBalance,
         BigDecimal dailyLimit,
         AccountStatus status,
         Instant createdAt,
         Instant updatedAt,
-        Long version
+        Long version,
+        BigDecimal pendingCredits
 ) {
 }

@@ -1,0 +1,19 @@
+{
+  "name": "failover_v3-adaptive-thompson_r1_fraud-service-2",
+  "version": "v3",
+  "rate": 150,
+  "duration": "60s",
+  "fundsFail": 0,
+  "sent": 9000,
+  "accepted": 8246,
+  "acceptedPerSecond": 137.41890965447985,
+  "failedShare": 0.08377777777777778,
+  "acceptMs": {
+    "avg": 18.916832947974815,
+    "p50": 17.3163805,
+    "p95": 31.14974075,
+    "p99": 47.833393400000034,
+    "max": 84.16662
+  },
+  "droppedIterations": 0
+}

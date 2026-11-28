@@ -1,8 +1,11 @@
 package ua.edu.transfer.history.service;
 
+import ua.edu.transfer.common.web.error.InvalidRequestException;
 import org.bson.Document;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.stereotype.Service;
+import ua.edu.transfer.history.cache.StatisticsCacheKeys;
 import ua.edu.transfer.history.domain.Direction;
 import ua.edu.transfer.history.domain.TransactionRecord;
 import ua.edu.transfer.history.dto.*;
@@ -26,7 +29,8 @@ public class StatisticsService {
         this.aggregation = new StatisticsAggregationHelper(mongo);
     }
 
-    /** Обороти по днях (UTC): дебет, кредит, кількість операцій. */
+    /** Daily turnover (UTC): debit, credit, number of operations. */
+    @Cacheable(cacheNames = StatisticsCacheKeys.DAILY, key = "@statisticsCacheKeys.key(#accountId, #currency, #from, #to)")
     public List<DailyTurnover> dailyTurnover(UUID accountId, String currency, Instant from, Instant to) {
         aggregation.validate(currency, from, to);
 
@@ -41,21 +45,22 @@ public class StatisticsService {
                 aggregation.doc("$sort", aggregation.doc("_id", 1)));
 
         List<DailyTurnover> result = new ArrayList<>();
-        for (Document d : aggregation.run(pipeline)) {
-            result.add(new DailyTurnover(d.getString("_id"),
-                    aggregation.money(d.get("debit")),
-                    aggregation.money(d.get("credit")),
-                    aggregation.count(d)));
+        for (Document document : aggregation.run(pipeline)) {
+            result.add(new DailyTurnover(document.getString("_id"),
+                    aggregation.money(document.get("debit")), aggregation.money(document.get("credit")),
+                    aggregation.count(document)));
         }
         return result;
     }
 
-    /** Топ контрагентів за сумою в заданому напрямку. */
+    /** Top counterparties by amount in the given direction. */
+    @Cacheable(cacheNames = StatisticsCacheKeys.TOP_COUNTERPARTIES,
+            key = "@statisticsCacheKeys.key(#accountId, #currency, #from, #to, #direction, #limit)")
     public List<CounterpartyTotal> topCounterparties(UUID accountId, String currency, Instant from, Instant to,
                                                      Direction direction, int limit) {
         aggregation.validate(currency, from, to);
         if (limit < 1 || limit > MAX_TOP) {
-            throw new ua.edu.transfer.history.exception.InvalidRequestException(
+            throw new InvalidRequestException(
                     "limit must be between 1 and " + MAX_TOP);
         }
 
@@ -73,14 +78,16 @@ public class StatisticsService {
                 aggregation.doc("$limit", limit));
 
         List<CounterpartyTotal> result = new ArrayList<>();
-        for (Document d : aggregation.run(pipeline)) {
-            result.add(new CounterpartyTotal(d.getString("_id"), d.getString("name"),
-                    aggregation.money(d.get("total")), aggregation.count(d)));
+        for (Document document : aggregation.run(pipeline)) {
+            result.add(new CounterpartyTotal(document.getString("_id"), document.getString("name"),
+                    aggregation.money(document.get("total")), aggregation.count(document)));
         }
         return result;
     }
 
-    /** Структура операцій за категоріями (за замовчуванням витрати = DEBIT). */
+    /** Breakdown of operations by category (default: spending = DEBIT). */
+    @Cacheable(cacheNames = StatisticsCacheKeys.BY_CATEGORY,
+            key = "@statisticsCacheKeys.key(#accountId, #currency, #from, #to, #direction)")
     public List<CategoryTotal> byCategory(UUID accountId, String currency, Instant from, Instant to,
                                           Direction direction) {
         aggregation.validate(currency, from, to);
@@ -90,7 +97,8 @@ public class StatisticsService {
                 aggregation.doc("$sort", aggregation.doc("total", -1, "_id", 1))));
     }
 
-    /** Зведення виписки одним запитом: підсумки, структура витрат і найбільші операції ($facet). */
+    /** A statement summary in one query: totals, spending breakdown and the largest operations ($facet). */
+    @Cacheable(cacheNames = StatisticsCacheKeys.SUMMARY, key = "@statisticsCacheKeys.key(#accountId, #currency, #from, #to)")
     public StatementSummary summary(UUID accountId, String currency, Instant from, Instant to) {
         aggregation.validate(currency, from, to);
 
@@ -123,14 +131,14 @@ public class StatisticsService {
         }
 
         List<CategoryTotal> categories = new ArrayList<>();
-        for (Document d : facet.getList("byCategory", Document.class, List.of())) {
-            categories.add(aggregation.toCategory(d));
+        for (Document document : facet.getList("byCategory", Document.class, List.of())) {
+            categories.add(aggregation.toCategory(document));
         }
 
         List<TransactionResponse> largest = new ArrayList<>();
-        for (Document d : facet.getList("largest", Document.class, List.of())) {
+        for (Document document : facet.getList("largest", Document.class, List.of())) {
             largest.add(TransactionMapper.toResponse(
-                    mongo.getConverter().read(TransactionRecord.class, d)));
+                    mongo.getConverter().read(TransactionRecord.class, document)));
         }
 
         return new StatementSummary(TransactionMapper.scale(debit), TransactionMapper.scale(credit),

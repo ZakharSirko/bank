@@ -1,0 +1,4 @@
+policy,rep,to_conservative_s,back_to_speculative_s
+v3-adaptive,1,10,
+v3-adaptive,2,10,
+v3-adaptive,3,10,70.0

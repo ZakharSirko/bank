@@ -1,19 +1,20 @@
-# Build stage
+# Self-contained image build from sources, run from the repository root because the service depends on ../common:
+#   docker build -f account-service/Dockerfile .
+# The main docker-compose.yml uses Dockerfile.runtime with a prebuilt jar instead.
 FROM maven:3.9-eclipse-temurin-21 AS build
 
 WORKDIR /app
 
-COPY pom.xml .
-COPY src ./src
+COPY common common
+COPY account-service account-service
 
-RUN mvn clean package -DskipTests
+RUN mvn -q -f common/pom.xml install -DskipTests && mvn -q -f account-service/pom.xml package -DskipTests
 
-# Runtime stage
 FROM eclipse-temurin:21-jre
 
-WORKDIR /ap
+WORKDIR /app
 
-COPY --from=build /app/target/*.jar app.jar
+COPY --from=build /app/account-service/target/*.jar app.jar
 
 EXPOSE 8080
 

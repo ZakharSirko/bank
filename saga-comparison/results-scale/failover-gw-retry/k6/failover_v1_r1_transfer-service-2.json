@@ -1,0 +1,19 @@
+{
+  "name": "failover_v1_r1_transfer-service-2",
+  "version": "v1",
+  "rate": 150,
+  "duration": "60s",
+  "fundsFail": 0,
+  "sent": 9001,
+  "accepted": 6730,
+  "acceptedPerSecond": 112.14921559638526,
+  "failedShare": 0.2523052994111765,
+  "acceptMs": {
+    "avg": 17.816057498662705,
+    "p50": 16.27626,
+    "p95": 30.788830099999974,
+    "p99": 48.15331278,
+    "max": 83.018121
+  },
+  "droppedIterations": 0
+}

@@ -14,6 +14,14 @@ public record TransferResponse(
         TransferStatus status,
         String reason,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        UUID initiatorId,
+        String sagaVersion,
+        Instant completedAt,
+        String sagaMode,
+        // v3 asynchronous settlement: the credit was refused by the beneficiary's shard and returned to the sender (the
+        // status stays COMPLETED); null otherwise
+        Instant creditReturnedAt,
+        String creditReturnReason
 ) {
 }

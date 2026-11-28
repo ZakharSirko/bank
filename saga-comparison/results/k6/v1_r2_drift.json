@@ -1,0 +1,19 @@
+{
+  "name": "v1_r2_drift",
+  "version": "v1",
+  "rate": 20,
+  "duration": "180s",
+  "fundsFail": 0,
+  "sent": 3601,
+  "accepted": 3601,
+  "acceptedPerSecond": 19.999530242080816,
+  "failedShare": 0,
+  "acceptMs": {
+    "avg": 11.302025830047231,
+    "p50": 9.973398,
+    "p95": 18.586451,
+    "p99": 31.962125,
+    "max": 76.769165
+  },
+  "droppedIterations": 0
+}

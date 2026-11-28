@@ -6,7 +6,7 @@ import ua.edu.transfer.transfers.domain.TransferStatus;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Усі параметри необов'язкові й комбінуються через AND. Діапазон createdAt: [from, to). */
+/** All parameters are optional and combined with AND. createdAt range: [from, to). */
 public record TransferFilter(
         UUID sourceAccountId,
         UUID destinationAccountId,

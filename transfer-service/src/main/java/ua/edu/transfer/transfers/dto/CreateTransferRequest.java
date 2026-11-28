@@ -7,7 +7,7 @@ import jakarta.validation.constraints.Size;
 
 import java.util.UUID;
 
-@Schema(description = "З\n" + "Transfer request. Mandatory `Idempotency-Key` header (up to 100 characters).")
+@Schema(description = "Transfer request. Mandatory `Idempotency-Key` header (up to 100 characters).")
 public record CreateTransferRequest(
         @NotNull UUID sourceAccountId,
         @NotNull UUID destinationAccountId,

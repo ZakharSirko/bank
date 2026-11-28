@@ -1,0 +1,5 @@
+policy,rate,db,sample,locktype,mode,waiting
+v3-adaptive-thompson,500,transfer-db,2,transactionid,ShareLock,2
+v3-adaptive-thompson,500,transfer-db,3,transactionid,ShareLock,1
+v3-adaptive-thompson,500,transfer-db,5,transactionid,ShareLock,2
+v3-adaptive-thompson,500,transfer-db,6,transactionid,ShareLock,1

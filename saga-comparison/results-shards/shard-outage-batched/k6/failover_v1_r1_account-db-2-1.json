@@ -1,0 +1,19 @@
+{
+  "name": "failover_v1_r1_account-db-2-1",
+  "version": "v1",
+  "rate": 150,
+  "duration": "60s",
+  "fundsFail": 0,
+  "sent": 9001,
+  "accepted": 7499,
+  "acceptedPerSecond": 124.93923950206194,
+  "failedShare": 0.16687034773914008,
+  "acceptMs": {
+    "avg": 18.714018440725443,
+    "p50": 17.809084,
+    "p95": 28.232129299999997,
+    "p99": 42.75282139999936,
+    "max": 102.100964
+  },
+  "droppedIterations": 0
+}

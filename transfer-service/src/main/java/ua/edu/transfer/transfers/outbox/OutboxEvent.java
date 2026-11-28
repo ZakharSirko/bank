@@ -1,5 +1,6 @@
 package ua.edu.transfer.transfers.outbox;
 
+import ua.edu.transfer.common.outbox.OutboxMessage;
 import jakarta.persistence.*;
 
 import java.time.Instant;
@@ -7,7 +8,7 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "outbox_events")
-public class OutboxEvent {
+public class OutboxEvent implements OutboxMessage {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -34,6 +35,9 @@ public class OutboxEvent {
     @Column(name = "published_at")
     private Instant publishedAt;
 
+    @Column(name = "traceparent", length = 55)
+    private String traceparent;
+
     protected OutboxEvent() {
     }
 
@@ -47,11 +51,16 @@ public class OutboxEvent {
         this.createdAt = createdAt;
     }
 
-    public void markPublished(Instant at) { this.publishedAt = at; }
+    /** W3C traceparent of the span that wrote the event (OutboxTracing); null without tracing. */
+    public void setTraceparent(String traceparent) { this.traceparent = traceparent; }
+
+    public String getTraceparent() { return traceparent; }
+
 
     public Long getId() { return id; }
     public UUID getEventId() { return eventId; }
     public String getMessageKey() { return messageKey; }
+    @Override public String getKey() { return messageKey; }
     public String getEventType() { return eventType; }
     public String getTopic() { return topic; }
     public String getPayload() { return payload; }

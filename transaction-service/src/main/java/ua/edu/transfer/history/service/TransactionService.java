@@ -1,5 +1,6 @@
 package ua.edu.transfer.history.service;
 
+import ua.edu.transfer.common.web.PageResponse;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -10,13 +11,14 @@ import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.support.PageableExecutionUtils;
 import org.springframework.stereotype.Service;
+import ua.edu.transfer.history.cache.StatisticsCacheKeys;
 import ua.edu.transfer.history.domain.TransactionRecord;
 import ua.edu.transfer.history.dto.IngestResult;
 import ua.edu.transfer.history.dto.IngestTransactionRequest;
 import ua.edu.transfer.history.dto.TransactionFilter;
 import ua.edu.transfer.history.dto.TransactionMapper;
-import ua.edu.transfer.history.exception.ConflictException;
-import ua.edu.transfer.history.exception.InvalidRequestException;
+import ua.edu.transfer.common.web.error.ConflictException;
+import ua.edu.transfer.common.web.error.InvalidRequestException;
 import ua.edu.transfer.history.exception.TransactionNotFoundException;
 import ua.edu.transfer.history.repository.TransactionRepository;
 
@@ -28,9 +30,8 @@ import java.util.UUID;
 @Service
 public class TransactionService {
 
-    public static final int MAX_PAGE_SIZE = 100;
 
-    /** Публічна назва поля сортування -> шлях у документі. Білий список. */
+    /** Public sort field name -> document path. Allow-list. */
     static final Map<String, String> SORTABLE = Map.of(
             "bookedAt", "bookedAt",
             "amount", "amount.value",
@@ -38,15 +39,18 @@ public class TransactionService {
 
     private final TransactionRepository repository;
     private final MongoTemplate mongo;
+    private final StatisticsCacheKeys statisticsCache;
 
-    public TransactionService(TransactionRepository repository, MongoTemplate mongo) {
+    public TransactionService(TransactionRepository repository, MongoTemplate mongo,
+                              StatisticsCacheKeys statisticsCache) {
         this.repository = repository;
         this.mongo = mongo;
+        this.statisticsCache = statisticsCache;
     }
 
     /**
-     * Ідемпотентний запис. Гарантію дає унікальний індекс по eventId на рівні БД, а не перевірка
-     * "спочатку прочитаємо, потім запишемо" (вона має гонку при паралельних повторах).
+     * Idempotent write. The guarantee is the unique index on eventId in the database, not "read first, then write" (which
+     * races under concurrent retries).
      */
     public IngestResult ingest(IngestTransactionRequest request) {
         if (request.amount().value().signum() <= 0) {
@@ -54,16 +58,19 @@ public class TransactionService {
         }
         TransactionRecord candidate = TransactionMapper.toRecord(request);
         try {
-            return new IngestResult(repository.insert(candidate), true);
+            IngestResult created = new IngestResult(repository.insert(candidate), true);
+            // After the write: statistics of the account cached before this point are no longer read.
+            statisticsCache.invalidate(request.accountId());
+            return created;
         } catch (DuplicateKeyException duplicate) {
             TransactionRecord existing = repository.findByEventId(request.eventId())
-                    .orElseThrow(() -> duplicate); // дубль мав бути по eventId; інакше це справжня помилка
+                    .orElseThrow(() -> duplicate); // a duplicate should be by eventId; anything else is a real error
             ensureSamePayload(existing, candidate);
             return new IngestResult(existing, false);
         }
     }
 
-    /** Той самий eventId з іншим вмістом - це не повтор, а помилка продюсера. */
+    /** The same eventId with different content is not a retry but a producer bug. */
     private static void ensureSamePayload(TransactionRecord existing, TransactionRecord candidate) {
         boolean same = existing.accountId().equals(candidate.accountId())
                 && existing.transferId().equals(candidate.transferId())
@@ -80,25 +87,25 @@ public class TransactionService {
         return repository.findById(id).orElseThrow(() -> new TransactionNotFoundException(id));
     }
 
-    public Page<TransactionRecord> search(UUID accountId, TransactionFilter f, Pageable pageable) {
-        validateFilter(f);
+    public Page<TransactionRecord> search(UUID accountId, TransactionFilter filter, Pageable pageable) {
+        validateFilter(filter);
         Pageable bounded = boundedAndMapped(pageable);
 
         List<Criteria> conditions = new ArrayList<>();
         conditions.add(Criteria.where("accountId").is(accountId));
-        if (f.from() != null || f.to() != null) {
+        if (filter.from() != null || filter.to() != null) {
             Criteria time = Criteria.where("bookedAt");
-            if (f.from() != null) time = time.gte(f.from());
-            if (f.to() != null) time = time.lt(f.to());
+            if (filter.from() != null) time = time.gte(filter.from());
+            if (filter.to() != null) time = time.lt(filter.to());
             conditions.add(time);
         }
-        if (f.direction() != null) conditions.add(Criteria.where("direction").is(f.direction()));
-        if (f.category() != null) conditions.add(Criteria.where("category").is(f.category()));
-        if (f.currency() != null) conditions.add(Criteria.where("amount.currency").is(f.currency()));
-        if (f.minAmount() != null || f.maxAmount() != null) {
+        if (filter.direction() != null) conditions.add(Criteria.where("direction").is(filter.direction()));
+        if (filter.category() != null) conditions.add(Criteria.where("category").is(filter.category()));
+        if (filter.currency() != null) conditions.add(Criteria.where("amount.currency").is(filter.currency()));
+        if (filter.minAmount() != null || filter.maxAmount() != null) {
             Criteria amount = Criteria.where("amount.value");
-            if (f.minAmount() != null) amount = amount.gte(f.minAmount());
-            if (f.maxAmount() != null) amount = amount.lte(f.maxAmount());
+            if (filter.minAmount() != null) amount = amount.gte(filter.minAmount());
+            if (filter.maxAmount() != null) amount = amount.lte(filter.maxAmount());
             conditions.add(amount);
         }
 
@@ -108,34 +115,34 @@ public class TransactionService {
                 () -> mongo.count(Query.of(query).limit(-1).skip(-1), TransactionRecord.class));
     }
 
-    private static void validateFilter(TransactionFilter f) {
-        if (f.from() != null && f.to() != null && !f.from().isBefore(f.to())) {
+    private static void validateFilter(TransactionFilter filter) {
+        if (filter.from() != null && filter.to() != null && !filter.from().isBefore(filter.to())) {
             throw new InvalidRequestException("'from' must be before 'to'");
         }
-        if (f.minAmount() != null && f.maxAmount() != null && f.minAmount().compareTo(f.maxAmount()) > 0) {
+        if (filter.minAmount() != null && filter.maxAmount() != null && filter.minAmount().compareTo(filter.maxAmount()) > 0) {
             throw new InvalidRequestException("minAmount must not be greater than maxAmount");
         }
-        if (f.currency() != null && !f.currency().matches("[A-Z]{3}")) {
+        if (filter.currency() != null && !filter.currency().matches("[A-Z]{3}")) {
             throw new InvalidRequestException("currency must be a 3-letter ISO code");
         }
     }
 
-    /** Обмежує розмір сторінки, перевіряє поля сортування, додає tie-breaker для стабільного порядку. */
+    /** Caps the page size, checks the sort fields and adds a tie-breaker for a stable order. */
     private static Pageable boundedAndMapped(Pageable pageable) {
-        int size = Math.min(pageable.getPageSize(), MAX_PAGE_SIZE);
+        int size = Math.min(pageable.getPageSize(), PageResponse.MAX_PAGE_SIZE);
         List<Sort.Order> orders = new ArrayList<>();
-        pageable.getSort().forEach(o -> {
-            String path = SORTABLE.get(o.getProperty());
+        pageable.getSort().forEach(order -> {
+            String path = SORTABLE.get(order.getProperty());
             if (path == null) {
-                throw new InvalidRequestException("Sorting by '" + o.getProperty()
+                throw new InvalidRequestException("Sorting by '" + order.getProperty()
                         + "' is not supported. Allowed: " + SORTABLE.keySet());
             }
-            orders.add(new Sort.Order(o.getDirection(), path));
+            orders.add(new Sort.Order(order.getDirection(), path));
         });
         if (orders.isEmpty()) {
             orders.add(Sort.Order.desc("bookedAt"));
         }
-        // Без унікального ключа в сортуванні сторінки можуть «пливти» між запитами.
+        // Without a unique key in the sort, pages can drift between requests.
         orders.add(Sort.Order.desc("_id"));
         return PageRequest.of(pageable.getPageNumber(), size, Sort.by(orders));
     }

@@ -1,0 +1,19 @@
+{
+  "name": "v3-adaptive-thompson_r1_mixed",
+  "version": "v3",
+  "rate": 20,
+  "duration": "60s",
+  "fundsFail": 0,
+  "sent": 1200,
+  "accepted": 1200,
+  "acceptedPerSecond": 19.990998105196642,
+  "failedShare": 0,
+  "acceptMs": {
+    "avg": 10.302923253333352,
+    "p50": 9.749099999999999,
+    "p95": 13.67259405,
+    "p99": 17.379648159999995,
+    "max": 44.532997
+  },
+  "droppedIterations": 0
+}

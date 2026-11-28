@@ -1,0 +1,26 @@
+calls,total_ms,mean_ms,rows,wal_bytes,wal_records,query
+71276,9888.2,0.139,71276,35837710,358670,"insert into ledger_entries (account_id,amount,applied_at,balance_after,booked_at,currency,direction,transfer_id) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id"
+178190,9310.0,0.052,178190,59513326,581391,"update outbox_events set published_at=$1,traceparent=$2 where id=$3"
+106914,7293.0,0.068,106914,35120316,430063,"INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ($1, $2, now()) ON CONFLICT (consumer, message_id) DO NOTHING"
+178190,6952.0,0.039,178190,128813654,720803,"insert into outbox_events (aggregate_id,aggregate_type,created_at,event_id,event_type,not_before,payload,published_at,topic,traceparent) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id"
+100772,5586.9,0.055,100772,11084209,104940,"update accounts set balance=$1,currency=$2,daily_limit=$3,iban=$4,name=$5,owner_id=$6,reserved=$7,status=$8,updated_at=$9,version=$10 where id=$11 and version=$12"
+128731,4212.7,0.033,128731,1660931,25995,"select a1_0.id,a1_0.balance,a1_0.created_at,a1_0.currency,a1_0.daily_limit,a1_0.iban,a1_0.name,a1_0.owner_id,a1_0.reserved,a1_0.status,a1_0.updated_at,a1_0.version from accounts a1_0 where a1_0.id=$1"
+18619,3050.3,0.164,178190,11846706,213277,"SELECT * FROM outbox_events WHERE published_at IS NULL AND (not_before IS NULL OR not_before <= now()) AND mod(hashtext(aggregate_id)::bigint + 2147483648, $1) = $2 ORDER BY id LIMIT $3 FOR UPDATE SKI"
+35638,2931.6,0.082,35638,12434944,144784,"UPDATE ledger_entries SET balance_after = $1, applied_at = $2 WHERE id = $3 AND applied_at IS NULL"
+71276,2435.7,0.034,71276,724977,12134,SELECT * FROM accounts WHERE id = $1 FOR NO KEY UPDATE
+35638,2301.7,0.065,35638,6326368,72022,"update fund_reservations set account_id=$1,amount=$2,currency=$3,status=$4,updated_at=$5,version=$6 where transfer_id=$7 and version=$8"
+71276,2271.0,0.032,71276,361664,6179,"select fr1_0.transfer_id,fr1_0.account_id,fr1_0.amount,fr1_0.created_at,fr1_0.currency,fr1_0.status,fr1_0.updated_at,fr1_0.version from fund_reservations fr1_0 where fr1_0.transfer_id=$1 for no key up"
+35638,1603.9,0.045,35638,11006386,107888,"insert into fund_reservations (account_id,amount,created_at,currency,status,updated_at,version,transfer_id) values ($1,$2,$3,$4,$5,$6,$7,$8)"
+71276,1088.5,0.015,35638,47148,618,"select le1_0.id,le1_0.account_id,le1_0.amount,le1_0.applied_at,le1_0.balance_after,le1_0.booked_at,le1_0.currency,le1_0.direction,le1_0.transfer_id from ledger_entries le1_0 where le1_0.transfer_id=$1"
+35638,871.9,0.024,0,0,0,"select fr1_0.transfer_id,fr1_0.account_id,fr1_0.amount,fr1_0.created_at,fr1_0.currency,fr1_0.status,fr1_0.updated_at,fr1_0.version from fund_reservations fr1_0 where fr1_0.transfer_id=$1"
+29496,850.6,0.029,35638,74369,1013,"SELECT id, amount FROM ledger_entries WHERE account_id = $1 AND applied_at IS NULL ORDER BY id"
+3764,294.7,0.078,30112,2170614,38234,"SELECT id FROM accounts WHERE id IN ($1,$2,$3,$4,$5,$6,$7,$8) ORDER BY id FOR NO KEY UPDATE"
+2886,211.2,0.073,29496,102361,1519,SELECT DISTINCT account_id FROM ledger_entries WHERE applied_at IS NULL ORDER BY account_id LIMIT $1
+3698,170.7,0.046,7396,534368,9426,"SELECT id FROM accounts WHERE id IN ($1,$2) ORDER BY id FOR NO KEY UPDATE"
+35638,136.2,0.004,35638,0,0,"SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))"
+2309,124.6,0.054,6927,507227,8934,"SELECT id FROM accounts WHERE id IN ($1,$2,$3) ORDER BY id FOR NO KEY UPDATE"
+3706,112.6,0.030,4670,267810,4906,"SELECT transfer_id FROM fund_reservations WHERE transfer_id IN ($1,$2) ORDER BY transfer_id FOR UPDATE"
+1887,86.0,0.046,1887,137831,2430,SELECT id FROM accounts WHERE id IN ($1) ORDER BY id FOR NO KEY UPDATE
+2419,82.4,0.034,4511,258927,4752,"SELECT transfer_id FROM fund_reservations WHERE transfer_id IN ($1,$2,$3) ORDER BY transfer_id FOR UPDATE"
+1421,76.7,0.054,5684,412433,7267,"SELECT id FROM accounts WHERE id IN ($1,$2,$3,$4) ORDER BY id FOR NO KEY UPDATE"
+18619,71.3,0.004,18619,0,0,"SELECT pg_try_advisory_xact_lock(7957555, $1)"

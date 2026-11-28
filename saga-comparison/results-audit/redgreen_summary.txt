@@ -1,0 +1,19 @@
+2afd906 before COMPILE-ERROR 
+2afd906 after PASS [INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
+7651e0f before FAIL [ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0
+7651e0f after PASS [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+fac0343 before FAIL [ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0
+fac0343 after PASS [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+4843d17 before FAIL [ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0
+4843d17 after PASS [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+89f65f3 before FAIL [ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0
+89f65f3 after PASS [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+07bfd67 before FAIL [ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0
+07bfd67 after PASS [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+4e990ff before COMPILE-ERROR 
+4e990ff after PASS [INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
+16fc8cd before COMPILE-ERROR 
+16fc8cd after PASS [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+085ca03 before FAIL [ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0
+085ca03 after PASS [INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+DONE

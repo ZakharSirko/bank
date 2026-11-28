@@ -9,20 +9,35 @@ import org.springframework.data.repository.query.Param;
 import ua.edu.transfer.transfers.domain.Transfer;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 public interface TransferRepository extends JpaRepository<Transfer, UUID>, JpaSpecificationExecutor<Transfer> {
 
-    Optional<Transfer> findByIdempotencyKey(String idempotencyKey);
+    Optional<Transfer> findByInitiatorIdAndIdempotencyKey(UUID initiatorId, String idempotencyKey);
 
-    /** SELECT ... FOR UPDATE: відповіді, дублікати й сканер таймаутів для одного переказу виконуються по черзі. */
+    /** SELECT ... FOR UPDATE: replies, duplicates and the timeout scanner for one transfer run one at a time. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from Transfer t where t.id = :id")
     Optional<Transfer> lockById(@Param("id") UUID id);
 
-    /** SKIP LOCKED: кілька інстансів сервісу не беруть одні й ті самі перекази. */
+    /**
+     * SELECT ... ORDER BY id FOR UPDATE: several transfers in one query, rows locked in id order (PostgreSQL locks rows
+     * after sorting). A stable order means no deadlocks.
+     */
+    @Query(value = "SELECT id FROM transfers WHERE id IN (:ids) ORDER BY id FOR UPDATE", nativeQuery = true)
+    List<UUID> lockAllInIdOrder(@Param("ids") Collection<UUID> ids);
+
+    /** v3 risk feature: has this initiator completed a transfer to this beneficiary before (partial index). */
+    @Query(value = """
+            SELECT EXISTS (SELECT 1 FROM transfers WHERE initiator_id = :initiator AND destination_account_id = :destination
+                           AND status = 'COMPLETED')
+            """, nativeQuery = true)
+    boolean knownRecipient(@Param("initiator") UUID initiator, @Param("destination") UUID destination);
+
+    /** SKIP LOCKED: several instances never pick the same transfers. */
     @Query(value = """
             SELECT * FROM transfers
             WHERE next_retry_at IS NOT NULL AND next_retry_at <= :now

@@ -1,0 +1,7 @@
+policy,rep,commit,compose_files,series,session_start_local,game_running_at_start,samples_during,share_of_samples_with_game,host_cpu_avg_pct,host_cpu_max_pct,free_ram_min_gb,last_sample_with_game_local
+v3-adaptive-thompson,1,6f11261,docker-compose.yml,started with the game running by request; game closed during v3 rep 1,01:27:13,1,14,0.43,82,100,0.3,01:30:20
+v3-adaptive-thompson,2,6f11261,docker-compose.yml,started with the game running by request; game closed during v3 rep 1,01:35:39,0,14,0.0,76,93,5.6,
+v1,1,6f11261,docker-compose.yml,started with the game running by request; game closed during v3 rep 1,01:43:35,0,13,0.0,62,93,8.9,
+v1,2,6f11261,docker-compose.yml,started with the game running by request; game closed during v3 rep 1,01:51:16,0,13,0.0,69,93,8.9,
+v2,1,6f11261,docker-compose.yml,started with the game running by request; game closed during v3 rep 1,01:59:01,0,13,0.0,70,89,8.8,
+v2,2,6f11261,docker-compose.yml,started with the game running by request; game closed during v3 rep 1,02:06:42,0,13,0.0,59,93,8.8,

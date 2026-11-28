@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Aggregator only: builds every module in one reactor (common first, it is a dependency of the services).
+     Each module keeps its own parent (spring-boot-starter-parent) and still builds on its own.
+     mvn package                    - common + services (with tests)
+     mvn -Psystem-tests verify      - also the Toxiproxy system tests (Docker; they start the jars built above) -->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>ua.edu.transfer</groupId>
+  <artifactId>bank</artifactId>
+  <version>0.1.0</version>
+  <packaging>pom</packaging>
+
+  <modules>
+    <module>common</module>
+    <module>account-service</module>
+    <module>transfer-service</module>
+    <module>fraud-service</module>
+    <module>transaction-service</module>
+    <module>api-gateway</module>
+  </modules>
+
+  <profiles>
+    <profile>
+      <id>system-tests</id>
+      <modules>
+        <module>system-tests</module>
+      </modules>
+    </profile>
+  </profiles>
+</project>

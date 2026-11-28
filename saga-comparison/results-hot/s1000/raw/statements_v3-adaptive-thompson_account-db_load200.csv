@@ -1,0 +1,16 @@
+calls,total_ms,mean_ms,rows,query
+8466,1529.3,0.181,8466,"select a1_0.id,a1_0.balance,a1_0.created_at,a1_0.currency,a1_0.daily_limit,a1_0.iban,a1_0.name,a1_0.owner_id,a1_0.reserved,a1_0.status,a1_0.updated_at,a1_0.version from accounts a1_0 where a1_0.id=$1 "
+5644,541.7,0.096,5644,"insert into ledger_entries (account_id,amount,balance_after,booked_at,currency,direction,transfer_id) values ($1,$2,$3,$4,$5,$6,$7) returning id"
+11288,487.0,0.043,11288,"update outbox_events set published_at=$1,traceparent=$2 where id=$3"
+8466,427.8,0.051,8466,"update accounts set balance=$1,currency=$2,daily_limit=$3,iban=$4,name=$5,owner_id=$6,reserved=$7,status=$8,updated_at=$9,version=$10 where id=$11 and version=$12"
+5644,395.4,0.070,5644,"INSERT INTO processed_messages (consumer, message_id, processed_at) VALUES ($1, $2, now()) ON CONFLICT (consumer, message_id) DO NOTHING"
+11288,351.5,0.031,11288,"insert into outbox_events (aggregate_id,aggregate_type,created_at,event_id,event_type,not_before,payload,published_at,topic,traceparent) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id"
+7249,278.5,0.038,11288,"SELECT * FROM outbox_events WHERE published_at IS NULL AND (not_before IS NULL OR not_before <= now()) AND mod(hashtext(aggregate_id)::bigint + 2147483648, $1) = $2 ORDER BY id LIMIT $3 FOR UPDATE SKI"
+2822,168.9,0.060,2822,"update fund_reservations set account_id=$1,amount=$2,currency=$3,status=$4,updated_at=$5,version=$6 where transfer_id=$7 and version=$8"
+2822,112.6,0.040,2822,"insert into fund_reservations (account_id,amount,created_at,currency,status,updated_at,version,transfer_id) values ($1,$2,$3,$4,$5,$6,$7,$8)"
+2822,89.7,0.032,2822,"select fr1_0.transfer_id,fr1_0.account_id,fr1_0.amount,fr1_0.created_at,fr1_0.currency,fr1_0.status,fr1_0.updated_at,fr1_0.version from fund_reservations fr1_0 where fr1_0.transfer_id=$1 for no key up"
+2822,63.8,0.023,0,"select fr1_0.transfer_id,fr1_0.account_id,fr1_0.amount,fr1_0.created_at,fr1_0.currency,fr1_0.status,fr1_0.updated_at,fr1_0.version from fund_reservations fr1_0 where fr1_0.transfer_id=$1"
+7249,23.7,0.003,7249,"SELECT pg_try_advisory_xact_lock(7957555, $1)"
+11,3.7,0.340,38,"SELECT coalesce(state, $1), coalesce(wait_event_type, $2), coalesce(wait_event, $3), count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = $4"
+11,1.9,0.170,0,"SELECT locktype, mode, count(*) FROM pg_locks WHERE NOT granted GROUP BY 1, 2"
+1,0.1,0.096,1,SELECT pg_stat_statements_reset()

@@ -10,44 +10,65 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Усі вихідні повідомлення йдуть через outbox, тобто в тій самій транзакції, що й зміна переказу. */
+/** All outgoing messages go through the outbox, i.e. in the same transaction as the transfer change. */
 @Component
 public class SagaMessenger {
 
     private final OutboxService outbox;
     private final TopicProperties topics;
+    private final SagaMetrics metrics;
 
-    public SagaMessenger(OutboxService outbox, TopicProperties topics) {
+    public SagaMessenger(OutboxService outbox, TopicProperties topics, SagaMetrics metrics) {
         this.outbox = outbox;
         this.topics = topics;
+        this.metrics = metrics;
     }
 
-    /** Відправляє команду, що відповідає поточному стану. Для станів без очікування нічого не робить. */
-    public void sendCommandFor(Transfer t, int attempt) {
-        SagaCommand.forStatus(t.getStatus()).ifPresent(command -> {
-            boolean toFraud = command == SagaCommand.CHECK_FRAUD;
-            UUID accountId = command == SagaCommand.CREDIT_BENEFICIARY
-                    ? t.getDestinationAccountId() : t.getSourceAccountId();
-            String topic = toFraud ? topics.fraudCommands() : topics.accountCommands();
-            // ключ = рахунок: операції над одним рахунком впорядковані в межах партиції
-            String key = toFraud ? t.getId().toString() : accountId.toString();
-            UUID commandId = UUID.nameUUIDFromBytes(
-                    (t.getId() + ":" + command.wireName()).getBytes(StandardCharsets.UTF_8));
-
-            CommandMessage payload = new CommandMessage(commandId, command.wireName(), t.getId(), accountId,
-                    t.getSourceAccountId(), t.getDestinationAccountId(),
-                    new MoneyDto(t.getAmount(), t.getCurrency()), attempt, Instant.now());
-            outbox.enqueue(UUID.randomUUID(), topic, key, command.wireName(), payload);
-        });
+    /** Sends the command of the current state; does nothing for states that wait for nothing. */
+    public void sendCommandFor(Transfer transfer, int attempt) {
+        SagaCommand.forStatus(transfer.getStatus()).ifPresent(command -> sendCommand(transfer, command, attempt));
     }
 
-    public void publishCreated(Transfer t) {
-        publish(t, "TransferCreated");
+    /** Sends a given command (v3 sends two at once). */
+    public void sendCommand(Transfer transfer, SagaCommand command, int attempt) {
+        boolean toFraud = command == SagaCommand.CHECK_FRAUD;
+        UUID accountId = command == SagaCommand.CREDIT_BENEFICIARY
+                ? transfer.getDestinationAccountId() : transfer.getSourceAccountId();
+        String topic = toFraud ? topics.fraudCommands() : topics.accountCommands();
+        // key = account: operations on one account stay ordered within a partition
+        String key = toFraud ? transfer.getId().toString() : accountId.toString();
+        UUID commandId = commandId(transfer, command);
+
+        CommandMessage payload = new CommandMessage(commandId, command.wireName(), transfer.getId(), accountId,
+                transfer.getSourceAccountId(), transfer.getDestinationAccountId(),
+                new MoneyDto(transfer.getAmount(), transfer.getCurrency()), attempt, Instant.now(), transfer.getInitiatorId());
+        outbox.enqueue(UUID.randomUUID(), topic, key, command.wireName(), payload);
+        metrics.message(transfer, command.wireName());
     }
 
-    /** Подія про кінцевий результат (для історії та сповіщень). Для проміжних станів нічого не відправляє. */
-    public void publishOutcome(Transfer t) {
-        String type = switch (t.getStatus()) {
+    /** The same commandId for retries of one step (the participant deduplicates); a new round gets new ids. */
+    static UUID commandId(Transfer transfer, SagaCommand command) {
+        String round = transfer.getCommandRound() == 0 ? "" : ":r" + transfer.getCommandRound();
+        return UUID.nameUUIDFromBytes((transfer.getId() + ":" + command.wireName() + round).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** v2: a choreography event with the whole transfer (each participant has everything for its step). */
+    public void publishChoreography(Transfer transfer, String eventType, String reason) {
+        UUID eventId = UUID.randomUUID();
+        ChoreographyEvent event = new ChoreographyEvent(eventId, eventType, transfer.getId(), transfer.getSourceAccountId(),
+                transfer.getDestinationAccountId(), new MoneyDto(transfer.getAmount(), transfer.getCurrency()), transfer.getInitiatorId(),
+                reason, Instant.now());
+        outbox.enqueue(eventId, topics.choreography(), transfer.getId().toString(), eventType, event);
+        metrics.message(transfer, eventType);
+    }
+
+    public void publishCreated(Transfer transfer) {
+        publish(transfer, "TransferCreated");
+    }
+
+    /** An event about the final outcome (history, notifications); nothing for intermediate states. */
+    public void publishOutcome(Transfer transfer) {
+        String type = switch (transfer.getStatus()) {
             case COMPLETED -> "TransferCompleted";
             case REJECTED -> "TransferRejected";
             case FAILED -> "TransferFailed";
@@ -55,15 +76,16 @@ public class SagaMessenger {
             default -> null;
         };
         if (type != null) {
-            publish(t, type);
+            publish(transfer, type);
         }
     }
 
-    private void publish(Transfer t, String eventType) {
+    private void publish(Transfer transfer, String eventType) {
         UUID eventId = UUID.randomUUID();
-        TransferEventMessage payload = new TransferEventMessage(eventId, eventType, t.getId(),
-                t.getSourceAccountId(), t.getDestinationAccountId(),
-                new MoneyDto(t.getAmount(), t.getCurrency()), t.getStatus(), t.getReason(), Instant.now());
-        outbox.enqueue(eventId, topics.transferEvents(), t.getId().toString(), eventType, payload);
+        TransferEventMessage payload = new TransferEventMessage(eventId, eventType, transfer.getId(),
+                transfer.getSourceAccountId(), transfer.getDestinationAccountId(),
+                new MoneyDto(transfer.getAmount(), transfer.getCurrency()), transfer.getStatus(), transfer.getReason(), Instant.now(),
+                transfer.getInitiatorId());
+        outbox.enqueue(eventId, topics.transferEvents(), transfer.getId().toString(), eventType, payload);
     }
 }

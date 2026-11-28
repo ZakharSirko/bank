@@ -1,0 +1,3 @@
+# Dockerfile.runtime only needs the built jar (the folder's .dockerignore excludes target/)
+*
+!target/*.jar
