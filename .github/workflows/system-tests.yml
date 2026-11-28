@@ -29,6 +29,11 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+      # Docker Engine 29 refuses the old API version used by older Testcontainers; pin a supported one
+      - name: Docker API version for Testcontainers
+        run: |
+          echo "api.version=1.44" >> ~/.docker-java.properties
+          docker version
       # logged-in pulls are not limited like anonymous ones (secrets DOCKERHUB_USERNAME / DOCKERHUB_TOKEN)
       - name: Docker Hub login
         if: env.HUB_USER != ''
