@@ -1,7 +1,7 @@
 # Self-contained image build from sources, run from the repository root because the service depends on ../common:
 #   docker build -f account-service/Dockerfile .
 # The main docker-compose.yml uses Dockerfile.runtime with a prebuilt jar instead.
-FROM maven:3.9-eclipse-temurin-26 AS build
+FROM maven:3.10.0-eclipse-temurin-27 AS build
 
 WORKDIR /app
 
